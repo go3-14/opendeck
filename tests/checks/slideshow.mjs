@@ -22,6 +22,15 @@ export default async function slideshow() {
     await page.keyboard.press('s')
     await page.waitForSelector('aside[aria-label="Speaker view"]')
     check('speaker view shows notes', (await page.locator('aside[aria-label="Speaker view"]').innerText()).includes('First note line'))
+
+    // The timer counts from the start of the slideshow, so hiding and showing it does not reset it.
+    await page.waitForTimeout(2000)
+    await page.keyboard.press('s')
+    await page.waitForSelector('aside[aria-label="Speaker view"]', { state: 'detached' })
+    await page.keyboard.press('s')
+    const timer = await page.locator('aside[aria-label="Speaker view"] .tabular-nums').innerText()
+    const [mins, secs] = timer.split(':').slice(-2).map(Number)
+    check('speaker view timer keeps running when toggled', mins * 60 + secs >= 2, `timer shows ${timer}`)
     await page.keyboard.press('Escape')
 
     // Mouse wheel: down = next build, up = previous
