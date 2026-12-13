@@ -24,6 +24,8 @@ export function useDocument(refreshRecent: () => void) {
   // The file exactly as it was opened, so it can be saved again ("Download original").
   const [original, setOriginal] = useState<{ bytes: ArrayBuffer; name: string } | null>(null)
   const [presenting, setPresenting] = useState(false)
+  // Changes with every document shown; DocumentView is keyed by it, so per-document state starts fresh.
+  const [docId, setDocId] = useState(0)
 
   /** Shows the loading screen with a message. */
   const startLoading = useCallback((text: string) => {
@@ -49,9 +51,10 @@ export function useDocument(refreshRecent: () => void) {
       setOriginal({ bytes, name })
       setFilename(name)
       setIndex(0)
+      setDocId((id) => id + 1)
       setStatus('ready')
       // PowerPoint Show files (.ppsx) are meant to open straight into the slideshow.
-      if (isSlideshowFile(name)) setPresenting(true)
+      setPresenting(isSlideshowFile(name))
       void addRecent(name, bytes).then(refreshRecent).catch(() => undefined)
     } catch (err) {
       console.error('[Opendeck] Failed to open presentation:', err)
@@ -101,7 +104,7 @@ export function useDocument(refreshRecent: () => void) {
 
   return {
     status, message, error, setError, filename, slides, index, setIndex, go, original,
-    presenting, setPresenting,
+    presenting, setPresenting, docId,
     startLoading, fail, openBytes, openFile, openRecent,
   }
 }

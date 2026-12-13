@@ -1,5 +1,25 @@
-// Normal view: moving between slides and zooming (mouse wheel, keys, header).
-import { check, openFixture, showSlide } from '../harness.mjs'
+// Normal view: moving between slides and zooming (mouse wheel, keys, header), what is
+// reset when another file is opened, and opening a PDF link (?mode=url).
+import fs from 'node:fs'
+import { SHOW, base, browser, check, fixture, openFixture, origin, pdfFixture, showSlide, watch } from '../harness.mjs'
+
+const counter = async (page) => (await page.locator('header').innerText()).match(/(\d+) \/ (\d+)/)?.[0]
+const zoomText = async (page) => (await page.locator('header').innerText()).match(/(\d+)%/)?.[1]
+
+/** Answers every request for a path ending in .pdf with the PDF fixture, after `delay` ms. */
+async function servePdf(page, delay = 0) {
+  const bytes = fs.readFileSync(pdfFixture)
+  await page.route((url) => url.pathname.endsWith('.pdf'), async (route) => {
+    if (delay) await new Promise((r) => setTimeout(r, delay))
+    await route.fulfill({ status: 200, contentType: 'application/pdf', body: bytes }).catch(() => undefined)
+  })
+}
+
+/** Opens the viewer at ?mode=url&src=<src>; resolves when page 1 (or an error) shows. */
+async function openLink(page, src) {
+  await page.goto(`${base}?mode=url&src=${src}`)
+  await page.waitForSelector('[aria-label="Slide 1"], [role=alert]', { timeout: 30000 })
+}
 
 export default async function viewer() {
   try {
@@ -8,23 +28,37 @@ export default async function viewer() {
     // Mouse wheel: changes slides in the viewer (Ctrl+wheel still zooms)
     await showSlide(page, 6)
     await page.mouse.move(700, 500)
-    const counter = async () => (await page.locator('header').innerText()).match(/(\d+) \/ 8/)?.[0]
     await page.mouse.wheel(0, 120)
     await page.waitForTimeout(150)
-    check('wheel down moves to the next slide', (await counter()) === '7 / 8', String(await counter()))
+    check('wheel down moves to the next slide', (await counter(page)) === '7 / 8', String(await counter(page)))
     await page.waitForTimeout(450)
     await page.mouse.wheel(0, -120)
     await page.waitForTimeout(150)
-    check('wheel up moves to the previous slide', (await counter()) === '6 / 8', String(await counter()))
+    check('wheel up moves to the previous slide', (await counter(page)) === '6 / 8', String(await counter(page)))
     await page.waitForTimeout(450)
-    const zoomText = async () => (await page.locator('header').innerText()).match(/(\d+)%/)?.[1]
-    const zoomBefore = await zoomText()
+    const zoomBefore = await zoomText(page)
     await page.keyboard.down('Control')
     await page.mouse.wheel(0, -120)
     await page.keyboard.up('Control')
     await page.waitForTimeout(200)
-    check('Ctrl+wheel zooms instead of changing slides', (await zoomText()) !== zoomBefore && (await counter()) === '6 / 8')
+    check('Ctrl+wheel zooms instead of changing slides', (await zoomText(page)) !== zoomBefore && (await counter(page)) === '6 / 8')
     await page.keyboard.press('0') // back to fit
+
+    // Opening another file starts fresh: no leftover search jumping to a match, no zoom.
+    await page.keyboard.press('Control+f')
+    await page.fill('[role=search] input', 'note')
+    await page.waitForSelector('[role=search] li')
+    await page.click('[role=search] button:has-text("Close")')
+    const fit = await zoomText(page)
+    await page.click('button[aria-label="Zoom in"]')
+    await page.evaluate(() => { document.querySelector('aside').dataset.previous = 'yes' })
+    await page.setInputFiles('input[type=file]', fixture)
+    await page.waitForSelector('aside:not([data-previous]) [aria-label="Slide 8"]', { timeout: 30000 })
+    await page.waitForTimeout(300)
+    check('a new file opens at slide 1 after a closed search', (await counter(page)) === '1 / 8', String(await counter(page)))
+    check('a new file opens fitted to the window', (await zoomText(page)) === fit, `${await zoomText(page)}% (fit is ${fit}%)`)
+    await page.keyboard.press('Control+f')
+    check('a new file starts with an empty search', (await page.inputValue('[role=search] input')) === '')
 
     check('viewer: no console errors', problems.length === 0, problems.slice(0, 3).join(' | '))
     await page.close()
