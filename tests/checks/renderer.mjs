@@ -111,6 +111,21 @@ async function hostileDecks() {
     check('progress: the large deck opens', (await page.locator('[aria-label="Slide 1"]').count()) === 1)
     await page.close()
   })
+
+  // A chart claiming a billion points, with one point at index 999,999,999.
+  await scenario('chart limits: a chart with ptCount="1000000000" opens', async () => {
+    const file = await variant('chart-points', {
+      'ppt/charts/chart1.xml': (xml) => xml
+        .replace('<c:ptCount val="3"/>', '<c:ptCount val="1000000000"/>')
+        .replace('<c:pt idx="2">', '<c:pt idx="999999999">'),
+    })
+    const page = await openVariant(file, 'chart points')
+    await page.waitForSelector('[aria-label="Slide 8"]')
+    check('chart limits: a chart with ptCount="1000000000" opens', true)
+    await within(20000, showSlide(page, 8), 'slide 8')
+    check('chart limits: the other charts still draw', (await countColour(page, [648, 115, 936, 375], [255, 192, 0])) > 3000)
+    await page.close()
+  })
 }
 
 export default async function renderer() {
