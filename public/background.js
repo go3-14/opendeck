@@ -240,8 +240,9 @@ async function sweepStaleHandoffs() {
   }
 }
 
-chrome.runtime.onStartup.addListener(sweepStaleHandoffs);
-chrome.runtime.onInstalled.addListener(sweepStaleHandoffs);
+// Every time the worker starts (the browser stops it when idle), not only at
+// browser start-up, so no copy outlives the hour by much.
+sweepStaleHandoffs();
 
 // ─── Fetch + store ────────────────────────────────────────────────────────────
 /** Thrown when the fetched bytes are not a presentation or PDF (a web page, say). */

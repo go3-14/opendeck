@@ -64,6 +64,9 @@ const server = http.createServer((req, res) => {
     // A presentation sent with a generic media type: only the file name says what it is.
     res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="Octet deck.pptx"' })
     res.end(deck)
+  } else if (req.url.startsWith('/note.txt')) {
+    res.writeHead(200, { 'content-type': 'text/plain', 'content-disposition': 'attachment; filename="note.txt"' })
+    res.end('just a note')
   } else if (req.url === '/start') {
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end('<!doctype html><title>start</title>')
@@ -122,6 +125,61 @@ async function startDownload(url) {
   await page.evaluate((u) => { const a = document.createElement('a'); a.href = u; a.download = ''; document.body.append(a); a.click() }, url)
   return page
 }
+// Whether the extension's service worker is running, as the browser reports it.
+async function workerRunning() {
+  const cdp = await ctx.newCDPSession(extPage)
+  const { targetInfos } = await cdp.send('Target.getTargets')
+  await cdp.detach()
+  return targetInfos.some((t) => t.type === 'service_worker' && t.url.includes(extId))
+}
+async function waitForWorker(running, ms = 10000) {
+  for (let t = 0; t < ms; t += 100) {
+    if ((await workerRunning()) === running) return true
+    await sleep(100)
+  }
+  return false
+}
+// Stops the extension's service worker, as the browser does when it has been idle.
+async function stopWorker() {
+  const cdp = await ctx.newCDPSession(extPage)
+  const versions = new Map()
+  cdp.on('ServiceWorker.workerVersionUpdated', (e) => e.versions.forEach((v) => versions.set(v.versionId, v)))
+  await cdp.send('ServiceWorker.enable')
+  for (let i = 0; i < 20 && ![...versions.values()].some((v) => v.runningStatus === 'running'); i++) await sleep(100)
+  for (const v of versions.values()) {
+    if (v.runningStatus === 'running') await cdp.send('ServiceWorker.stopWorker', { versionId: v.versionId })
+  }
+  await cdp.detach()
+  return waitForWorker(false)
+}
+// Starts the worker again with an event it listens to: an unrelated download.
+let wakeCount = 0
+async function wakeWorker() {
+  await startDownload('http://127.0.0.1:' + port + '/note.txt?n=' + ++wakeCount)
+  return waitForWorker(true)
+}
+// The handoff records waiting in IndexedDB for a viewer tab.
+const handoffKeys = () => api(() => new Promise((resolve, reject) => {
+  const open = indexedDB.open('pptx_viewer', 1)
+  open.onupgradeneeded = () => open.result.createObjectStore('pptx_store')
+  open.onerror = () => reject(open.error)
+  open.onsuccess = () => {
+    const req = open.result.transaction('pptx_store').objectStore('pptx_store').getAllKeys()
+    req.onsuccess = () => { open.result.close(); resolve(req.result) }
+    req.onerror = () => reject(req.error)
+  }
+}))
+const putHandoff = (key, timestamp) => api(([k, ts]) => new Promise((resolve, reject) => {
+  const open = indexedDB.open('pptx_viewer', 1)
+  open.onupgradeneeded = () => open.result.createObjectStore('pptx_store')
+  open.onerror = () => reject(open.error)
+  open.onsuccess = () => {
+    const tx = open.result.transaction('pptx_store', 'readwrite')
+    tx.objectStore('pptx_store').put({ filename: 'old.pptx', bytes: new ArrayBuffer(4), timestamp: ts }, k)
+    tx.oncomplete = () => { open.result.close(); resolve() }
+    tx.onerror = () => reject(tx.error)
+  }
+}), [key, timestamp])
 // The browser's download entries for an address.
 const downloadsFor = (url) => api((u) => chrome.downloads.search({ url: u }), url)
 // Waits until the download of the address has finished; returns its entry, or null.
@@ -216,6 +274,22 @@ async function newViewerTab(before) {
     const copies = (await downloadsFor(pathToFileURL(sample).href)).filter((d) => d.state === 'complete')
     check('a local .pptx is not also copied into Downloads', copies.length === 0, JSON.stringify(copies))
   }
+
+  // A copy the viewer never read is removed whenever the worker starts, not only when the
+  // browser does, so none outlives the hour the privacy policy promises.
+  await putHandoff('test-stale', Date.now() - 2 * 60 * 60 * 1000)
+  await putHandoff('test-fresh', Date.now())
+  const stopped = await stopWorker()
+  const restarted = await wakeWorker()
+  let keys = []
+  for (let i = 0; i < 20; i++) {
+    keys = await handoffKeys()
+    if (!keys.includes('test-stale')) break
+    await sleep(250)
+  }
+  check('the worker stopped and restarted for the sweep check', stopped && restarted)
+  check('a stale handoff is swept when the worker starts', !keys.includes('test-stale'), JSON.stringify(keys))
+  check('a recent handoff is kept by the sweep', keys.includes('test-fresh'), JSON.stringify(keys))
 }
 await ctx.close()
 server.close()
