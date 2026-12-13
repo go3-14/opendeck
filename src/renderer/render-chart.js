@@ -9,14 +9,36 @@ const TITLE = '#262626';
 const GRID = '#d9d9d9';
 const AXIS = '#bfbfbf';
 
-/** "Nice" axis limits and step covering [min, max] with about `target` ticks. */
+const MAX_TICKS = 50;
+
+/**
+ * "Nice" axis limits and step covering [min, max] with about `target` ticks.
+ * Always returns finite numbers with min < max and a step that stays within
+ * MAX_TICKS, whatever the chart part says.
+ */
 function niceScale(min, max, target = 5) {
-  if (min === max) max = min + 1;
-  const rough = (max - min) / target;
+  if (!Number.isFinite(min) || !Number.isFinite(max)) { min = 0; max = 1; }
+  if (min > max) [min, max] = [max, min];
+  // A range too small to divide at this magnitude (equal, or closer than the
+  // float step) gets widened, as an empty range always was.
+  if (!(max - min > Math.max(Math.abs(min), Math.abs(max)) * 1e-12)) max = min + Math.max(1, Math.abs(min) * 1e-6);
+  let rough = (max - min) / target;
+  if (!Number.isFinite(rough)) rough = max / target - min / target; // max - min overflowed
   const pow = 10 ** Math.floor(Math.log10(rough));
   const frac = rough / pow;
   const step = (frac <= 1 ? 1 : frac <= 2 ? 2 : frac <= 5 ? 5 : 10) * pow;
-  return { min: Math.floor(min / step) * step, max: Math.ceil(max / step) * step, step };
+  const lo = Math.floor(min / step) * step;
+  const hi = Math.ceil(max / step) * step;
+  if (![step, lo, hi].every(Number.isFinite) || !(step > 0) || !(hi > lo)) return { min, max, step: max / 2 - min / 2 };
+  return { min: lo, max: hi, step };
+}
+
+/** Tick values from scale.min to scale.max; never more than MAX_TICKS + 1. */
+function tickValues(scale) {
+  const count = Math.min(MAX_TICKS, Math.round(scale.max / scale.step - scale.min / scale.step));
+  const ticks = [];
+  for (let i = 0; i <= count; i++) ticks.push(+(scale.min + i * scale.step).toFixed(10));
+  return ticks;
 }
 
 function formatNumber(n) {
@@ -126,10 +148,13 @@ function drawCartesian(ctx, chart, groups, area, fs) {
   const horizontal = groups.some((g) => g.kind === 'bar' && g.barDir === 'bar');
   const range = valueRange(groups, chart);
   const scale = niceScale(range.min, range.max);
-  const lo = chart.valueMin ?? scale.min;
-  const hi = chart.valueMax ?? scale.max;
-  const ticks = [];
-  for (let v = scale.min; v <= scale.max + scale.step / 2; v += scale.step) ticks.push(+v.toFixed(10));
+  // Explicit axis limits are used as given only when they make a usable range.
+  const fixedMin = Number.isFinite(chart.valueMin) ? chart.valueMin : null;
+  const fixedMax = Number.isFinite(chart.valueMax) ? chart.valueMax : null;
+  const usable = (a, b) => b - a > Math.max(Math.abs(a), Math.abs(b)) * 1e-12;
+  const lo = fixedMin != null && usable(fixedMin, fixedMax ?? scale.max) ? fixedMin : scale.min;
+  const hi = fixedMax != null && usable(lo, fixedMax) ? fixedMax : scale.max;
+  const ticks = tickValues(scale);
 
   const fmt = (v) => (groups.some((g) => g.grouping === 'percentStacked') ? `${Math.round(v * 100)}%` : formatNumber(v));
 

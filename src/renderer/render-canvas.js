@@ -10,7 +10,7 @@
 import { drawFallbackBadge } from './fallback-notice.js';
 import { drawChart } from './render-chart.js';
 import { wrapContext } from './dark.js';
-import { drawPdfOffscreen } from './render-pdf.js';
+import { drawPdfOffscreen, fitDpr } from './render-pdf.js';
 
 const LINE_HEIGHT = 1.2; // line box = font size × 1.2 (typical for Calibri/Arial)
 const DESCENT = 0.25; // baseline sits this many em above the line box bottom
@@ -795,6 +795,35 @@ function drawShapeDispatch(ctx, s, K) {
   }
 }
 
+/**
+ * Drawn instead of a slide the loader could not read (`slide.error`, set by
+ * lib/pptx.ts), so one broken slide shows as such while the rest of the deck works.
+ */
+function drawErrorPlaceholder(ctx, w, h, message) {
+  const m = Math.min(w, h);
+  const inset = m * 0.05;
+  ctx.save();
+  ctx.fillStyle = '#f4f4f5';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = '#a1a1aa';
+  ctx.lineWidth = Math.max(1, m * 0.004);
+  ctx.setLineDash([m * 0.02, m * 0.012]);
+  ctx.strokeRect(inset, inset, w - 2 * inset, h - 2 * inset);
+  ctx.setLineDash([]);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#52525b';
+  ctx.font = `600 ${m * 0.065}px Inter, system-ui, sans-serif`;
+  ctx.fillText('This slide could not be displayed', w / 2, h / 2 - m * 0.04, w - 4 * inset);
+  if (message) {
+    const detail = message.length > 120 ? `${message.slice(0, 117)}…` : message;
+    ctx.fillStyle = '#71717a';
+    ctx.font = `${m * 0.035}px Inter, system-ui, sans-serif`;
+    ctx.fillText(detail, w / 2, h / 2 + m * 0.05, w - 4 * inset);
+  }
+  ctx.restore();
+}
+
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 /** Number of clicks needed to play all of a slide's builds (0 = not animated). */
@@ -834,13 +863,11 @@ function drawSlideOffscreen(slide, scale, dpr, step, invert) {
   const { width, height, background, shapes } = slide;
   const cssW = width * scale;
   const cssH = height * scale;
-  if (cssW > 32767 || cssH > 32767 || cssW * dpr > 268000000 || cssH * dpr > 268000000) {
-    throw new Error(`Slide canvas is too large: ${Math.round(cssW)}×${Math.round(cssH)}px`);
-  }
+  dpr = fitDpr(cssW, cssH, dpr); // an oversized slide is drawn at a lower resolution
 
   const off = document.createElement('canvas');
-  off.width = Math.round(cssW * dpr);
-  off.height = Math.round(cssH * dpr);
+  off.width = Math.max(1, Math.round(cssW * dpr));
+  off.height = Math.max(1, Math.round(cssH * dpr));
   const raw = off.getContext('2d');
   if (!raw) throw new Error('2D canvas context is unavailable');
   raw.scale(dpr, dpr); // all drawing below is in CSS pixels
@@ -848,6 +875,11 @@ function drawSlideOffscreen(slide, scale, dpr, step, invert) {
 
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, cssW, cssH);
+  if (slide.error != null) {
+    drawErrorPlaceholder(ctx, cssW, cssH, slide.error);
+    off.textBoxes = [];
+    return off;
+  }
   const bgStyle = fillStyleFor(ctx, background, 0, 0, cssW, cssH);
   if (bgStyle) {
     ctx.fillStyle = bgStyle;

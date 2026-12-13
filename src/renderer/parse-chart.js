@@ -37,16 +37,20 @@ function textOf(el) {
   return findFirst(el, 'v')?.textContent ?? '';
 }
 
+// Points per series that are read. Excel's own limit for 2-D charts was 32,000;
+// a part claiming more (ptCount="1000000000") would otherwise allocate that many.
+const MAX_POINTS = 32000;
+
 /** Cached points of a <c:cat> / <c:val> as an array (null for missing points). */
 function cachedPoints(refEl, numeric) {
   const cache = ['numCache', 'strCache', 'numLit', 'strLit'].map((t) => findFirst(refEl, t)).find(Boolean);
   if (!cache) return [];
-  const count = intAttr(child(cache, 'ptCount'), 'val', 0);
+  const count = Math.max(0, Math.min(MAX_POINTS, intAttr(child(cache, 'ptCount'), 'val', 0)));
   const out = new Array(count).fill(null);
   for (const pt of children(cache, 'pt')) {
     const idx = intAttr(pt, 'idx', -1);
     const raw = child(pt, 'v')?.textContent ?? '';
-    if (idx < 0) continue;
+    if (idx < 0 || idx >= MAX_POINTS) continue;
     if (idx >= out.length) out.length = idx + 1;
     out[idx] = numeric ? (Number.isFinite(parseFloat(raw)) ? parseFloat(raw) : null) : raw;
   }
@@ -143,7 +147,10 @@ export function parseChart(chartXml, theme) {
 
   const valAx = child(plot, 'valAx');
   const scaling = child(valAx, 'scaling');
-  const num = (el) => (el ? parseFloat(valAttr(el)) : null);
+  const num = (el) => {
+    const v = el ? parseFloat(valAttr(el)) : NaN;
+    return Number.isFinite(v) ? v : null; // "1e999", "NaN" or garbage: no explicit limit
+  };
 
   const defRPr = findFirst(child(doc.documentElement, 'txPr'), 'defRPr');
   return {

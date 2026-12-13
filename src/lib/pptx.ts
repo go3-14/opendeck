@@ -8,7 +8,44 @@ import { saveBlob } from './download'
 
 export type Slide = ReturnType<typeof parseSlide>
 
-/** unzip → parse theme + slides. Throws on invalid files. */
+/** Parsing gives the page a chance to paint (the progress message) at least this often. */
+const YIELD_EVERY_MS = 50
+
+/**
+ * Lets the browser paint once, then continues. A hidden tab paints nothing and
+ * throttles timers, so there it continues straight away.
+ */
+function nextFrame(): Promise<void> {
+  if (document.hidden) return Promise.resolve()
+  return new Promise((resolve) => {
+    // rAF also stops if the tab is hidden while waiting; the timer covers that.
+    const fallback = setTimeout(resolve, 100)
+    requestAnimationFrame(() => {
+      clearTimeout(fallback)
+      setTimeout(resolve, 0) // after the frame is painted
+    })
+  })
+}
+
+/**
+ * Stands in for a slide that could not be parsed: same size as the others, no
+ * shapes, and an `error` that render-canvas.js draws as a placeholder.
+ */
+function unreadableSlide(slideSize: { width: number; height: number }, notes: string | undefined, err: unknown): Slide {
+  return {
+    width: slideSize.width,
+    height: slideSize.height,
+    background: { type: 'solid', color: '#ffffff' },
+    shapes: [],
+    animation: null,
+    transition: null,
+    notes: notes || '',
+    hidden: false,
+    error: err instanceof Error ? err.message : String(err),
+  } as Slide
+}
+
+/** unzip → parse theme + slides. Throws on invalid files; a slide that fails on its own becomes a placeholder. */
 export async function loadPptx(
   bytes: ArrayBuffer,
   onProgress?: (message: string) => void,
@@ -25,30 +62,43 @@ export async function loadPptx(
   const slideSize = parseSlideSize(presentationXml)
   const slides: Slide[] = []
 
+  let lastYield = performance.now()
   for (let i = 0; i < slideXmls.length; i++) {
     onProgress?.(`Parsing slide ${i + 1} of ${slideXmls.length}…`)
-    const rels = slideRels.get(slidePaths[i]) ?? { layoutPath: null, masterPath: null }
-    const layoutIdx = layoutPaths.indexOf(rels.layoutPath ?? '')
-    const masterIdx = masterPaths.indexOf(rels.masterPath ?? '')
-    const layoutXml = layoutXmls[layoutIdx >= 0 ? layoutIdx : 0] || null
-    const masterXml = masterXmls[masterIdx >= 0 ? masterIdx : 0] || null
-    const slideTheme = (rels.masterPath && themeXmls.get(rels.masterPath)) || themeXml
+    if (performance.now() - lastYield > YIELD_EVERY_MS) {
+      await nextFrame()
+      lastYield = performance.now()
+    }
+    try {
+      const rels = slideRels.get(slidePaths[i]) ?? { layoutPath: null, masterPath: null }
+      const layoutIdx = layoutPaths.indexOf(rels.layoutPath ?? '')
+      const masterIdx = masterPaths.indexOf(rels.masterPath ?? '')
+      const layoutXml = layoutXmls[layoutIdx >= 0 ? layoutIdx : 0] || null
+      const masterXml = masterXmls[masterIdx >= 0 ? masterIdx : 0] || null
+      const slideTheme = (rels.masterPath && themeXmls.get(rels.masterPath)) || themeXml
 
-    const themeCtx = parseThemeChain(slideXmls[i], layoutXml, masterXml, slideTheme)
-    slides.push(
-      parseSlide(slideXmls[i], themeCtx, media, slideSize, imageRels.get(slidePaths[i]) || new Map(), {
-        layoutXml,
-        masterXml,
-        layoutImageRels: imageRels.get(layoutPaths[layoutIdx >= 0 ? layoutIdx : 0]) || new Map(),
-        masterImageRels: imageRels.get(masterPaths[masterIdx >= 0 ? masterIdx : 0]) || new Map(),
-        slideNumber: i + 1,
-        diagrams: diagrams.get(slidePaths[i]),
-        charts: charts.get(slidePaths[i]),
-        notes: notes.get(slidePaths[i]),
-        tableStylesXml,
-      }),
-    )
+      const themeCtx = parseThemeChain(slideXmls[i], layoutXml, masterXml, slideTheme)
+      slides.push(
+        parseSlide(slideXmls[i], themeCtx, media, slideSize, imageRels.get(slidePaths[i]) || new Map(), {
+          layoutXml,
+          masterXml,
+          layoutImageRels: imageRels.get(layoutPaths[layoutIdx >= 0 ? layoutIdx : 0]) || new Map(),
+          masterImageRels: imageRels.get(masterPaths[masterIdx >= 0 ? masterIdx : 0]) || new Map(),
+          slideNumber: i + 1,
+          diagrams: diagrams.get(slidePaths[i]),
+          charts: charts.get(slidePaths[i]),
+          notes: notes.get(slidePaths[i]),
+          tableStylesXml,
+        }),
+      )
+    } catch (err) {
+      console.warn(`[Opendeck] Slide ${i + 1} could not be read:`, err)
+      slides.push(unreadableSlide(slideSize, notes.get(slidePaths[i]), err))
+    }
   }
+  // The models hold everything they need (nothing parses XML after this), so the
+  // parsed documents can go instead of staying alive until the next file is opened.
+  clearXmlCache()
   return slides
 }
 

@@ -1,6 +1,28 @@
 // Draws one PDF page (a pdf.js page proxy) into an off-screen canvas, the same
 // way render-canvas.js draws a slide: the result is only ever shown complete.
 
+// Browser canvas limits: each side must stay under 32,767 px, and a large area
+// fails to allocate (or exhausts memory) long before Chrome's 268 MP maximum.
+export const MAX_CANVAS_SIDE = 32767;
+export const MAX_CANVAS_AREA = 8192 * 8192; // 64 MP, 256 MB of pixels
+
+/**
+ * Device pixels per CSS pixel for a cssW × cssH canvas: `dpr`, lowered when
+ * needed so the canvas stays within MAX_CANVAS_SIDE and MAX_CANVAS_AREA. A
+ * canvas over the limits is drawn at a lower resolution instead of allocated.
+ */
+export function fitDpr(cssW, cssH, dpr) {
+  const w = cssW * dpr;
+  const h = cssH * dpr;
+  const k = Math.min(1, MAX_CANVAS_SIDE / w, MAX_CANVAS_SIDE / h, Math.sqrt(MAX_CANVAS_AREA / (w * h)));
+  // Rounding must not push a reduced canvas back over the limits.
+  const fitted = k < 1 ? dpr * k * 0.999 : dpr;
+  if (!(fitted > 0) || !Number.isFinite(fitted)) {
+    throw new Error(`Canvas is too large: ${Math.round(cssW)}×${Math.round(cssH)}px`);
+  }
+  return fitted;
+}
+
 /**
  * @param {{ page: any, width: number, height: number }} pdfPage
  * @param {number} scale  CSS pixels per point
@@ -12,17 +34,15 @@
 export async function drawPdfOffscreen(pdfPage, scale, dpr, invert, signal) {
   const cssW = pdfPage.width * scale;
   const cssH = pdfPage.height * scale;
-  if (cssW > 32767 || cssH > 32767 || cssW * dpr > 268000000 || cssH * dpr > 268000000) {
-    throw new Error(`Page canvas is too large: ${Math.round(cssW)}×${Math.round(cssH)}px`);
-  }
+  const deviceDpr = fitDpr(cssW, cssH, dpr);
 
   // pdf.js draws on a plain white canvas.
   const page = document.createElement('canvas');
-  page.width = Math.max(1, Math.round(cssW * dpr));
-  page.height = Math.max(1, Math.round(cssH * dpr));
+  page.width = Math.max(1, Math.round(cssW * deviceDpr));
+  page.height = Math.max(1, Math.round(cssH * deviceDpr));
   const task = pdfPage.page.render({
     canvas: page,
-    viewport: pdfPage.page.getViewport({ scale: scale * dpr }),
+    viewport: pdfPage.page.getViewport({ scale: scale * deviceDpr }),
     background: '#ffffff',
   });
   const onAbort = () => task.cancel();
