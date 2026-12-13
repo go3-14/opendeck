@@ -124,7 +124,7 @@ On first install, the Settings page opens. To have downloads and right-clicked l
 Windows hands a double-clicked file to the app it has chosen (PowerPoint, your PDF reader), never to an extension, and an extension cannot register itself as the handler. These routes do open local files in Opendeck:
 
 - the toolbar button, then **Choose file**, or drag the file onto the Opendeck tab;
-- drag the file onto any browser tab, or open its `file:///…` address: a `.pptx` is caught as a download (and not copied into your Downloads folder) and a `.pdf` is redirected, both when *Open downloads and links here* is on and "Allow access to file URLs" is on for the extension;
+- drag the file onto any browser tab, or open its `file:///…` address: a `.pptx` is caught as a download (once the viewer has read it, the browser's copy into your Downloads folder is cancelled; a copy that already finished, or a file that could not be opened, stays there) and a `.pdf` is redirected, both when *Open downloads and links here* is on and "Allow access to file URLs" is on for the extension;
 - for PDFs: right-click the file, **Open with**, Edge or Chrome (or make the browser your PDF app), and a double-click opens it in Opendeck.
 
 ### Keyboard shortcuts

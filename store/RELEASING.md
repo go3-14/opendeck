@@ -42,7 +42,7 @@ The automated test cannot cover browser features that only exist in an installed
 - [ ] Settings → **Turn off** removes the access again.
 - [ ] A broken or blocked download (for example a link that needs a login you do not have) leaves the normal download in place and shows the notification.
 - [ ] **Private window:** `chrome://extensions` → Details shows no "Allow in Incognito" switch. In a private window, downloading a `.pptx` or opening a `.pdf` address is handled by the browser alone: no viewer tab, no notification.
-- [ ] Optional: with "Allow access to file URLs" enabled, opening a local `.pptx` works and leaves no copy in the Downloads folder.
+- [ ] Optional: with "Allow access to file URLs" enabled, opening a local `.pptx` works and normally leaves no copy in the Downloads folder (a copy that finished before the cancel stays).
 - [ ] Slideshow: builds, transitions, speaker view, `Esc`; print preview shows one slide per page.
 - [ ] Extension page on `chrome://extensions` shows the new icon and no errors in the service worker.
 
