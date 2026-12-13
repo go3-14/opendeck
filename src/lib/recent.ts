@@ -7,7 +7,8 @@ const META = 'meta'
 const BYTES = 'bytes'
 
 export const MAX_RECENT = 5
-const MAX_FILE_BYTES = 60 * 1024 * 1024 // larger files are not kept
+/** Larger files are not kept, so they cannot be reopened after a reload either. */
+export const MAX_FILE_BYTES = 60 * 1024 * 1024
 const MAX_TOTAL_BYTES = 200 * 1024 * 1024
 
 export interface RecentEntry {
@@ -15,6 +16,8 @@ export interface RecentEntry {
   name: string
   size: number
   openedAt: number
+  /** The slide that was showing when the file was last viewed (0-based). */
+  lastIndex?: number
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -53,9 +56,12 @@ export async function listRecent(): Promise<RecentEntry[]> {
   }
 }
 
-/** Remembers a file (replacing an earlier entry of the same name and size). Returns false if too large. */
-export async function addRecent(name: string, bytes: ArrayBuffer): Promise<boolean> {
-  if (bytes.byteLength > MAX_FILE_BYTES) return false
+/**
+ * Remembers a file (replacing an earlier entry of the same name and size, whose last
+ * slide is kept). Returns the entry's ID, or null if the file is too large to keep.
+ */
+export async function addRecent(name: string, bytes: ArrayBuffer): Promise<string | null> {
+  if (bytes.byteLength > MAX_FILE_BYTES) return null
   const db = await openDb()
   try {
     const existing = await request(db.transaction(META).objectStore(META).getAll() as IDBRequest<RecentEntry[]>)
@@ -65,6 +71,7 @@ export async function addRecent(name: string, bytes: ArrayBuffer): Promise<boole
       name,
       size: bytes.byteLength,
       openedAt: Date.now(),
+      lastIndex: same?.lastIndex,
     }
 
     // Keep the newest few that fit the size budget; drop the rest.
@@ -84,16 +91,36 @@ export async function addRecent(name: string, bytes: ArrayBuffer): Promise<boole
       tx.objectStore(BYTES).delete(e.id)
     }
     await done(tx)
-    return true
+    return entry.id
   } finally {
     db.close()
   }
 }
 
-export async function loadRecent(id: string): Promise<ArrayBuffer | undefined> {
+/** A remembered file with its bytes, or undefined if either is no longer stored. */
+export async function loadRecent(id: string): Promise<{ entry: RecentEntry; bytes: ArrayBuffer } | undefined> {
   const db = await openDb()
   try {
-    return await request(db.transaction(BYTES).objectStore(BYTES).get(id) as IDBRequest<ArrayBuffer | undefined>)
+    const tx = db.transaction([META, BYTES])
+    const [entry, bytes] = await Promise.all([
+      request(tx.objectStore(META).get(id) as IDBRequest<RecentEntry | undefined>),
+      request(tx.objectStore(BYTES).get(id) as IDBRequest<ArrayBuffer | undefined>),
+    ])
+    return entry && bytes ? { entry, bytes } : undefined
+  } finally {
+    db.close()
+  }
+}
+
+/** Remembers the slide last viewed in a file. Does nothing if the entry was removed. */
+export async function setRecentIndex(id: string, index: number): Promise<void> {
+  const db = await openDb()
+  try {
+    const tx = db.transaction(META, 'readwrite')
+    const store = tx.objectStore(META)
+    const entry = await request(store.get(id) as IDBRequest<RecentEntry | undefined>)
+    if (entry && entry.lastIndex !== index) store.put({ ...entry, lastIndex: index })
+    await done(tx)
   } finally {
     db.close()
   }
