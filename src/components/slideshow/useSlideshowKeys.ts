@@ -2,6 +2,7 @@ import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import type { Slide } from '@/lib/pptx'
 import { animationStepCount } from '@/renderer/render-canvas.js'
 import type { Position } from './Presenter'
+import { firstShown, lastShown } from './shownSlides'
 
 const GOTO_TIMEOUT_MS = 3000
 
@@ -73,10 +74,15 @@ export function useSlideshowKeys(o: Overlays, { slides, next, prev, jumpTo, goTo
           e.preventDefault(); next(); break
         case 'ArrowLeft': case 'ArrowUp': case 'PageUp': case 'Backspace': case 'p':
           e.preventDefault(); prev(); break
+        // Home and End skip hidden slides; a typed number (above) can open one.
         case 'Home':
-          e.preventDefault(); goTo({ index: 0, step: 0 }); break
-        case 'End':
-          e.preventDefault(); goTo({ index: slides.length - 1, step: animationStepCount(slides[slides.length - 1]) }); break
+          e.preventDefault(); goTo({ index: firstShown(slides), step: 0 }); break
+        case 'End': {
+          e.preventDefault()
+          const last = lastShown(slides)
+          goTo({ index: last, step: animationStepCount(slides[last]) })
+          break
+        }
         case 'b': case 'B':
           setBlank((v) => (v === 'black' ? null : 'black')); break
         case 'w': case 'W':
