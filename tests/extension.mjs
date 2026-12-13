@@ -43,6 +43,10 @@ execFileSync(process.execPath, [path.join(root, 'tests', 'make-pdf.mjs'), pdf])
 const sample = path.join(root, 'store', 'sample', 'Quarterly Business Review.pptx')
 const deck = fs.readFileSync(sample)
 
+const SLIDESHOW_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.slideshow'
+// The viewer's full-screen slideshow, which .ppsx files open straight into.
+const SHOW = '.fixed.inset-0.z-50 canvas[aria-label^="Slide"]'
+
 const server = http.createServer((req, res) => {
   if (req.url.startsWith('/files/test.pdf') && req.method === 'POST') {
     // A form sent to a .pdf address: the server's answer must reach the page unchanged.
@@ -69,6 +73,14 @@ const server = http.createServer((req, res) => {
     res.end('just a note')
   } else if (req.url.startsWith('/held')) {
     res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="Held deck.pptx"' })
+    res.end(deck)
+  } else if (req.url.startsWith('/show/named')) {
+    // A slideshow named only by Content-Disposition and its media type: no extension in the address.
+    res.writeHead(200, { 'content-type': SLIDESHOW_MIME, 'content-disposition': 'attachment; filename="Show deck.ppsx"' })
+    res.end(deck)
+  } else if (req.url.startsWith('/show/bare')) {
+    // A slideshow named by nothing but its media type.
+    res.writeHead(200, { 'content-type': SLIDESHOW_MIME })
     res.end(deck)
   } else if (req.url === '/start') {
     res.writeHead(200, { 'content-type': 'text/html' })
@@ -276,6 +288,15 @@ const { ctx, sw, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff,
   const octetViewer = await newViewerTab(beforeOctet)
   await octetViewer?.waitForSelector('aside button[aria-label^=Slide]', { timeout: 20000 }).catch(() => undefined)
   check('a download with a generic media type is rechecked once its name is known', !!octetViewer && (await octetViewer.locator('aside button[aria-label^=Slide]').count()) > 0, octetViewer ? octetViewer.url() : 'no viewer tab')
+
+  // A .ppsx whose address has no extension keeps its real name, so it opens as a slideshow.
+  for (const [label, route] of [['named by Content-Disposition', 'named'], ['named only by its media type', 'bare']]) {
+    const before = new Set(ctx.pages())
+    await startDownload('http://127.0.0.1:' + port + '/show/' + route + '?id=4')
+    const viewer = await newViewerTab(before)
+    const shown = await viewer?.waitForSelector(SHOW, { timeout: 20000 }).then(() => true, () => false)
+    check(`a .ppsx ${label} opens as a slideshow`, !!shown, viewer ? viewer.url() : 'no viewer tab')
+  }
 
   // A PDF opened from the computer (a file:// address): redirected too.
   const local = await ctx.newPage()

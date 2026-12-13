@@ -10,15 +10,17 @@ const IDB_STORE_NAME = 'pptx_store';
 // PDFs are handled too (rendered with pdf.js in the viewer).
 const PRESENTATION_EXTENSIONS = ['pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm', 'pdf'];
 const EXTENSION_RE = new RegExp(`\\.(${PRESENTATION_EXTENSIONS.join('|')})$`, 'i');
-const PRESENTATION_MIMES = new Set([
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  'application/vnd.openxmlformats-officedocument.presentationml.slideshow',
-  'application/vnd.openxmlformats-officedocument.presentationml.template',
-  'application/vnd.ms-powerpoint.presentation.macroenabled.12',
-  'application/vnd.ms-powerpoint.slideshow.macroenabled.12',
-  'application/vnd.ms-powerpoint.template.macroenabled.12',
-  'application/pdf',
-]);
+// Media types of the same files, with the extension each one stands for.
+const MIME_EXTENSIONS = {
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+  'application/vnd.openxmlformats-officedocument.presentationml.slideshow': 'ppsx',
+  'application/vnd.openxmlformats-officedocument.presentationml.template': 'potx',
+  'application/vnd.ms-powerpoint.presentation.macroenabled.12': 'pptm',
+  'application/vnd.ms-powerpoint.slideshow.macroenabled.12': 'ppsm',
+  'application/vnd.ms-powerpoint.template.macroenabled.12': 'potm',
+  'application/pdf': 'pdf',
+};
+const PRESENTATION_MIMES = new Set(Object.keys(MIME_EXTENSIONS));
 const STALE_HANDOFF_MS = 60 * 60 * 1000; // 1 hour
 
 // Access to websites is optional: the user turns it on in the viewer's settings.
@@ -169,22 +171,47 @@ function isFetchable(url) {
   return /^(https?|file):\/\//i.test(url || '');
 }
 
+/** The last part of a path, without folders. */
+const baseName = (path) => (path || '').split(/[\\/]/).pop().trim();
+
 function nameFromUrl(url) {
   try {
-    return decodeURIComponent(new URL(url).pathname.split('/').pop()) || 'document';
+    return baseName(decodeURIComponent(new URL(url).pathname));
   } catch {
-    return 'presentation.pptx';
+    return '';
   }
 }
 
-function displayName(item) {
-  const fromPath = (item.filename || '').split(/[\\/]/).pop();
-  if (fromPath) return fromPath;
-  try {
-    return decodeURIComponent(new URL(item.finalUrl || item.url).pathname.split('/').pop()) || 'document';
-  } catch {
-    return 'presentation.pptx';
+/** The file name a server gave in its Content-Disposition header, or ''. */
+function nameFromDisposition(header) {
+  if (!header) return '';
+  // RFC 6266: filename*=charset'lang'percent-encoded takes precedence over filename=.
+  const extended = /filename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(header);
+  if (extended) {
+    try {
+      return baseName(decodeURIComponent(extended[1].trim().replace(/^"(.*)"$/, '$1')));
+    } catch {
+      // Malformed encoding: fall back to the plain parameter.
+    }
   }
+  const plain = /filename\s*=\s*(?:"((?:\\.|[^"\\])*)"|([^;]+))/i.exec(header);
+  if (!plain) return '';
+  return baseName(plain[1] !== undefined ? plain[1].replace(/\\(.)/g, '$1') : plain[2]);
+}
+
+/**
+ * Picks the file name to show, from the candidates in order of trust. The first
+ * one with a known extension wins (null if it promises a different kind of file
+ * than the bytes are). Without any, the first name gets an extension from the
+ * media type, or from the bytes.
+ */
+function chooseName(candidates, mime, kind) {
+  const names = candidates.filter(Boolean);
+  const named = names.find((n) => EXTENSION_RE.test(n));
+  if (named) return nameFitsKind(named, kind) ? named : null;
+  const fromMime = MIME_EXTENSIONS[(mime || '').split(';')[0].trim().toLowerCase()];
+  const ext = fromMime && (fromMime === 'pdf') === (kind === 'pdf') ? fromMime : kind === 'pdf' ? 'pdf' : 'pptx';
+  return `${names[0] || 'document'}.${ext}`;
 }
 
 // ─── Download interception ────────────────────────────────────────────────────
@@ -301,14 +328,23 @@ function nameFitsKind(name, kind) {
  * Fetches the file and keeps it in IndexedDB for the viewer, which gets only an
  * opaque key in its address. Throws NotADocumentError, and stores nothing, when
  * the bytes are not a presentation or PDF.
+ *
+ * The name comes from the server's Content-Disposition header when it sends one,
+ * then from `names` (in order), so a file found by its media type alone keeps its
+ * real name and extension (a .ppsx then opens as a slideshow).
  */
-async function fetchAndStore(url, filename) {
+async function fetchAndStore(url, names = [], mime = '') {
   const response = await fetch(url, { credentials: 'include' });
   if (!response.ok) throw new Error(`Fetch failed: ${response.status} ${response.statusText}`);
 
   const bytes = await response.arrayBuffer();
   const kind = documentKind(bytes);
-  if (!kind || !nameFitsKind(filename, kind)) throw new NotADocumentError(`Not a presentation or PDF: ${url}`);
+  const filename = kind && chooseName(
+    [nameFromDisposition(response.headers.get('content-disposition')), ...(await names)],
+    response.headers.get('content-type') || mime,
+    kind,
+  );
+  if (!filename) throw new NotADocumentError(`Not a presentation or PDF: ${url}`);
 
   const handoffId = crypto.randomUUID();
   const db = await openIdb();
@@ -355,7 +391,11 @@ async function handlePptxDownload(item) {
       return;
     }
 
-    const handoffId = await fetchAndStore(url, displayName(item));
+    // The browser may have chosen the file name while the bytes were on their way.
+    const names = chrome.downloads.search({ id: item.id })
+      .then(([now]) => [baseName(now?.filename), baseName(item.filename), nameFromUrl(url)])
+      .catch(() => [baseName(item.filename), nameFromUrl(url)]);
+    const handoffId = await fetchAndStore(url, names, item.mime);
     if (/^file:/i.test(url)) await dropLocalCopy(item.id);
     await chrome.tabs.create({
       url: `${VIEWER_URL}?mode=intercepted&handoff=${encodeURIComponent(handoffId)}`,
@@ -403,7 +443,7 @@ chrome.contextMenus.onClicked.addListener(async (info) => {
     return;
   }
   try {
-    const handoffId = await fetchAndStore(url, nameFromUrl(url));
+    const handoffId = await fetchAndStore(url, [nameFromUrl(url)]);
     await chrome.tabs.create({
       url: `${VIEWER_URL}?mode=intercepted&handoff=${encodeURIComponent(handoffId)}`,
     });
