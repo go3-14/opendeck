@@ -55,25 +55,37 @@ chrome.runtime.onInstalled.addListener((details) => {
 // While website access is granted, opening a URL that ends in .pdf is redirected
 // to the viewer, which fetches and draws the file. The redirect rule is removed
 // again when the access is taken away, which restores the browser's own viewer.
-const PDF_RULE_ID = 1;
+const PDF_RULE_ID = 1; // web addresses
+const LOCAL_PDF_RULE_ID = 2; // files on the computer
+
+/** A rule that sends .pdf addresses matching the scheme pattern to the viewer. */
+function pdfRule(id, schemes, extraCondition) {
+  return {
+    id,
+    priority: 1,
+    action: { type: 'redirect', redirect: { regexSubstitution: VIEWER_URL + '?mode=url&src=\\1' } },
+    condition: {
+      regexFilter: `^((?:${schemes})://[^?#]*\\.pdf(?:\\?[^#]*)?)(?:#.*)?$`,
+      isUrlFilterCaseSensitive: false,
+      resourceTypes: ['main_frame'],
+      ...extraCondition,
+    },
+  };
+}
 
 async function syncPdfRule() {
   try {
     const access = await hasHostAccess();
     await chrome.declarativeNetRequest.updateDynamicRules({
-      removeRuleIds: [PDF_RULE_ID],
+      removeRuleIds: [PDF_RULE_ID, LOCAL_PDF_RULE_ID],
       addRules: access
-        ? [{
-            id: PDF_RULE_ID,
-            priority: 1,
-            action: { type: 'redirect', redirect: { regexSubstitution: VIEWER_URL + '?mode=url&src=\\1' } },
-            condition: {
-              // Web addresses and (with "Allow access to file URLs" on) PDFs opened from the computer.
-              regexFilter: '^((?:https?|file)://[^?#]*\\.pdf(?:\\?[^#]*)?)(?:#.*)?$',
-              isUrlFilterCaseSensitive: false,
-              resourceTypes: ['main_frame'],
-            },
-          }]
+        ? [
+            // Only plain page loads: a form sent to a .pdf address goes to the site as usual.
+            pdfRule(PDF_RULE_ID, 'https?', { requestMethods: ['get'] }),
+            // PDFs opened from the computer (with "Allow access to file URLs" on). These
+            // requests have no HTTP method, so they get a rule of their own.
+            pdfRule(LOCAL_PDF_RULE_ID, 'file'),
+          ]
         : [],
     });
   } catch (err) {

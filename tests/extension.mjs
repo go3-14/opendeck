@@ -41,13 +41,21 @@ const pdf = path.join(tmp, 'test.pdf')
 execFileSync(process.execPath, [path.join(root, 'tests', 'make-pdf.mjs'), pdf])
 
 const server = http.createServer((req, res) => {
-  if (req.url.startsWith('/files/test.pdf')) {
+  if (req.url.startsWith('/files/test.pdf') && req.method === 'POST') {
+    // A form sent to a .pdf address: the server's answer must reach the page unchanged.
+    req.resume()
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<!doctype html><title>posted</title><p id="posted">posted</p>')
+  } else if (req.url.startsWith('/files/test.pdf')) {
     res.writeHead(200, { 'content-type': 'application/pdf' })
     res.end(fs.readFileSync(pdf))
   } else if (req.url.startsWith('/dl')) {
     // A download link: no .pdf in the address, sent as an attachment.
     res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="report.pdf"' })
     res.end(fs.readFileSync(pdf))
+  } else if (req.url === '/start') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<!doctype html><title>start</title>')
   } else res.writeHead(404).end()
 })
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
@@ -113,7 +121,8 @@ async function newViewerTab(before) {
 {
   await new Promise((r) => setTimeout(r, 1500))
   const rules = await sw.evaluate(() => chrome.declarativeNetRequest.getDynamicRules())
-  check('the PDF redirect rule is installed when website access exists', rules.length === 1)
+  check('the PDF redirect rules are installed when website access exists', rules.length === 2, JSON.stringify(rules.map((r) => r.condition.regexFilter)))
+  check('the redirect for web addresses applies to GET requests only', rules.some((r) => /https/.test(r.condition.regexFilter) && JSON.stringify(r.condition.requestMethods) === '["get"]'))
   // This permission works only where website access was granted, so it adds no warning at install.
   check('the redirect permission is declarativeNetRequestWithHostAccess', mf.permissions.includes('declarativeNetRequestWithHostAccess') && !mf.permissions.includes('declarativeNetRequest'), mf.permissions.join(', '))
   const page = await ctx.newPage()
@@ -122,6 +131,16 @@ async function newViewerTab(before) {
   check('opening a .pdf URL redirects to the viewer', page.url().startsWith('chrome-extension://') && page.url().includes('mode=url'), page.url())
   check('the query string of the link is kept', page.url().includes('?x=1&y=2'), page.url())
   check('the viewer draws the PDF pages', (await page.locator('aside button[aria-label^=Slide]').count()) === 2)
+
+  // Only plain page loads are redirected: a form sent with POST to a .pdf address stays on the site.
+  const form = await ctx.newPage()
+  await form.goto('http://127.0.0.1:' + port + '/start')
+  await Promise.all([
+    form.waitForURL((u) => !u.href.endsWith('/start'), { timeout: 15000 }).catch(() => undefined),
+    form.evaluate((u) => { const f = document.createElement('form'); f.method = 'post'; f.action = u; document.body.append(f); f.submit() }, 'http://127.0.0.1:' + port + '/files/test.pdf'),
+  ])
+  await form.waitForLoadState().catch(() => undefined)
+  check('a form posted to a .pdf address is not redirected', form.url().startsWith('http://') && (await form.locator('#posted').count()) === 1, form.url())
 
   // A PDF sent as a download (attachment, no .pdf in the address): the download listener catches it.
   const dlPage = await ctx.newPage()
