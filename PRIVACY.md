@@ -2,19 +2,22 @@
 
 Opendeck opens PowerPoint and PDF files entirely on your device.
 
-- **No uploads, no servers, no analytics.** Presentations are read and drawn inside your browser. The extension contains no tracking and makes no network requests of its own.
-- **One fetch, only when you ask.** If you turn on "Open downloads and links here", the extension downloads the specific file you just clicked or right-clicked (the same address your browser was already fetching) so it can show it. Nothing else is requested.
-- **Recent files stay in your browser.** The last few files you opened (up to 5, 60 MB each) are stored in this browser's local database so you can reopen them. Use Settings → Clear recent files to delete them. Temporary copies made to hand a download to the viewer are deleted as soon as the viewer reads them, or after an hour at the latest.
+- **No uploads, no servers, no analytics.** Presentations are read and drawn inside your browser. The extension contains no tracking and never sends your files, or anything about you, anywhere.
+- **Files are fetched only while "Open downloads and links here" is on.** That setting is off until you turn it on in Settings. While it is on, the extension requests a file in three cases: a PowerPoint or PDF file starts downloading, you right-click a link and choose "Open in Opendeck", or you open the address of a .pdf file in a tab. It requests the same address your browser was already opening, once, and nothing else. Like the browser's own request, it includes the cookies your browser holds for that site, so files that need you to be signed in open too. The browser's own download still finishes as usual, so you always keep the file. A file opened from your computer is not copied into your Downloads folder.
+- **Private windows are left alone.** The extension does not run in private (incognito) windows, so nothing you download or open there reaches it.
+- **Recent files stay in your browser.** The last files you opened in the viewer (up to 5, at most 60 MB each) are stored in this browser's local database, with their names, sizes and when you opened them, so you can reopen them. They stay until newer files take their place or you delete them with Settings → Clear recent files. Removing the extension deletes them too.
+- **Temporary copies.** To hand a download or a right-clicked link to the viewer, the extension keeps a copy in the same local database. The viewer deletes it as soon as it reads it. A copy that was never read (for example because the tab was closed at once) is deleted the next time the extension runs after it is an hour old.
 
 ## Permissions and why
 
 | Permission | Why |
 | --- | --- |
-| `downloads` | Notice when a PowerPoint or PDF file starts downloading, so it can open in the viewer instead (the download is only cancelled after the file was read successfully). |
+| `downloads` | Notice when a PowerPoint or PDF file starts downloading, so a copy can open in the viewer. The download itself is not stopped, except for a file opened from your computer, which is already on your disk. |
 | `contextMenus` | The "Open in Opendeck" item when you right-click a presentation or PDF link. |
-| `declarativeNetRequest` | While "Open downloads and links here" is on, one redirect rule sends links to .pdf files to Opendeck's viewer. It only rewrites the address of the page you are opening and is removed when you turn the setting off. |
-| `notifications` | Tell you when a file could not be opened, or how to turn on opening downloads. |
-| Access to websites (`<all_urls>`, **optional**) | Fetch the file you downloaded or right-clicked. Not requested at install: you grant it from Settings and can remove it at any time. |
+| `declarativeNetRequestWithHostAccess` | While "Open downloads and links here" is on, a redirect rule sends pages with a .pdf address to Opendeck's viewer. It applies only to plain page loads (not forms you submit), only rewrites the address of the page you are opening, works only on sites the extension has access to, and is removed when you turn the setting off. |
+| `notifications` | Tell you when a file could not be opened, or (once per browser session) how to turn on opening downloads. |
+| `storage` | Remember, until the browser closes, which downloads are still waiting for a name and whether that notice was already shown. Kept in memory only. |
+| Access to websites (`<all_urls>`, **optional**) | Fetch the file you downloaded, right-clicked or opened as a .pdf address. Not requested at install: you grant it from Settings and can remove it at any time. |
 
 Opening local files by double-clicking needs Chrome's separate "Allow access to file URLs" switch for the extension; the extension never turns that on for you.
 
@@ -22,4 +25,4 @@ Opening local files by double-clicking needs Chrome's separate "Allow access to 
 
 Questions or concerns: open an issue at <https://github.com/go3-14/opendeck/issues>. If this policy changes, the change is recorded in this file's history on GitHub.
 
-Last updated: 2026-11-08
+Last updated: 2026-12-14
