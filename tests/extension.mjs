@@ -76,6 +76,30 @@ const check = (name, ok, detail = '') => {
   console.log((ok ? 'PASS' : 'FAIL') + '  ' + name + (ok || !detail ? '' : '  (' + detail + ')'))
   if (!ok) failures++
 }
+const extId = new URL(sw.url()).host
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+// An extension page, for asking the browser about downloads, rules and stored records.
+const extPage = await ctx.newPage()
+await extPage.goto(`chrome-extension://${extId}/viewer.html?mode=manual`)
+const api = (fn, arg) => extPage.evaluate(fn, arg)
+// Starts a download of the address from a plain page, as a click on a link with a download attribute.
+async function startDownload(url) {
+  const page = await ctx.newPage()
+  await page.goto('about:blank')
+  await page.evaluate((u) => { const a = document.createElement('a'); a.href = u; a.download = ''; document.body.append(a); a.click() }, url)
+  return page
+}
+// The browser's download entries for an address.
+const downloadsFor = (url) => api((u) => chrome.downloads.search({ url: u }), url)
+// Waits until the download of the address has finished; returns its entry, or null.
+async function finishedDownload(url, ms = 15000) {
+  for (let t = 0; t < ms; t += 250) {
+    const done = (await downloadsFor(url)).find((d) => d.state === 'complete')
+    if (done) return done
+    await sleep(250)
+  }
+  return null
+}
 // Waits for a viewer tab opened from a caught download. Tabs that were already open do not
 // count, so a check cannot pass on the tab an earlier check opened.
 async function newViewerTab(before) {
@@ -90,6 +114,8 @@ async function newViewerTab(before) {
   await new Promise((r) => setTimeout(r, 1500))
   const rules = await sw.evaluate(() => chrome.declarativeNetRequest.getDynamicRules())
   check('the PDF redirect rule is installed when website access exists', rules.length === 1)
+  // This permission works only where website access was granted, so it adds no warning at install.
+  check('the redirect permission is declarativeNetRequestWithHostAccess', mf.permissions.includes('declarativeNetRequestWithHostAccess') && !mf.permissions.includes('declarativeNetRequest'), mf.permissions.join(', '))
   const page = await ctx.newPage()
   await page.goto('http://127.0.0.1:' + port + '/files/test.pdf?x=1&y=2').catch(() => undefined)
   await page.waitForSelector('aside button[aria-label^=Slide]', { timeout: 15000 }).catch(() => undefined)
