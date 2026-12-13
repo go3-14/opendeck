@@ -16,7 +16,13 @@ export async function slideToPng(slide: Slide, scale = 2): Promise<Blob> {
   )
 }
 
-/** The slide as a JPEG data URL, compact enough to hold a whole deck in memory for printing. */
-export async function slideToJpegUrl(slide: Slide, scale = 2): Promise<string> {
-  return (await render(slide, scale)).toDataURL('image/jpeg', 0.92)
+/**
+ * The slide as a JPEG, compact enough to hold a whole deck in memory for printing.
+ * Callers show it through a Blob URL (URL.createObjectURL) and revoke it when done.
+ */
+export async function slideToJpeg(slide: Slide, scale = 2): Promise<Blob> {
+  const canvas = await render(slide, scale)
+  return new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Could not encode the image'))), 'image/jpeg', 0.92),
+  )
 }

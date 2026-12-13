@@ -1,6 +1,6 @@
 /** One printed page: a slide's image, its number and orientation. */
 export interface PrintPage {
-  /** The slide image (a JPEG data URL). */
+  /** A Blob URL of the slide image; the export hook revokes it after printing. */
   src: string
   /** The slide's own number (hidden slides are left out, so pages can skip numbers). */
   number: number

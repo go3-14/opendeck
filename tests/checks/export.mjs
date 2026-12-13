@@ -1,5 +1,5 @@
 // Exports: Download original, Export as PDF, and Print (orientation,
-// one print call, hidden slides left out).
+// one print call, Blob URLs revoked, hidden slides left out).
 import fs from 'node:fs'
 import path from 'node:path'
 import JSZip from 'jszip'
@@ -37,7 +37,7 @@ async function printOnce(page, trigger) {
   return started
 }
 
-/** Hidden slides are left out of PDF export and print. */
+/** Hidden slides and Blob URLs. */
 async function notesAndHiddenChecks() {
   const download = async (page, label) => {
     await openMenu(page)
@@ -65,8 +65,8 @@ async function notesAndHiddenChecks() {
     check('hidden slides: PDF export has one page fewer (7 of 8)', pdfPages === 7, `${pdfPages} pages`)
   })
 
-  // Print: the hidden slide is left out.
-  await step('print (hidden slide)', async () => {
+  // Print (slides only): hidden slide left out; images are Blob URLs, revoked after printing.
+  await step('print (hidden slide, Blob URLs)', async () => {
     const started = await printOnce(deck, async () => {
       await openMenu(deck)
       await menuItem(deck, 'Print…').click()
@@ -75,9 +75,19 @@ async function notesAndHiddenChecks() {
     if (started) {
       const info = await deck.evaluate(() => ({
         slides: Array.from(document.querySelectorAll('.print-page')).map((p) => Number(p.dataset.slide)),
+        srcs: Array.from(document.querySelectorAll('.print-pages img')).map((i) => i.src),
       }))
-      await deck.evaluate(() => window.dispatchEvent(new Event('afterprint')))
       check('hidden slides: print has one page fewer (slides 1, 3-8)', JSON.stringify(info.slides) === JSON.stringify([1, 3, 4, 5, 6, 7, 8]), JSON.stringify(info.slides))
+      check('print: page images are Blob URLs, not data URLs', info.srcs.length > 0 && info.srcs.every((s) => s.startsWith('blob:')), info.srcs[0]?.slice(0, 30))
+      const live = (srcs) => deck.evaluate((list) => Promise.all(list.map((s) => fetch(s).then(() => true, () => false))), srcs)
+      check('print: the Blob URLs load while printing', (await live(info.srcs)).every(Boolean))
+      await deck.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+      await deck.waitForSelector('.print-pages', { state: 'detached' })
+      const before = problems.length
+      check('print: the Blob URLs are revoked after printing (afterprint)', (await live(info.srcs)).every((ok) => !ok))
+      // Fetching a revoked URL logs a load error by design; only those are dropped.
+      await deck.waitForTimeout(200)
+      problems.splice(before, problems.length - before, ...problems.slice(before).filter((p) => !/ERR_FILE_NOT_FOUND/.test(p)))
     }
   })
 

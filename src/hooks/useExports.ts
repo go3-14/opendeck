@@ -4,7 +4,7 @@ import { mimeFor, saveBlob } from '@/lib/download'
 import { isPdfPage } from '@/lib/pdf'
 import { exportPdf } from '@/lib/pdfExport'
 import { exportSlidesAsZip, type Slide } from '@/lib/pptx'
-import { slideToJpegUrl, slideToPng } from '@/lib/slideImage'
+import { slideToJpeg, slideToPng } from '@/lib/slideImage'
 import { outline, slideText } from '@/lib/slideText'
 
 interface Options {
@@ -51,6 +51,8 @@ export function useExports({ slides, index, filename, original, setError, showNo
   // ── Print ─────────────────────────────────────────────────────────────────
   // Printing / Save as PDF: render every visible slide, show them as pages, then open
   // the print dialog.
+  // The images are Blob URLs (a whole deck of data URLs would be held as huge strings);
+  // they are revoked once printing ends (afterprint), or if the document closes first.
   // True from the start of preparing the pages until printing ends, so a second Print
   // (a repeated Ctrl+P) does not open a second dialog.
   const printing = useRef(false)
@@ -64,23 +66,41 @@ export function useExports({ slides, index, filename, original, setError, showNo
       for (const [k, { slide, number }] of visible.entries()) {
         showNotice(`Preparing pages ${k + 1}/${visible.length}…`, 0)
         pages.push({
-          src: await slideToJpegUrl(slide),
+          src: URL.createObjectURL(await slideToJpeg(slide)),
           number,
           portrait: slide.height > slide.width,
         })
         await new Promise((r) => setTimeout(r, 0))
       }
+      if (!mounted.current) throw new Error('the document was closed')
       showNotice(null)
       setPrintPages(pages)
     } catch (err) {
+      for (const p of pages) URL.revokeObjectURL(p.src)
       printing.current = false
       showNotice(null)
       setError(`Could not prepare the pages: ${err instanceof Error ? err.message : err}`)
     }
   }
+  // The Blob URLs on show, revoked when printing ends or the document closes.
+  const printUrls = useRef<string[]>([])
+  const revokePrintUrls = () => {
+    for (const url of printUrls.current) URL.revokeObjectURL(url)
+    printUrls.current = []
+  }
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      revokePrintUrls()
+    }
+  }, [])
   useEffect(() => {
     if (!printPages) return
+    printUrls.current = printPages.map((p) => p.src)
     const finish = () => {
+      revokePrintUrls()
       printing.current = false
       setPrintPages(null)
     }
