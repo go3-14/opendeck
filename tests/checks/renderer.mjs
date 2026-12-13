@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import JSZip from 'jszip'
 import {
-  browser, check, countColour, fixture, near, openDeck, openFixture, pixel, showSlide, watch, work,
+  browser, check, countColour, fixture, near, openDeck, openFixture, origin, pixel, showSlide, watch, work,
 } from '../harness.mjs'
 
 /** The fixture deck with some of its parts rewritten: { 'ppt/...': (xml) => xml }. */
@@ -143,6 +143,40 @@ async function hostileDecks() {
     // A runaway tick loop either hangs (caught by within) or ends in an error that leaves slide 8 undrawn.
     const pie = await countColour(page, [648, 115, 936, 375], [255, 192, 0])
     check('chart axis: tiny and empty value ranges draw without hanging', pie > 3000 && problems.length === 0, `pie pixels ${pie}; ${problems.slice(0, 2).join(' | ')}`)
+    await page.close()
+  })
+
+  // Canvas limits: a slide or PDF page whose canvas would be 30000 x 30000 px (900 MP).
+  await scenario('canvas limits: oversized canvases are scaled down', async () => {
+    const page = await browser.newPage()
+    const problems = watch(page)
+    await page.goto(`${origin}/__blank.html`)
+    const result = await within(30000, page.evaluate(async () => {
+      const { renderSlide } = await import('/__renderer/render-canvas.js')
+      const { drawPdfOffscreen } = await import('/__renderer/render-pdf.js')
+      const slide = { width: 15000, height: 15000, background: { type: 'solid', color: '#ff0000' }, shapes: [] }
+      const canvas = document.createElement('canvas')
+      const drawn = await renderSlide(slide, canvas, 2, 1)
+      const g = canvas.getContext('2d')
+      const centre = Array.from(g.getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data.slice(0, 3))
+
+      let pdfScale = 0
+      const fakePage = {
+        getViewport: ({ scale }) => { pdfScale = scale; return { scale } },
+        render: () => ({ promise: Promise.resolve(), cancel() {} }),
+      }
+      const pdf = await drawPdfOffscreen({ page: fakePage, width: 15000, height: 15000 }, 2, 1, false)
+      return {
+        drawn, slide: [canvas.width, canvas.height], centre,
+        pdf: [pdf.width, pdf.height], pdfScale, pdfWanted: pdf.width / 15000,
+      }
+    }), 'canvas limits')
+    const area = ([w, h]) => w * h
+    check('canvas limits: a 30000x30000 px slide is drawn at most 64 MP', result.drawn && area(result.slide) <= 8192 * 8192 && result.slide[0] > 1000, JSON.stringify(result.slide))
+    check('canvas limits: the scaled-down slide is drawn', near(result.centre, [255, 0, 0]), `got ${result.centre}`)
+    check('canvas limits: a 30000x30000 px PDF page is drawn at most 64 MP', area(result.pdf) <= 8192 * 8192 && result.pdf[0] > 1000, JSON.stringify(result.pdf))
+    check('canvas limits: the PDF viewport matches the smaller canvas', Math.abs(result.pdfScale - result.pdfWanted) < 0.01, `${result.pdfScale} vs ${result.pdfWanted}`)
+    check('canvas limits: no console errors', problems.length === 0, problems.slice(0, 3).join(' | '))
     await page.close()
   })
 }

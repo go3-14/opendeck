@@ -10,7 +10,7 @@
 import { drawFallbackBadge } from './fallback-notice.js';
 import { drawChart } from './render-chart.js';
 import { wrapContext } from './dark.js';
-import { drawPdfOffscreen } from './render-pdf.js';
+import { drawPdfOffscreen, fitDpr } from './render-pdf.js';
 
 const LINE_HEIGHT = 1.2; // line box = font size × 1.2 (typical for Calibri/Arial)
 const DESCENT = 0.25; // baseline sits this many em above the line box bottom
@@ -863,13 +863,11 @@ function drawSlideOffscreen(slide, scale, dpr, step, invert) {
   const { width, height, background, shapes } = slide;
   const cssW = width * scale;
   const cssH = height * scale;
-  if (cssW > 32767 || cssH > 32767 || cssW * dpr > 268000000 || cssH * dpr > 268000000) {
-    throw new Error(`Slide canvas is too large: ${Math.round(cssW)}×${Math.round(cssH)}px`);
-  }
+  dpr = fitDpr(cssW, cssH, dpr); // an oversized slide is drawn at a lower resolution
 
   const off = document.createElement('canvas');
-  off.width = Math.round(cssW * dpr);
-  off.height = Math.round(cssH * dpr);
+  off.width = Math.max(1, Math.round(cssW * dpr));
+  off.height = Math.max(1, Math.round(cssH * dpr));
   const raw = off.getContext('2d');
   if (!raw) throw new Error('2D canvas context is unavailable');
   raw.scale(dpr, dpr); // all drawing below is in CSS pixels
