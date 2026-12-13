@@ -12,6 +12,7 @@
 // SlideModel = { width, height, background: Fill, shapes: Shape[], animation }
 // animation = null | { initialHidden: id[], clickSteps: [[{id, show}]] }  (see parseAnimations)
 // transition = null | { type, dir, ms }; notes = speaker notes text
+// hidden = true when the slide is hidden in PowerPoint (show="0" on <p:sld>)
 // Fill  = {type:'none'} | {type:'solid', color} |
 //         {type:'gradient', stops:[{pos,color}], angle, radial} |
 //         {type:'image', loadBlob, crop}
@@ -970,7 +971,7 @@ export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels 
 
   const fallbackBg = { type: 'solid', color: themeCtx.resolveColor('bg1') };
   if (!slideDoc || slideDoc.documentElement.localName === 'parsererror') {
-    return { width, height, background: fallbackBg, shapes: [] };
+    return { width, height, background: fallbackBg, shapes: [], hidden: false };
   }
 
   const slideNumber = inherit.slideNumber ?? 1;
@@ -1012,5 +1013,7 @@ export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels 
     animation: parseAnimations(slideDoc),
     transition: parseTransition(slideDoc),
     notes: inherit.notes || '',
+    // A hidden slide is still parsed and drawn; the viewer decides where to skip it.
+    hidden: root(slideDoc).getAttribute('show') === '0',
   };
 }
