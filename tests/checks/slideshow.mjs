@@ -1,4 +1,4 @@
-// Slideshow: animation builds, speaker view, the mouse wheel and dark mode.
+// Slideshow: animation builds, speaker view, the mouse wheel, dark mode and render failures.
 import { SHOW, check, near, openFixture, pixel, settle, showSlide } from '../harness.mjs'
 
 export default async function slideshow() {
@@ -55,6 +55,44 @@ export default async function slideshow() {
   }
 
   await darkSlideshow()
+  await renderFailure()
+}
+
+// A slide that fails to draw shows an error placeholder, not the previous slide.
+async function renderFailure() {
+  try {
+    const { page, problems } = await openFixture()
+    await showSlide(page, 1)
+    await page.click('button:has-text("Present")')
+    await page.waitForSelector(SHOW)
+    await settle(page, SHOW)
+    const corner = [20, 20]
+    const before = await pixel(page, ...corner, SHOW)
+
+    // Make every new slide drawing fail (renderSlide scales its off-screen canvas first).
+    await page.evaluate(() => {
+      const scale = CanvasRenderingContext2D.prototype.scale
+      window.__realScale = scale
+      CanvasRenderingContext2D.prototype.scale = function () { throw new Error('test: drawing broken') }
+    })
+    await page.keyboard.press('ArrowRight')
+    await page.waitForSelector(`${SHOW}[data-render-error]`, { timeout: 5000 }).catch(() => undefined)
+    const failed = await page.$(`${SHOW}[data-render-error]`)
+    const bg = await pixel(page, ...corner, SHOW)
+    check('slideshow: a slide that fails to draw shows the error placeholder', !!failed && near(bg, [228, 228, 231], 6) && !near(bg, before, 6), `got ${bg}, before ${before}`)
+
+    await page.evaluate(() => { CanvasRenderingContext2D.prototype.scale = window.__realScale })
+    await page.keyboard.press('ArrowRight')
+    await settle(page, SHOW)
+    check('slideshow: the next slide that draws clears the placeholder', !(await page.$(`${SHOW}[data-render-error]`)))
+    await page.keyboard.press('Escape')
+
+    const unexpected = problems.filter((p) => !p.includes('Slide render failed'))
+    check('slideshow (render failure): no other console errors', unexpected.length === 0, unexpected.slice(0, 3).join(' | '))
+    await page.close()
+  } catch (err) {
+    check('slideshow (render failure) checks ran', false, String(err))
+  }
 }
 
 // Dark mode inverts slides in the viewer only: the slideshow, its next-slide
