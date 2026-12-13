@@ -107,9 +107,15 @@ async function launch(extDir, name) {
   fs.mkdirSync(path.join(profile, 'Default'), { recursive: true })
   fs.writeFileSync(path.join(profile, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: downloadsDir, prompt_for_download: false, directory_upgrade: true } }))
 
+  const xdgConfig = path.join(tmp, name + '-config')
+  fs.mkdirSync(xdgConfig)
+  fs.writeFileSync(path.join(xdgConfig, 'user-dirs.dirs'), `XDG_DOWNLOAD_DIR="${downloadsDir}"\n`)
   const ctx = await chromium.launchPersistentContext(profile, {
     executablePath: browserPath,
     headless: false,
+    // On Linux the browser also probes the user's download folder at start (from the XDG user
+    // directories); give it a configuration where that folder is the test's own.
+    env: { ...process.env, XDG_CONFIG_HOME: xdgConfig },
     args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', '--headless=new'],
   })
   let sw = ctx.serviceWorkers()[0]
@@ -288,6 +294,10 @@ const { ctx, sw, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff,
   const octetViewer = await newViewerTab(beforeOctet)
   await octetViewer?.waitForSelector('aside button[aria-label^=Slide]', { timeout: 20000 }).catch(() => undefined)
   check('a download with a generic media type is rechecked once its name is known', !!octetViewer && (await octetViewer.locator('aside button[aria-label^=Slide]').count()) > 0, octetViewer ? octetViewer.url() : 'no viewer tab')
+  // Its name and media type change in separate events; only one viewer tab may open.
+  await sleep(1500)
+  const octetTabs = ctx.pages().filter((p) => !beforeOctet.has(p) && p.url().includes('mode=intercepted'))
+  check('a download rechecked by several events opens one viewer tab', octetTabs.length === 1, String(octetTabs.length))
 
   // A .ppsx whose address has no extension keeps its real name, so it opens as a slideshow.
   for (const [label, route] of [['named by Content-Disposition', 'named'], ['named only by its media type', 'bare']]) {
@@ -312,9 +322,13 @@ const { ctx, sw, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff,
     const viewer = await newViewerTab(beforeNav)
     await viewer?.waitForSelector('aside button[aria-label^=Slide]', { timeout: 20000 }).catch(() => undefined)
     check('a local .pptx (file://) opens in the viewer', !!viewer && viewer.url().includes('mode=intercepted') && (await viewer.locator('aside button[aria-label^=Slide]').count()) > 0, viewer ? viewer.url() : 'no viewer tab')
-    // The file is already on the computer, so the browser's copy of it is cancelled.
-    const copies = (await downloadsFor(pathToFileURL(sample).href)).filter((d) => d.state === 'complete')
-    check('a local .pptx is not also copied into Downloads', copies.length === 0, JSON.stringify(copies))
+    // The file is already on the computer, so the browser's copy of it is cancelled. A small file
+    // is often copied before the viewer has read it; that finished copy must then stay, so the
+    // check accepts either outcome but no cancelled entry left behind and no erased copy.
+    await sleep(500)
+    const entries = await downloadsFor(pathToFileURL(sample).href)
+    const ok = entries.length === 0 || (entries.length === 1 && entries[0].state === 'complete' && entries[0].exists)
+    check('a local .pptx copy is cancelled, or kept if it had already finished', ok, JSON.stringify(entries))
   }
 
   // A download that is still waiting for its name when the browser stops the idle worker is
@@ -333,6 +347,9 @@ const { ctx, sw, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff,
   const heldViewer = await newViewerTab(beforeHeld)
   await heldViewer?.waitForSelector('aside button[aria-label^=Slide]', { timeout: 20000 }).catch(() => undefined)
   check('the worker stopped while a download waited for its name', heldStopped)
+  await sleep(1500)
+  const heldTabs = ctx.pages().filter((p) => !beforeHeld.has(p) && p.url().includes('mode=intercepted'))
+  check('a download pending across a worker restart opens one viewer tab', heldTabs.length === 1, String(heldTabs.length))
   check('a download pending when the worker stopped still opens in the viewer', !!heldViewer && (await heldViewer.locator('aside button[aria-label^=Slide]').count()) > 0, heldViewer ? heldViewer.url() : JSON.stringify(await downloadsFor(heldUrl)))
 
   // A copy the viewer never read is removed whenever the worker starts, not only when the
