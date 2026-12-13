@@ -83,4 +83,20 @@ export default async function viewer() {
   } catch (err) {
     check('viewer checks ran', false, String(err))
   }
+
+  try {
+    // A slow open that started first does not replace a file opened after it.
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+    await servePdf(page, 2500)
+    await page.goto(`${base}?mode=url&src=${origin}/slow/report.pdf`)
+    await page.waitForSelector('[role=status]:has-text("Downloading")')
+    await page.setInputFiles('input[type=file]', fixture)
+    await page.waitForSelector('[aria-label="Slide 8"]', { timeout: 30000 })
+    await page.waitForTimeout(4000) // the PDF has arrived and been read by now
+    const shown = { slides: await page.locator('aside button[aria-label^=Slide]').count(), header: await page.locator('header').innerText() }
+    check('stale open: the file opened last stays shown', shown.slides === 8 && shown.header.includes('rich.pptx'), JSON.stringify(shown))
+    await page.close()
+  } catch (err) {
+    check('stale open checks ran', false, String(err))
+  }
 }
