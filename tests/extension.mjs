@@ -67,6 +67,9 @@ const server = http.createServer((req, res) => {
   } else if (req.url.startsWith('/note.txt')) {
     res.writeHead(200, { 'content-type': 'text/plain', 'content-disposition': 'attachment; filename="note.txt"' })
     res.end('just a note')
+  } else if (req.url.startsWith('/held')) {
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="Held deck.pptx"' })
+    res.end(deck)
   } else if (req.url === '/start') {
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end('<!doctype html><title>start</title>')
@@ -75,21 +78,140 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
 const port = server.address().port
 
-// Downloads go to a folder of the test's own, never the user's Downloads folder.
-const downloadsDir = path.join(tmp, 'downloads')
-fs.mkdirSync(downloadsDir)
-fs.mkdirSync(path.join(tmp, 'profile', 'Default'), { recursive: true })
-fs.writeFileSync(path.join(tmp, 'profile', 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: downloadsDir, prompt_for_download: false, directory_upgrade: true } }))
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+let failures = 0
+const check = (name, ok, detail = '') => {
+  console.log((ok ? 'PASS' : 'FAIL') + '  ' + name + (ok || !detail ? '' : '  (' + detail + ')'))
+  if (!ok) failures++
+}
 
-const ctx = await chromium.launchPersistentContext(path.join(tmp, 'profile'), {
-  executablePath: browserPath,
-  headless: false,
-  args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', '--headless=new'],
-})
-let sw = ctx.serviceWorkers()[0]
-if (!sw) sw = await ctx.waitForEvent('serviceworker', { timeout: 15000 }).catch(() => null)
-if (!sw) {
-  await ctx.close()
+// Starts the browser with the extension in a fresh profile and returns helpers bound to it, or
+// null when the extension's service worker does not start.
+async function launch(extDir, name) {
+  // Downloads go to a folder of the test's own, never the user's Downloads folder.
+  const profile = path.join(tmp, name)
+  const downloadsDir = path.join(tmp, name + '-downloads')
+  fs.mkdirSync(downloadsDir)
+  fs.mkdirSync(path.join(profile, 'Default'), { recursive: true })
+  fs.writeFileSync(path.join(profile, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: downloadsDir, prompt_for_download: false, directory_upgrade: true } }))
+
+  const ctx = await chromium.launchPersistentContext(profile, {
+    executablePath: browserPath,
+    headless: false,
+    args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', '--headless=new'],
+  })
+  let sw = ctx.serviceWorkers()[0]
+  if (!sw) sw = await ctx.waitForEvent('serviceworker', { timeout: 15000 }).catch(() => null)
+  if (!sw) {
+    await ctx.close()
+    return null
+  }
+  const extId = new URL(sw.url()).host
+  // An extension page, for asking the browser about downloads, rules and stored records.
+  const extPage = await ctx.newPage()
+  await extPage.goto(`chrome-extension://${extId}/viewer.html?mode=manual`)
+  const api = (fn, arg) => extPage.evaluate(fn, arg)
+  // Playwright saves downloads under random names; let the browser name them as it normally
+  // would, so the extension sees the real file name.
+  {
+    const cdp = await ctx.newCDPSession(extPage)
+    await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloadsDir })
+    await cdp.detach()
+  }
+
+  // Starts a download of the address from a page on the same site, as a click on a link with a
+  // download attribute (browsers ignore that attribute on links to other sites).
+  async function startDownload(url) {
+    const page = await ctx.newPage()
+    await page.goto(new URL('/start', url).href)
+    await page.evaluate((u) => { const a = document.createElement('a'); a.href = u; a.download = ''; document.body.append(a); a.click() }, url)
+    return page
+  }
+  // Whether an instance of the extension's service worker is running.
+  async function workerRunning() {
+    const cdp = await ctx.newCDPSession(extPage)
+    const { targetInfos } = await cdp.send('Target.getTargets')
+    await cdp.detach()
+    return targetInfos.some((t) => t.type === 'service_worker' && t.url.includes(extId))
+  }
+  // Stops the extension's service worker, as the browser does when it has been idle. True once
+  // the browser reports it stopped (an event may start a new instance straight away).
+  async function stopWorker() {
+    const cdp = await ctx.newCDPSession(extPage)
+    const versions = new Map()
+    let stopped = false
+    cdp.on('ServiceWorker.workerVersionUpdated', (e) => e.versions.forEach((v) => {
+      versions.set(v.versionId, v)
+      if (v.runningStatus === 'stopped' && v.scriptURL.includes(extId)) stopped = true
+    }))
+    await cdp.send('ServiceWorker.enable')
+    for (let i = 0; i < 20 && ![...versions.values()].some((v) => v.runningStatus === 'running'); i++) await sleep(100)
+    stopped = false
+    for (const v of versions.values()) {
+      if (v.runningStatus === 'running') await cdp.send('ServiceWorker.stopWorker', { versionId: v.versionId })
+    }
+    for (let t = 0; t < 10000 && !stopped; t += 100) await sleep(100)
+    await cdp.detach()
+    return stopped
+  }
+  // Starts the worker again with an event it listens to: an unrelated download.
+  let wakeCount = 0
+  async function wakeWorker() {
+    await startDownload('http://127.0.0.1:' + port + '/note.txt?n=' + ++wakeCount)
+    for (let t = 0; t < 10000; t += 100) {
+      if (await workerRunning()) return true
+      await sleep(100)
+    }
+    return false
+  }
+  // The handoff records waiting in IndexedDB for a viewer tab, and a way to add one.
+  const handoffKeys = () => api(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('pptx_viewer', 1)
+    open.onupgradeneeded = () => open.result.createObjectStore('pptx_store')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const req = open.result.transaction('pptx_store').objectStore('pptx_store').getAllKeys()
+      req.onsuccess = () => { open.result.close(); resolve(req.result) }
+      req.onerror = () => reject(req.error)
+    }
+  }))
+  const putHandoff = (key, timestamp) => api(([k, ts]) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('pptx_viewer', 1)
+    open.onupgradeneeded = () => open.result.createObjectStore('pptx_store')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const tx = open.result.transaction('pptx_store', 'readwrite')
+      tx.objectStore('pptx_store').put({ filename: 'old.pptx', bytes: new ArrayBuffer(4), timestamp: ts }, k)
+      tx.oncomplete = () => { open.result.close(); resolve() }
+      tx.onerror = () => reject(tx.error)
+    }
+  }), [key, timestamp])
+  // The browser's download entries for an address.
+  const downloadsFor = (url) => api((u) => chrome.downloads.search({ url: u }), url)
+  // Waits until the download of the address has finished; returns its entry, or null.
+  async function finishedDownload(url, ms = 15000) {
+    for (let t = 0; t < ms; t += 250) {
+      const done = (await downloadsFor(url)).find((d) => d.state === 'complete')
+      if (done) return done
+      await sleep(250)
+    }
+    return null
+  }
+  // Waits for a viewer tab opened from a caught download. Tabs that were already open do not
+  // count, so a check cannot pass on the tab an earlier check opened.
+  async function newViewerTab(before) {
+    for (let i = 0; i < 60; i++) {
+      const tab = ctx.pages().find((p) => !before.has(p) && p.url().includes('mode=intercepted'))
+      if (tab) return tab
+      await sleep(250)
+    }
+    return null
+  }
+  return { ctx, sw, api, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff, downloadsFor, finishedDownload, newViewerTab }
+}
+
+const main = await launch(ext, 'profile')
+if (!main) {
   server.close()
   fs.rmSync(tmp, { recursive: true, force: true })
   if (explicit) {
@@ -99,108 +221,7 @@ if (!sw) {
   console.log('SKIP  this browser did not load the extension: ' + browserPath)
   process.exit(0)
 }
-let failures = 0
-const check = (name, ok, detail = '') => {
-  console.log((ok ? 'PASS' : 'FAIL') + '  ' + name + (ok || !detail ? '' : '  (' + detail + ')'))
-  if (!ok) failures++
-}
-const extId = new URL(sw.url()).host
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-// An extension page, for asking the browser about downloads, rules and stored records.
-const extPage = await ctx.newPage()
-await extPage.goto(`chrome-extension://${extId}/viewer.html?mode=manual`)
-const api = (fn, arg) => extPage.evaluate(fn, arg)
-// Playwright saves downloads under random names; let the browser name them as it normally
-// would, so the extension sees the real file name.
-{
-  const cdp = await ctx.newCDPSession(extPage)
-  await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloadsDir })
-  await cdp.detach()
-}
-// Starts a download of the address from a page on the same site, as a click on a link with a
-// download attribute (browsers ignore that attribute on links to other sites).
-async function startDownload(url) {
-  const page = await ctx.newPage()
-  await page.goto(new URL('/start', url).href)
-  await page.evaluate((u) => { const a = document.createElement('a'); a.href = u; a.download = ''; document.body.append(a); a.click() }, url)
-  return page
-}
-// Whether the extension's service worker is running, as the browser reports it.
-async function workerRunning() {
-  const cdp = await ctx.newCDPSession(extPage)
-  const { targetInfos } = await cdp.send('Target.getTargets')
-  await cdp.detach()
-  return targetInfos.some((t) => t.type === 'service_worker' && t.url.includes(extId))
-}
-async function waitForWorker(running, ms = 10000) {
-  for (let t = 0; t < ms; t += 100) {
-    if ((await workerRunning()) === running) return true
-    await sleep(100)
-  }
-  return false
-}
-// Stops the extension's service worker, as the browser does when it has been idle.
-async function stopWorker() {
-  const cdp = await ctx.newCDPSession(extPage)
-  const versions = new Map()
-  cdp.on('ServiceWorker.workerVersionUpdated', (e) => e.versions.forEach((v) => versions.set(v.versionId, v)))
-  await cdp.send('ServiceWorker.enable')
-  for (let i = 0; i < 20 && ![...versions.values()].some((v) => v.runningStatus === 'running'); i++) await sleep(100)
-  for (const v of versions.values()) {
-    if (v.runningStatus === 'running') await cdp.send('ServiceWorker.stopWorker', { versionId: v.versionId })
-  }
-  await cdp.detach()
-  return waitForWorker(false)
-}
-// Starts the worker again with an event it listens to: an unrelated download.
-let wakeCount = 0
-async function wakeWorker() {
-  await startDownload('http://127.0.0.1:' + port + '/note.txt?n=' + ++wakeCount)
-  return waitForWorker(true)
-}
-// The handoff records waiting in IndexedDB for a viewer tab.
-const handoffKeys = () => api(() => new Promise((resolve, reject) => {
-  const open = indexedDB.open('pptx_viewer', 1)
-  open.onupgradeneeded = () => open.result.createObjectStore('pptx_store')
-  open.onerror = () => reject(open.error)
-  open.onsuccess = () => {
-    const req = open.result.transaction('pptx_store').objectStore('pptx_store').getAllKeys()
-    req.onsuccess = () => { open.result.close(); resolve(req.result) }
-    req.onerror = () => reject(req.error)
-  }
-}))
-const putHandoff = (key, timestamp) => api(([k, ts]) => new Promise((resolve, reject) => {
-  const open = indexedDB.open('pptx_viewer', 1)
-  open.onupgradeneeded = () => open.result.createObjectStore('pptx_store')
-  open.onerror = () => reject(open.error)
-  open.onsuccess = () => {
-    const tx = open.result.transaction('pptx_store', 'readwrite')
-    tx.objectStore('pptx_store').put({ filename: 'old.pptx', bytes: new ArrayBuffer(4), timestamp: ts }, k)
-    tx.oncomplete = () => { open.result.close(); resolve() }
-    tx.onerror = () => reject(tx.error)
-  }
-}), [key, timestamp])
-// The browser's download entries for an address.
-const downloadsFor = (url) => api((u) => chrome.downloads.search({ url: u }), url)
-// Waits until the download of the address has finished; returns its entry, or null.
-async function finishedDownload(url, ms = 15000) {
-  for (let t = 0; t < ms; t += 250) {
-    const done = (await downloadsFor(url)).find((d) => d.state === 'complete')
-    if (done) return done
-    await sleep(250)
-  }
-  return null
-}
-// Waits for a viewer tab opened from a caught download. Tabs that were already open do not
-// count, so a check cannot pass on the tab an earlier check opened.
-async function newViewerTab(before) {
-  for (let i = 0; i < 60; i++) {
-    const tab = ctx.pages().find((p) => !before.has(p) && p.url().includes('mode=intercepted'))
-    if (tab) return tab
-    await new Promise((r) => setTimeout(r, 250))
-  }
-  return null
-}
+const { ctx, sw, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff, downloadsFor, finishedDownload, newViewerTab } = main
 {
   await new Promise((r) => setTimeout(r, 1500))
   const rules = await sw.evaluate(() => chrome.declarativeNetRequest.getDynamicRules())
@@ -275,6 +296,24 @@ async function newViewerTab(before) {
     check('a local .pptx is not also copied into Downloads', copies.length === 0, JSON.stringify(copies))
   }
 
+  // A download that is still waiting for its name when the browser stops the idle worker is
+  // opened by the next worker. The test holds the name back until the worker has stopped.
+  await sw.evaluate(() => {
+    chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+      if (item.url.includes('/held')) return true // never answered: the name stays unknown
+    })
+  })
+  const heldUrl = 'http://127.0.0.1:' + port + '/held?id=1'
+  const beforeHeld = new Set(ctx.pages())
+  await startDownload(heldUrl)
+  for (let i = 0; i < 40 && !(await downloadsFor(heldUrl)).length; i++) await sleep(100)
+  await sleep(500)
+  const heldStopped = await stopWorker()
+  const heldViewer = await newViewerTab(beforeHeld)
+  await heldViewer?.waitForSelector('aside button[aria-label^=Slide]', { timeout: 20000 }).catch(() => undefined)
+  check('the worker stopped while a download waited for its name', heldStopped)
+  check('a download pending when the worker stopped still opens in the viewer', !!heldViewer && (await heldViewer.locator('aside button[aria-label^=Slide]').count()) > 0, heldViewer ? heldViewer.url() : JSON.stringify(await downloadsFor(heldUrl)))
+
   // A copy the viewer never read is removed whenever the worker starts, not only when the
   // browser does, so none outlives the hour the privacy policy promises.
   await putHandoff('test-stale', Date.now() - 2 * 60 * 60 * 1000)
@@ -292,6 +331,51 @@ async function newViewerTab(before) {
   check('a recent handoff is kept by the sweep', keys.includes('test-fresh'), JSON.stringify(keys))
 }
 await ctx.close()
+
+// Without website access (the manifest as shipped, nothing granted): a presentation download
+// shows the "one more step" notice once per browser session, even after the worker restarts.
+// This copy records notifications in a test database instead of showing them.
+const plainExt = path.join(tmp, 'ext-no-access')
+fs.cpSync(path.join(root, 'dist'), plainExt, { recursive: true })
+const plainSw = path.join(plainExt, 'background.js')
+fs.writeFileSync(plainSw, fs.readFileSync(plainSw, 'utf8').replace("'use strict';", `'use strict';
+chrome.notifications.create = (id, options) => new Promise((resolve) => {
+  const open = indexedDB.open('opendeck_test', 1)
+  open.onupgradeneeded = () => open.result.createObjectStore('notifications', { autoIncrement: true })
+  open.onsuccess = () => {
+    const tx = open.result.transaction('notifications', 'readwrite')
+    tx.objectStore('notifications').add(id)
+    tx.oncomplete = () => { open.result.close(); resolve(id) }
+  }
+})`))
+const plain = await launch(plainExt, 'no-access')
+if (!plain) check('the extension starts without website access', false)
+else {
+  const notices = () => plain.api(() => new Promise((resolve) => {
+    const open = indexedDB.open('opendeck_test', 1)
+    open.onupgradeneeded = () => open.result.createObjectStore('notifications', { autoIncrement: true })
+    open.onsuccess = () => {
+      const req = open.result.transaction('notifications').objectStore('notifications').getAll()
+      req.onsuccess = () => { open.result.close(); resolve(req.result) }
+    }
+  }))
+  const countNotices = async () => (await notices()).filter((id) => id === 'pptx-needs-access').length
+  const firstUrl = 'http://127.0.0.1:' + port + '/dl?id=21'
+  await plain.startDownload(firstUrl)
+  const firstDone = await plain.finishedDownload(firstUrl)
+  for (let t = 0; t < 5000 && (await countNotices()) === 0; t += 250) await sleep(250)
+  check('a download without website access shows how to turn it on', (await countNotices()) === 1, JSON.stringify(await notices()))
+  check('a download without website access completes normally', !!firstDone)
+  const stopped = await plain.stopWorker()
+  const secondUrl = 'http://127.0.0.1:' + port + '/dl?id=22'
+  await plain.startDownload(secondUrl)
+  await plain.finishedDownload(secondUrl)
+  await sleep(2000)
+  check('the worker stopped between the two downloads', stopped)
+  check('the notice is not repeated after the worker restarts', (await countNotices()) === 1, JSON.stringify(await notices()))
+  await plain.ctx.close()
+}
+
 server.close()
 fs.rmSync(tmp, { recursive: true, force: true })
 if (failures) process.exit(1)

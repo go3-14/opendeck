@@ -24,12 +24,23 @@ const STALE_HANDOFF_MS = 60 * 60 * 1000; // 1 hour
 // Access to websites is optional: the user turns it on in the viewer's settings.
 const hasHostAccess = () => chrome.permissions.contains({ origins: ['<all_urls>'] });
 const SETTINGS_URL = `${VIEWER_URL}?mode=manual&settings=1`;
+
+// ─── State that outlives the worker ──────────────────────────────────────────
+// The browser stops an idle worker and starts a fresh one for the next event, so
+// anything that must last for the browser session is kept in storage.session
+// (memory only, cleared when the browser closes). The in-memory copies cover
+// events that arrive before a storage write has finished.
+const session = chrome.storage.session;
+const NOTIFIED_KEY = 'notifiedNoAccess';
+const undecidedKey = (id) => `undecided:${id}`;
 let notifiedNoAccess = false;
 
 /** Tells the user (once per browser session) how to allow opening downloads. */
-function notifyNeedsAccess() {
+async function notifyNeedsAccess() {
   if (notifiedNoAccess) return;
   notifiedNoAccess = true;
+  if ((await session.get(NOTIFIED_KEY))[NOTIFIED_KEY]) return;
+  await session.set({ [NOTIFIED_KEY]: true });
   chrome.notifications.create('pptx-needs-access', {
     type: 'basic',
     iconUrl: chrome.runtime.getURL('icons/icon128.png'),
@@ -100,8 +111,23 @@ chrome.permissions.onRemoved.addListener(syncPdfRule);
 
 // Deduplication: prevent processing the same download twice
 const processingIds = new Set();
-// Downloads whose filename/MIME were not known yet at onCreated time.
+// Downloads that had no file name yet at onCreated time.
 const undecidedIds = new Set();
+
+async function markUndecided(id) {
+  undecidedIds.add(id);
+  await session.set({ [undecidedKey(id)]: true });
+}
+
+async function isMarkedUndecided(id) {
+  if (undecidedIds.has(id)) return true;
+  return !!(await session.get(undecidedKey(id)))[undecidedKey(id)];
+}
+
+async function forgetUndecided(id) {
+  undecidedIds.delete(id);
+  await session.remove(undecidedKey(id));
+}
 
 // ─── Toolbar icon click → manual mode ────────────────────────────────────────
 chrome.action.onClicked.addListener(() => {
@@ -171,31 +197,33 @@ chrome.downloads.onCreated.addListener((item) => {
   if (isSupportedDocument(item)) {
     handlePptxDownload(item);
   } else if (isUndecided(item)) {
-    undecidedIds.add(item.id);
+    markUndecided(item.id).catch((err) => console.warn('[Opendeck] Could not remember a download:', err));
   }
 });
 
 // The name and media type are often filled in only after onCreated. A download
 // stays undecided until it has a name, or until it ends without one.
 chrome.downloads.onChanged.addListener(async (delta) => {
-  if (!undecidedIds.has(delta.id)) return;
   if (!delta.filename && !delta.mime && !delta.state) return;
   try {
+    if (!(await isMarkedUndecided(delta.id))) return;
     const [item] = await chrome.downloads.search({ id: delta.id });
     if (!item || item.incognito) {
-      undecidedIds.delete(delta.id);
+      await forgetUndecided(delta.id);
     } else if (isSupportedDocument(item)) {
-      undecidedIds.delete(delta.id);
+      await forgetUndecided(delta.id);
       handlePptxDownload(item);
     } else if (!isUndecided(item) || item.state !== 'in_progress') {
-      undecidedIds.delete(delta.id);
+      await forgetUndecided(delta.id);
     }
   } catch (err) {
     console.error('[Opendeck] Could not look up download:', err);
   }
 });
 
-chrome.downloads.onErased.addListener((id) => undecidedIds.delete(id));
+chrome.downloads.onErased.addListener((id) => {
+  forgetUndecided(id).catch(() => {});
+});
 
 // ─── IndexedDB helpers ────────────────────────────────────────────────────────
 function openIdb() {

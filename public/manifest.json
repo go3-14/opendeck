@@ -14,6 +14,7 @@
     "downloads",
     "notifications",
     "contextMenus",
+    "storage",
     "declarativeNetRequestWithHostAccess"
   ],
   "incognito": "not_allowed",
