@@ -99,4 +99,36 @@ export default async function viewer() {
   } catch (err) {
     check('stale open checks ran', false, String(err))
   }
+
+  try {
+    // PDF links (?mode=url): only web and file links to a .pdf path are opened.
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+    const problems = watch(page)
+    let requests = 0
+    await page.route((url) => url.pathname === '/site/page.html', (route) => { requests++; return route.fulfill({ status: 200, contentType: 'text/html', body: '<p>hi</p>' }) })
+    await openLink(page, `${origin}/site/page.html`)
+    const refused = (await page.locator('[role=alert]').count()) === 1 && requests === 0
+    check('PDF link: a link whose path is not a .pdf shows an error and is not fetched', refused, `requests: ${requests}`)
+
+    const dataLink = `data:application/pdf;base64,${fs.readFileSync(pdfFixture).toString('base64')}`
+    await openLink(page, dataLink)
+    check('PDF link: a link that is not http, https or file shows an error', (await page.locator('[role=alert]').count()) === 1)
+
+    await servePdf(page)
+    await openLink(page, `${origin}/docs/bad%E0%A4%A.pdf`)
+    check('PDF link: a file name that cannot be decoded still opens', (await page.locator('[aria-label="Slide 2"]').count()) === 1 && (await page.locator('[role=alert]').count()) === 0)
+
+    await openLink(page, `${origin}/docs/report.pdf`)
+    check('PDF link: a PDF link renders', (await page.locator('[aria-label="Slide 2"]').count()) === 1 && (await page.locator('header').innerText()).includes('report.pdf'))
+    await page.waitForTimeout(1500) // Recents are saved in the background
+    await page.goto(base)
+    await page.waitForSelector('h1')
+    await page.waitForTimeout(500)
+    check('PDF link: the file is not added to Recents', (await page.locator('section[aria-label="Recent files"] li').count()) === 0)
+    check('PDF link: no console errors', problems.length === 0, problems.slice(0, 3).join(' | '))
+
+    await page.close()
+  } catch (err) {
+    check('PDF link checks ran', false, String(err))
+  }
 }

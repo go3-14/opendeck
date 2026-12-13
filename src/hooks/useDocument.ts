@@ -7,6 +7,13 @@ import { addRecent, loadRecent, type RecentEntry } from '@/lib/recent'
 
 export type Status = 'empty' | 'loading' | 'ready'
 
+export interface OpenOptions {
+  /** From begin(): the open this belongs to. Without one, a new open starts here. */
+  ticket?: number
+  /** Save the file to Recents (default true). */
+  remember?: boolean
+}
+
 const askPdfPassword = async (wrong: boolean) =>
   window.prompt(wrong ? 'That password was not correct. Enter the password for this PDF:' : 'This PDF is protected. Enter its password:')
 
@@ -48,7 +55,7 @@ export function useDocument(refreshRecent: () => void) {
     setError(text)
   }, [])
 
-  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, ticket = begin()) => {
+  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true }: OpenOptions = {}) => {
     if (!isCurrent(ticket)) return
     setError(null)
     setStatus('loading')
@@ -67,7 +74,7 @@ export function useDocument(refreshRecent: () => void) {
       setStatus('ready')
       // PowerPoint Show files (.ppsx) are meant to open straight into the slideshow.
       setPresenting(isSlideshowFile(name))
-      void addRecent(name, bytes).then(refreshRecent).catch(() => undefined)
+      if (remember) void addRecent(name, bytes).then(refreshRecent).catch(() => undefined)
     } catch (err) {
       if (!isCurrent(ticket)) return
       console.error('[Opendeck] Failed to open presentation:', err)
@@ -88,7 +95,7 @@ export function useDocument(refreshRecent: () => void) {
         return
       }
       const ticket = begin()
-      await openBytes(await file.arrayBuffer(), file.name, ticket)
+      await openBytes(await file.arrayBuffer(), file.name, { ticket })
     },
     [begin, openBytes],
   )
@@ -103,7 +110,7 @@ export function useDocument(refreshRecent: () => void) {
         refreshRecent()
         return
       }
-      await openBytes(bytes, entry.name, ticket)
+      await openBytes(bytes, entry.name, { ticket })
     },
     [begin, isCurrent, openBytes, refreshRecent],
   )
