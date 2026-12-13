@@ -1,4 +1,4 @@
-import type { Dispatch, ReactNode, SetStateAction } from 'react'
+import { useEffect, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { PrintPages } from '@/components/PrintPages'
 import { SearchBar } from '@/components/SearchBar'
 import { SlideCanvas } from '@/components/SlideCanvas'
@@ -8,18 +8,17 @@ import { Header } from '@/components/viewer/Header'
 import { MoreMenu } from '@/components/viewer/MoreMenu'
 import { SlideList } from '@/components/viewer/SlideList'
 import type { DocumentState } from '@/hooks/useDocument'
-import type { ExportsState } from '@/hooks/useExports'
-import type { SearchState } from '@/hooks/useSearch'
-import type { ZoomState } from '@/hooks/useZoom'
+import { useExports } from '@/hooks/useExports'
+import { useNotice } from '@/hooks/useNotice'
+import { useSearch } from '@/hooks/useSearch'
+import { useShortcuts } from '@/hooks/useShortcuts'
+import { useWheelNavigation } from '@/hooks/useWheelNavigation'
+import { useZoom } from '@/hooks/useZoom'
 import type { RecentEntry } from '@/lib/recent'
 import { cn } from '@/lib/utils'
 
 interface Props {
   doc: DocumentState
-  zoom: ZoomState
-  search: SearchState
-  exports: ExportsState
-  notice: string | null
   recent: RecentEntry[]
   showThumbs: boolean
   setShowThumbs: Dispatch<SetStateAction<boolean>>
@@ -30,11 +29,38 @@ interface Props {
   children: ReactNode
 }
 
-/** The open document: toolbar, search bar, slide list, the current slide, and the slideshow when it runs. */
-export function DocumentView({
-  doc, zoom, search, exports, notice, recent, showThumbs, setShowThumbs, dragging, onChooseFile, onOpenSettings, children,
-}: Props) {
+/**
+ * The open document: toolbar, search bar, slide list, the current slide, and the slideshow when it runs.
+ * App keys it by `doc.docId`, so the state kept here (search, zoom, notices, print pages)
+ * starts fresh for every file opened.
+ */
+export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging, onChooseFile, onOpenSettings, children }: Props) {
   const { slides, index, go } = doc
+
+  const zoom = useZoom(slides[index], [showThumbs])
+  useWheelNavigation(zoom.mainRef, { active: true, index, go, changeZoom: zoom.changeZoom, layout: [showThumbs] })
+  const search = useSearch(doc)
+  const { notice, showNotice } = useNotice()
+  const exports = useExports({ ...doc, showNotice })
+  useShortcuts({
+    active: !doc.presenting,
+    index,
+    count: slides.length,
+    go,
+    changeZoom: zoom.changeZoom,
+    setZoom: zoom.setZoom,
+    setShowThumbs,
+    setSearchOpen: search.setOpen,
+    setPresenting: doc.setPresenting,
+    print: () => void exports.printDeck(),
+  })
+
+  // The tab is named after the open file.
+  useEffect(() => {
+    document.title = `${doc.filename} – Opendeck`
+    return () => { document.title = 'Opendeck' }
+  }, [doc.filename])
+
   return (
     <>
     {exports.printPages && <PrintPages pages={exports.printPages} />}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { isPdfFile, isPresentationFile, isSlideshowFile } from '@/lib/files'
 import { PdfCancelled, loadPdf, looksLikePdf } from '@/lib/pdf'
 import { prefetchAround } from '@/lib/prefetch'
@@ -6,6 +6,13 @@ import { loadPptx, type Slide } from '@/lib/pptx'
 import { addRecent, loadRecent, type RecentEntry } from '@/lib/recent'
 
 export type Status = 'empty' | 'loading' | 'ready'
+
+export interface OpenOptions {
+  /** From begin(): the open this belongs to. Without one, a new open starts here. */
+  ticket?: number
+  /** Save the file to Recents (default true). */
+  remember?: boolean
+}
 
 const askPdfPassword = async (wrong: boolean) =>
   window.prompt(wrong ? 'That password was not correct. Enter the password for this PDF:' : 'This PDF is protected. Enter its password:')
@@ -24,6 +31,17 @@ export function useDocument(refreshRecent: () => void) {
   // The file exactly as it was opened, so it can be saved again ("Download original").
   const [original, setOriginal] = useState<{ bytes: ArrayBuffer; name: string } | null>(null)
   const [presenting, setPresenting] = useState(false)
+  // Changes with every document shown; DocumentView is keyed by it, so per-document state starts fresh.
+  const [docId, setDocId] = useState(0)
+
+  // Every open takes a ticket; only the newest one may change what is shown, so an open
+  // that started earlier and finishes later is dropped.
+  const generation = useRef(0)
+  const begin = useCallback(() => ++generation.current, [])
+  const isCurrent = useCallback((ticket: number) => ticket === generation.current, [])
+  // Read in callbacks that outlive a render (a load that is still running).
+  const slideCount = useRef(0)
+  slideCount.current = slides.length
 
   /** Shows the loading screen with a message. */
   const startLoading = useCallback((text: string) => {
@@ -37,32 +55,37 @@ export function useDocument(refreshRecent: () => void) {
     setError(text)
   }, [])
 
-  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string) => {
+  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true }: OpenOptions = {}) => {
+    if (!isCurrent(ticket)) return
     setError(null)
     setStatus('loading')
     setMessage('Opening…')
+    const progress = (text: string) => { if (isCurrent(ticket)) setMessage(text) }
     try {
       const loaded = isPdfFile(name) || looksLikePdf(bytes)
-        ? await loadPdf(bytes, setMessage, askPdfPassword)
-        : await loadPptx(bytes, setMessage)
+        ? await loadPdf(bytes, progress, askPdfPassword)
+        : await loadPptx(bytes, progress)
+      if (!isCurrent(ticket)) return
       setSlides(loaded)
       setOriginal({ bytes, name })
       setFilename(name)
       setIndex(0)
+      setDocId((id) => id + 1)
       setStatus('ready')
       // PowerPoint Show files (.ppsx) are meant to open straight into the slideshow.
-      if (isSlideshowFile(name)) setPresenting(true)
-      void addRecent(name, bytes).then(refreshRecent).catch(() => undefined)
+      setPresenting(isSlideshowFile(name))
+      if (remember) void addRecent(name, bytes).then(refreshRecent).catch(() => undefined)
     } catch (err) {
+      if (!isCurrent(ticket)) return
       console.error('[Opendeck] Failed to open presentation:', err)
       if (err instanceof PdfCancelled) {
-        setStatus(slides.length ? 'ready' : 'empty')
+        setStatus(slideCount.current ? 'ready' : 'empty')
         return
       }
       setError(`Could not open the file: ${err instanceof Error ? err.message : err}`)
-      setStatus(slides.length ? 'ready' : 'empty')
+      setStatus(slideCount.current ? 'ready' : 'empty')
     }
-  }, [slides.length, refreshRecent])
+  }, [begin, isCurrent, refreshRecent])
 
   const openFile = useCallback(
     async (file: File | undefined) => {
@@ -71,22 +94,25 @@ export function useDocument(refreshRecent: () => void) {
         setError('Please choose a PowerPoint file (.pptx, .ppsx, .potx, …) or a PDF.')
         return
       }
-      await openBytes(await file.arrayBuffer(), file.name)
+      const ticket = begin()
+      await openBytes(await file.arrayBuffer(), file.name, { ticket })
     },
-    [openBytes],
+    [begin, openBytes],
   )
 
   const openRecent = useCallback(
     async (entry: RecentEntry) => {
+      const ticket = begin()
       const bytes = await loadRecent(entry.id)
+      if (!isCurrent(ticket)) return
       if (!bytes) {
         setError(`"${entry.name}" is no longer stored. Please choose the file again.`)
         refreshRecent()
         return
       }
-      await openBytes(bytes, entry.name)
+      await openBytes(bytes, entry.name, { ticket })
     },
-    [openBytes, refreshRecent],
+    [begin, isCurrent, openBytes, refreshRecent],
   )
 
   const go = useCallback(
@@ -101,8 +127,8 @@ export function useDocument(refreshRecent: () => void) {
 
   return {
     status, message, error, setError, filename, slides, index, setIndex, go, original,
-    presenting, setPresenting,
-    startLoading, fail, openBytes, openFile, openRecent,
+    presenting, setPresenting, docId,
+    begin, isCurrent, startLoading, fail, openBytes, openFile, openRecent,
   }
 }
 
