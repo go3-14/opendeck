@@ -111,8 +111,24 @@ chrome.runtime.onStartup.addListener(syncPdfRule);
 chrome.permissions.onAdded.addListener(syncPdfRule);
 chrome.permissions.onRemoved.addListener(syncPdfRule);
 
-// Deduplication: prevent processing the same download twice
-const processingIds = new Set();
+// Each download is handled at most once. Two events for the same download can
+// arrive close together (a name and a media type, say), and the worker may have
+// restarted in between, so the claim is kept both in memory, taken before any
+// await, and in storage.session.
+const claimedIds = new Set();
+const claimedKey = (id) => `claimed:${id}`;
+
+/** Resolves to true for the first caller only, in this worker and across restarts. */
+function claimDownload(id) {
+  if (claimedIds.has(id)) return Promise.resolve(false);
+  claimedIds.add(id); // synchronous: a second caller in this worker stops above
+  const key = claimedKey(id);
+  return session.get(key).then(async (stored) => {
+    if (stored[key]) return false;
+    await session.set({ [key]: true });
+    return true;
+  }).catch(() => true); // storage failed: the claim in memory still holds
+}
 // Downloads that had no file name yet at onCreated time.
 const undecidedIds = new Set();
 
@@ -250,6 +266,8 @@ chrome.downloads.onChanged.addListener(async (delta) => {
 
 chrome.downloads.onErased.addListener((id) => {
   forgetUndecided(id).catch(() => {});
+  claimedIds.delete(id);
+  session.remove(claimedKey(id)).catch(() => {});
 });
 
 // ─── IndexedDB helpers ────────────────────────────────────────────────────────
@@ -376,10 +394,12 @@ async function dropLocalCopy(id) {
 // file, so nothing is lost if the viewer fails or the file turns out not to be
 // a presentation. Only downloads of files already on the computer are cancelled.
 async function handlePptxDownload(item) {
-  if (item.incognito || processingIds.has(item.id)) return;
-  processingIds.add(item.id);
+  if (item.incognito) return;
+  // Claimed before the first await, so a second event for this download stops here.
+  const claimed = claimDownload(item.id);
   const url = item.finalUrl || item.url;
   try {
+    if (!(await claimed)) return;
     if (!isFetchable(url)) {
       // blob:/data: URLs can't be re-fetched from the service worker.
       console.warn('[Opendeck] Not opening a download with an unsupported URL:', url);
@@ -416,8 +436,6 @@ async function handlePptxDownload(item) {
         : 'The file is still in your downloads. You can open it later with the toolbar button.',
       priority: 1,
     });
-  } finally {
-    processingIds.delete(item.id);
   }
 }
 
