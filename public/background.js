@@ -125,9 +125,13 @@ function isSupportedDocument(item) {
   return byName || byMime || byUrl;
 }
 
-/** True when we have no signal either way yet (Chrome fills these in later). */
+/**
+ * True while the browser has not chosen a file name yet. A media type alone does
+ * not settle it: files are often sent as application/octet-stream, and then only
+ * the name (from Content-Disposition, filled in later) says what they are.
+ */
 function isUndecided(item) {
-  return !item.filename && !item.mime;
+  return !item.filename;
 }
 
 /**
@@ -171,18 +175,27 @@ chrome.downloads.onCreated.addListener((item) => {
   }
 });
 
-// filename / mime are often populated only after onCreated.
+// The name and media type are often filled in only after onCreated. A download
+// stays undecided until it has a name, or until it ends without one.
 chrome.downloads.onChanged.addListener(async (delta) => {
   if (!undecidedIds.has(delta.id)) return;
-  if (!delta.filename && !delta.mime) return;
-  undecidedIds.delete(delta.id);
+  if (!delta.filename && !delta.mime && !delta.state) return;
   try {
     const [item] = await chrome.downloads.search({ id: delta.id });
-    if (item && !item.incognito && isSupportedDocument(item)) handlePptxDownload(item);
+    if (!item || item.incognito) {
+      undecidedIds.delete(delta.id);
+    } else if (isSupportedDocument(item)) {
+      undecidedIds.delete(delta.id);
+      handlePptxDownload(item);
+    } else if (!isUndecided(item) || item.state !== 'in_progress') {
+      undecidedIds.delete(delta.id);
+    }
   } catch (err) {
     console.error('[Opendeck] Could not look up download:', err);
   }
 });
+
+chrome.downloads.onErased.addListener((id) => undecidedIds.delete(id));
 
 // ─── IndexedDB helpers ────────────────────────────────────────────────────────
 function openIdb() {

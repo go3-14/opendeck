@@ -40,6 +40,9 @@ fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(mf))
 const pdf = path.join(tmp, 'test.pdf')
 execFileSync(process.execPath, [path.join(root, 'tests', 'make-pdf.mjs'), pdf])
 
+const sample = path.join(root, 'store', 'sample', 'Quarterly Business Review.pptx')
+const deck = fs.readFileSync(sample)
+
 const server = http.createServer((req, res) => {
   if (req.url.startsWith('/files/test.pdf') && req.method === 'POST') {
     // A form sent to a .pdf address: the server's answer must reach the page unchanged.
@@ -57,6 +60,10 @@ const server = http.createServer((req, res) => {
     // A web page at a .pdf address (a login or error page, say): not a document.
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end('<!doctype html><title>Sign in</title><p>Please sign in')
+  } else if (req.url.startsWith('/octet')) {
+    // A presentation sent with a generic media type: only the file name says what it is.
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="Octet deck.pptx"' })
+    res.end(deck)
   } else if (req.url === '/start') {
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end('<!doctype html><title>start</title>')
@@ -64,6 +71,12 @@ const server = http.createServer((req, res) => {
 })
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
 const port = server.address().port
+
+// Downloads go to a folder of the test's own, never the user's Downloads folder.
+const downloadsDir = path.join(tmp, 'downloads')
+fs.mkdirSync(downloadsDir)
+fs.mkdirSync(path.join(tmp, 'profile', 'Default'), { recursive: true })
+fs.writeFileSync(path.join(tmp, 'profile', 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: downloadsDir, prompt_for_download: false, directory_upgrade: true } }))
 
 const ctx = await chromium.launchPersistentContext(path.join(tmp, 'profile'), {
   executablePath: browserPath,
@@ -94,6 +107,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const extPage = await ctx.newPage()
 await extPage.goto(`chrome-extension://${extId}/viewer.html?mode=manual`)
 const api = (fn, arg) => extPage.evaluate(fn, arg)
+// Playwright saves downloads under random names; let the browser name them as it normally
+// would, so the extension sees the real file name.
+{
+  const cdp = await ctx.newCDPSession(extPage)
+  await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloadsDir })
+  await cdp.detach()
+}
 // Starts a download of the address from a page on the same site, as a click on a link with a
 // download attribute (browsers ignore that attribute on links to other sites).
 async function startDownload(url) {
@@ -171,6 +191,13 @@ async function newViewerTab(before) {
   check('an HTML file at a .pdf address leaves a completed download', !!pageDone && pageDone.exists, JSON.stringify(await downloadsFor(pageUrl)))
   check('an HTML file at a .pdf address opens no viewer tab', !pageViewer, pageViewer?.url())
 
+  // A presentation sent as application/octet-stream: undecided until the browser knows its name.
+  const beforeOctet = new Set(ctx.pages())
+  await startDownload('http://127.0.0.1:' + port + '/octet?id=3')
+  const octetViewer = await newViewerTab(beforeOctet)
+  await octetViewer?.waitForSelector('aside button[aria-label^=Slide]', { timeout: 20000 }).catch(() => undefined)
+  check('a download with a generic media type is rechecked once its name is known', !!octetViewer && (await octetViewer.locator('aside button[aria-label^=Slide]').count()) > 0, octetViewer ? octetViewer.url() : 'no viewer tab')
+
   // A PDF opened from the computer (a file:// address): redirected too.
   const local = await ctx.newPage()
   await local.goto(pathToFileURL(pdf).href).catch(() => undefined)
@@ -178,8 +205,7 @@ async function newViewerTab(before) {
   check('a local .pdf (file://) opens in the viewer', local.url().startsWith('chrome-extension://') && (await local.locator('aside button[aria-label^=Slide]').count()) === 2, local.url())
 
   // A PowerPoint file opened from the computer is a download in the browser: the extension catches it.
-  const sample = path.join(root, 'store', 'sample', 'Quarterly Business Review.pptx')
-  if (fs.existsSync(sample)) {
+  {
     const nav = await ctx.newPage()
     const beforeNav = new Set(ctx.pages())
     await nav.goto(pathToFileURL(sample).href).catch(() => undefined)
