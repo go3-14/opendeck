@@ -48,7 +48,21 @@ export default async function viewer() {
     const title = await page.title()
     check('tab title: the file name, then Opendeck', title.startsWith('rich.pptx') && title.endsWith('Opendeck'), title)
 
+    // F5 starts the slideshow even while typing in the search box (and does not reload).
+    await showSlide(page, 1)
+    await page.keyboard.press('Control+f')
+    await page.focus('[role=search] input')
+    await page.evaluate(() => { window.__sameDocument = true })
+    await page.keyboard.press('F5')
+    const showing = await page.waitForSelector(SHOW, { timeout: 5000 }).then(() => true, () => false)
+    check('F5 in the search box starts the slideshow', showing && (await page.evaluate(() => window.__sameDocument === true)))
+    if (showing) {
+      await page.keyboard.press('Escape')
+      await page.waitForSelector(SHOW, { state: 'detached' })
+    }
+
     // Opening another file starts fresh: no leftover search jumping to a match, no zoom.
+    await page.click('[role=search] button:has-text("Close")').catch(() => undefined)
     await page.keyboard.press('Control+f')
     await page.fill('[role=search] input', 'note')
     await page.waitForSelector('[role=search] li')

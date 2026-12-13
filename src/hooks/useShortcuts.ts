@@ -35,9 +35,15 @@ export function useShortcuts({ active, index, count, go, changeZoom, setZoom, se
     if (!active) return
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); setSearchOpen(true); return }
+      // F5 starts the slideshow from anywhere, the search box included (instead of reloading).
+      if (e.key === 'F5' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault()
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        setPresenting(true)
+        return
+      }
       if (e.target instanceof HTMLInputElement) return
       if (e.ctrlKey || e.metaKey || e.altKey) return
-      if (e.key === 'F5') { e.preventDefault(); setPresenting(true); return }
       if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); go(index - 1) }
       else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); go(index + 1) }
       else if (e.key === 'Home') { e.preventDefault(); go(0) }
