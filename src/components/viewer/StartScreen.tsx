@@ -47,7 +47,12 @@ export function StartScreen({ status, message, error, dragging, recent, onOpenRe
               Settings
             </Button>
           )}
-          <RecentList recent={recent.recent} onOpen={onOpenRecent} onClear={recent.clear} />
+          <RecentList
+            recent={recent.recent}
+            onOpen={onOpenRecent}
+            onRemove={(entry) => recent.remove(entry.id)}
+            onClear={recent.clear}
+          />
         </>
       )}
     </div>

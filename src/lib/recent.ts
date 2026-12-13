@@ -126,6 +126,19 @@ export async function setRecentIndex(id: string, index: number): Promise<void> {
   }
 }
 
+/** Forgets one file: its entry and its stored bytes. */
+export async function removeRecent(id: string): Promise<void> {
+  const db = await openDb()
+  try {
+    const tx = db.transaction([META, BYTES], 'readwrite')
+    tx.objectStore(META).delete(id)
+    tx.objectStore(BYTES).delete(id)
+    await done(tx)
+  } finally {
+    db.close()
+  }
+}
+
 export async function clearRecent(): Promise<void> {
   const db = await openDb()
   try {

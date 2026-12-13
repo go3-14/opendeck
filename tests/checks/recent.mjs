@@ -1,5 +1,5 @@
 // Recent files: an opened file is remembered and listed on the start screen, a reload
-// reopens it at the slide last viewed.
+// reopens it at the slide last viewed, and one entry can be removed on its own.
 import fs from 'node:fs'
 import path from 'node:path'
 import JSZip from 'jszip'
@@ -75,6 +75,37 @@ export default async function recent() {
     await page.locator(LIST, { hasText: 'rich.pptx' }).getByRole('button', { name: /^rich\.pptx/ }).click()
     await page.waitForSelector('[aria-label="Slide 8"]', { timeout: 30000 }).catch(() => undefined)
     check('resume: a file opened from Recents shows the slide last viewed', (await counter(page)) === '5 / 8', String(await counter(page)))
+
+    // Remove one entry: a second file is opened so there is one to keep.
+    await openDeck(page, pdfFixture)
+    await waitForRecentUrl(page)
+    await page.goto(base)
+    await page.waitForFunction((sel) => document.querySelectorAll(sel).length === 2, LIST, { timeout: 30000 })
+    const before = await storedRecents(page)
+    const removedId = before.meta.find((e) => e.name === 'rich.pptx')?.id
+    const keptId = before.meta.find((e) => e.name === 'test.pdf')?.id
+
+    // The remove button is reached with Tab and pressed with Enter; its label names the file.
+    const label = 'Remove rich.pptx from Recent'
+    let reached = false
+    for (let i = 0; i < 20 && !reached; i++) {
+      await page.keyboard.press('Tab')
+      reached = await page.evaluate((l) => document.activeElement?.getAttribute('aria-label') === l, label)
+    }
+    check('remove recent: the button is reachable by keyboard and its label names the file', reached)
+    if (reached) await page.keyboard.press('Enter')
+    else await page.getByRole('button', { name: label }).click().catch(() => undefined)
+    await page.waitForFunction((sel) => document.querySelectorAll(sel).length === 1, LIST, { timeout: 5000 }).catch(() => undefined)
+    const names = await page.locator(LIST).allInnerTexts()
+    check('remove recent: the other entries stay', names.length === 1 && names[0].includes('test.pdf'), names.join(' | '))
+    const after = await storedRecents(page)
+    check('remove recent: the stored bytes are deleted',
+      !!removedId && !after.keys.includes(removedId) && !after.meta.some((e) => e.id === removedId) && after.keys.includes(keptId),
+      JSON.stringify(after))
+    await page.reload()
+    await page.waitForSelector(LIST)
+    const reloaded = await page.locator(LIST).allInnerTexts()
+    check('remove recent: the removed file stays gone after a reload', !reloaded.some((t) => t.includes('rich.pptx')), reloaded.join(' | '))
 
     check('recent files: no console errors', problems.length === 0, problems.slice(0, 3).join(' | '))
     await page.close()
