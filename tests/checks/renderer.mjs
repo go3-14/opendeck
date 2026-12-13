@@ -126,6 +126,25 @@ async function hostileDecks() {
     check('chart limits: the other charts still draw', (await countColour(page, [648, 115, 936, 375], [255, 192, 0])) > 3000)
     await page.close()
   })
+
+  // Axis limits closer together than a float step can express, and an empty range at 1e20.
+  await scenario('chart axis: tiny and empty value ranges draw without hanging', async () => {
+    const axis = (min, max) => (xml) => xml.replace(
+      '<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/>',
+      `<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/><c:max val="${max}"/><c:min val="${min}"/>`,
+    )
+    const file = await variant('chart-axis', {
+      'ppt/charts/chart1.xml': axis('1e20', '1e20'),
+      'ppt/charts/chart2.xml': axis('1', '1.0000000000000002'),
+    })
+    const { page, problems } = await openVariant(file, 'chart axis', true)
+    await page.waitForSelector('[aria-label="Slide 8"]')
+    await within(20000, showSlide(page, 8), 'slide 8')
+    // A runaway tick loop either hangs (caught by within) or ends in an error that leaves slide 8 undrawn.
+    const pie = await countColour(page, [648, 115, 936, 375], [255, 192, 0])
+    check('chart axis: tiny and empty value ranges draw without hanging', pie > 3000 && problems.length === 0, `pie pixels ${pie}; ${problems.slice(0, 2).join(' | ')}`)
+    await page.close()
+  })
 }
 
 export default async function renderer() {

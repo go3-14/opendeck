@@ -147,7 +147,10 @@ export function parseChart(chartXml, theme) {
 
   const valAx = child(plot, 'valAx');
   const scaling = child(valAx, 'scaling');
-  const num = (el) => (el ? parseFloat(valAttr(el)) : null);
+  const num = (el) => {
+    const v = el ? parseFloat(valAttr(el)) : NaN;
+    return Number.isFinite(v) ? v : null; // "1e999", "NaN" or garbage: no explicit limit
+  };
 
   const defRPr = findFirst(child(doc.documentElement, 'txPr'), 'defRPr');
   return {
