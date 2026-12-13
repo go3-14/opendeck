@@ -1,7 +1,83 @@
-// Renderer: what the fixture deck's slides look like on the main canvas (pixels).
-import { check, countColour, near, openFixture, pixel, showSlide } from '../harness.mjs'
+// Renderer: what the fixture deck's slides look like on the main canvas (pixels),
+// and how the loader and renderer cope with broken or hostile decks. Those decks
+// are variants of the fixture, built here (like checks/model.mjs does).
+import fs from 'node:fs'
+import path from 'node:path'
+import JSZip from 'jszip'
+import {
+  browser, check, countColour, fixture, near, openDeck, openFixture, pixel, showSlide, watch, work,
+} from '../harness.mjs'
+
+/** The fixture deck with some of its parts rewritten: { 'ppt/...': (xml) => xml }. */
+async function variant(name, edits) {
+  const zip = await JSZip.loadAsync(fs.readFileSync(fixture))
+  for (const [part, edit] of Object.entries(edits)) {
+    const xml = await zip.file(part).async('string')
+    const next = edit(xml)
+    if (next === xml) throw new Error(`${name}: the edit of ${part} changed nothing`)
+    zip.file(part, next)
+  }
+  const file = path.join(work, `${name}.pptx`)
+  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }))
+  return file
+}
+
+/** Rejects after `ms` (a hung page never answers page.evaluate). */
+const within = (ms, promise, what) => Promise.race([
+  promise,
+  new Promise((_, reject) => setTimeout(() => reject(new Error(`${what}: no answer after ${ms / 1000} s`)), ms)),
+])
+
+/** Opens a deck in a new page; resolves to the page once slide 1 is listed, or throws (error shown, hang, crash). */
+async function openVariant(file, what, withProblems = false) {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+  const problems = watch(page)
+  try {
+    await within(60000, openDeck(page, file), what)
+    const alert = await page.locator('[role=alert]').count()
+    if (alert) throw new Error(`${what}: ${await page.locator('[role=alert]').first().innerText()}`)
+    return withProblems ? { page, problems } : page
+  } catch (err) {
+    page.close({ runBeforeUnload: false }).catch(() => {})
+    throw err
+  }
+}
+
+/** One isolated scenario: a failure (or a hang) is recorded and the next scenario still runs. */
+async function scenario(name, run) {
+  try {
+    await run()
+  } catch (err) {
+    check(name, false, String(err?.message ?? err))
+  }
+}
+
+async function hostileDecks() {
+  // A slide whose freeform has a cubicBezTo with one point instead of three.
+  await scenario('bad slide: deck with a malformed cubicBezTo opens', async () => {
+    const file = await variant('bad-slide', {
+      'ppt/slides/slide7.xml': (xml) => xml.replace('<a:close/>', '<a:cubicBezTo><a:pt x="10" y="10"/></a:cubicBezTo><a:close/>'),
+    })
+    const page = await openVariant(file, 'bad slide')
+    await page.waitForSelector('[aria-label="Slide 8"]')
+    check('bad slide: deck with a malformed cubicBezTo opens', true)
+    check('bad slide: every slide is listed', (await page.locator('aside button[aria-label^="Slide"]').count()) === 8)
+    await within(20000, showSlide(page, 8), 'slide 8')
+    check('bad slide: the other slides draw (slide 8 charts)', (await countColour(page, [648, 115, 936, 375], [255, 192, 0])) > 3000)
+    await within(20000, showSlide(page, 7), 'slide 7')
+    const bg = await pixel(page, 20, 20)
+    check('bad slide: the broken slide shows the error placeholder', near(bg, [244, 244, 245], 3), `got ${bg}`)
+    check('bad slide: the placeholder has its message', (await countColour(page, [180, 200, 780, 340], [82, 82, 91], 40)) > 200)
+    await page.close()
+  })
+}
 
 export default async function renderer() {
+  await fixtureSlides()
+  await hostileDecks()
+}
+
+async function fixtureSlides() {
   try {
     const { page, problems } = await openFixture()
     check('fixture opens with 8 slides', (await page.locator('aside button[aria-label^="Slide"]').count()) === 8)
