@@ -52,6 +52,7 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
     setShowThumbs,
     setSearchOpen: search.setOpen,
     setPresenting: doc.setPresenting,
+    print: () => void exports.printDeck(),
   })
 
   // The tab is named after the open file.

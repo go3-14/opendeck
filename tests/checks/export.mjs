@@ -60,31 +60,44 @@ export default async function exportChecks() {
     const pdfBack = await menu(doc, 'Download original PDF')
     check('PDF document: the downloaded PDF is identical to the opened one', same(await pdfBack.path(), pdfIn))
 
-    // Printing: a portrait page is printed on a portrait sheet.
+    // Printing: a portrait page is printed on a portrait sheet, from the menu and from Ctrl+P.
     // The app's own window.print() would still be running when page.pdf() prints the page
     // ("Page is already being printed"), so it is replaced by a counter: this checks the
     // print layout, and that one Print action opens the print dialog exactly once.
-    await doc.evaluate(() => {
-      window.__printCalls = 0
-      window.print = () => { window.__printCalls++ }
+    // The browser's own Ctrl+P would print the screen view, which is a blank page.
+    const printChecks = async (how, trigger) => {
+      const suffix = how ? ` (${how})` : ''
+      await doc.emulateMedia({ media: 'screen' })
+      await doc.evaluate(() => {
+        window.__printCalls = 0
+        window.print = () => { window.__printCalls++ }
+        window.dispatchEvent(new Event('afterprint')) // the stub never ends a print, so end the last one
+      })
+      await doc.waitForSelector('.print-pages', { state: 'detached' })
+      await trigger()
+      const started = await doc.waitForSelector('.print-pages img', { state: 'attached', timeout: 15000 }).then(() => true, () => false)
+      check(`print${suffix}: the pages are prepared`, started)
+      if (!started) return
+      await doc.waitForFunction(() => window.__printCalls > 0, null, { timeout: 15000 }).catch(() => undefined)
+      await doc.emulateMedia({ media: 'print' })
+      const printInfo = await doc.evaluate(() => {
+        const img = document.querySelector('.print-pages img')
+        return { cls: img.className, page: getComputedStyle(img).page }
+      })
+      check(`print${suffix}: a portrait PDF page is marked portrait`, printInfo.cls === 'portrait' && printInfo.page === 'portrait', JSON.stringify(printInfo))
+      const printed = (await doc.pdf({ preferCSSPageSize: true })).toString('latin1')
+      const sheet = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(printed)
+      check(`print${suffix}: the printed sheet of a portrait PDF is portrait`, !!sheet && Number(sheet[2]) > Number(sheet[1]), sheet ? sheet[0] : 'no MediaBox')
+      // Read the count only now, so a late second call is caught too.
+      await doc.waitForTimeout(500)
+      const printCalls = await doc.evaluate(() => window.__printCalls)
+      check(`print${suffix}: window.print is called exactly once`, printCalls === 1, `called ${printCalls} times`)
+    }
+    await printChecks('', async () => {
+      await openMenu(doc)
+      await menuItem(doc, 'Print…').click()
     })
-    await openMenu(doc)
-    await menuItem(doc, 'Print…').click()
-    await doc.waitForSelector('.print-pages img', { state: 'attached' })
-    await doc.waitForFunction(() => window.__printCalls > 0, null, { timeout: 15000 }).catch(() => undefined)
-    await doc.emulateMedia({ media: 'print' })
-    const printInfo = await doc.evaluate(() => {
-      const img = document.querySelector('.print-pages img')
-      return { cls: img.className, page: getComputedStyle(img).page }
-    })
-    check('print: a portrait PDF page is marked portrait', printInfo.cls === 'portrait' && printInfo.page === 'portrait', JSON.stringify(printInfo))
-    const printed = (await doc.pdf({ preferCSSPageSize: true })).toString('latin1')
-    const sheet = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(printed)
-    check('print: the printed sheet of a portrait PDF is portrait', !!sheet && Number(sheet[2]) > Number(sheet[1]), sheet ? sheet[0] : 'no MediaBox')
-    // Read the count only now, so a late second call is caught too.
-    await doc.waitForTimeout(500)
-    const printCalls = await doc.evaluate(() => window.__printCalls)
-    check('print: window.print is called exactly once', printCalls === 1, `called ${printCalls} times`)
+    await printChecks('Ctrl+P', () => doc.keyboard.press('Control+p'))
     await doc.close()
   } catch (err) {
     check('download and export checks ran', false, String(err))

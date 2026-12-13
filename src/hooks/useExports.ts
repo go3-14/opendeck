@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PrintPage } from '@/components/PrintPages'
 import { mimeFor, saveBlob } from '@/lib/download'
 import { isPdfPage } from '@/lib/pdf'
@@ -45,7 +45,12 @@ export function useExports({ slides, index, filename, original, setError, showNo
 
   // ── Print ─────────────────────────────────────────────────────────────────
   // Printing / Save as PDF: render every slide, show them as pages, then open the print dialog.
+  // True from the start of preparing the pages until printing ends, so a second Print
+  // (a repeated Ctrl+P) does not open a second dialog.
+  const printing = useRef(false)
   const printDeck = async () => {
+    if (printing.current) return
+    printing.current = true
     try {
       const urls: PrintPage[] = []
       for (let i = 0; i < slides.length; i++) {
@@ -56,13 +61,17 @@ export function useExports({ slides, index, filename, original, setError, showNo
       showNotice(null)
       setPrintPages(urls)
     } catch (err) {
+      printing.current = false
       showNotice(null)
       setError(`Could not prepare the pages: ${err instanceof Error ? err.message : err}`)
     }
   }
   useEffect(() => {
     if (!printPages) return
-    const finish = () => setPrintPages(null)
+    const finish = () => {
+      printing.current = false
+      setPrintPages(null)
+    }
     window.addEventListener('afterprint', finish, { once: true })
     void (async () => {
       const images = Array.from(document.querySelectorAll<HTMLImageElement>('.print-pages img'))

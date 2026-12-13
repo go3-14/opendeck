@@ -1,8 +1,8 @@
-import { useEffect, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react'
 import { ZOOM_STEP } from './useZoom'
 
 interface Options {
-  /** Listen only while true (a document is shown and the slideshow is not running). */
+  /** Listen only while true (the slideshow is not running). Ctrl/Cmd+P works either way. */
   active: boolean
   index: number
   count: number
@@ -12,10 +12,25 @@ interface Options {
   setShowThumbs: Dispatch<SetStateAction<boolean>>
   setSearchOpen: (open: boolean) => void
   setPresenting: (presenting: boolean) => void
+  /** Prints the deck (the browser's own print would print the screen, which is hidden for print). */
+  print: () => void
 }
 
 /** Keyboard shortcuts of the normal (non-slideshow) view. */
-export function useShortcuts({ active, index, count, go, changeZoom, setZoom, setShowThumbs, setSearchOpen, setPresenting }: Options) {
+export function useShortcuts({ active, index, count, go, changeZoom, setZoom, setShowThumbs, setSearchOpen, setPresenting, print }: Options) {
+  const printNow = useRef(print)
+  printNow.current = print
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault()
+        if (!e.repeat) printNow.current()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent) => {
