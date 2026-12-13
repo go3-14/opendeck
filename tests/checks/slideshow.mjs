@@ -1,4 +1,4 @@
-// Slideshow: animation builds, speaker view and the mouse wheel.
+// Slideshow: animation builds, speaker view, the mouse wheel and dark mode.
 import { SHOW, check, near, openFixture, pixel, settle, showSlide } from '../harness.mjs'
 
 export default async function slideshow() {
@@ -43,5 +43,47 @@ export default async function slideshow() {
     await page.close()
   } catch (err) {
     check('slideshow checks ran', false, String(err))
+  }
+
+  await darkSlideshow()
+}
+
+// Dark mode inverts slides in the viewer only: the slideshow, its next-slide
+// preview and its grid show the authored colours.
+async function darkSlideshow() {
+  try {
+    const { page, problems } = await openFixture({ colorScheme: 'dark' })
+    await showSlide(page, 1)
+    const white = [900, 300] // slide 1's background is white
+    const viewerBg = await pixel(page, ...white)
+    check('slideshow (dark): the viewer itself still inverts', viewerBg.every((v) => v < 45), `got ${viewerBg}`)
+
+    await page.keyboard.press('F5')
+    await page.waitForSelector(SHOW)
+    await settle(page, SHOW)
+    const bg = await pixel(page, ...white, SHOW)
+    check('slideshow (dark): a white slide stays white', near(bg, [255, 255, 255], 6), `got ${bg}`)
+
+    await page.keyboard.press('s')
+    const next = 'aside[aria-label="Speaker view"] canvas'
+    await page.waitForSelector(next)
+    await settle(page, next)
+    // The preview shows slide 2, whose background there is a pale blue (dark if inverted).
+    const nextBg = await pixel(page, ...white, next)
+    check('slideshow (dark): the next-slide preview is not inverted', nextBg.every((v) => v > 190), `got ${nextBg}`)
+    await page.keyboard.press('s')
+
+    await page.keyboard.press('g')
+    const thumb = '[aria-label="All slides"] canvas'
+    await page.waitForSelector(thumb)
+    await settle(page, thumb)
+    const thumbBg = await pixel(page, ...white, thumb)
+    check('slideshow (dark): grid thumbnails are not inverted', near(thumbBg, [255, 255, 255], 6), `got ${thumbBg}`)
+    await page.keyboard.press('Escape')
+
+    check('slideshow (dark): no console errors', problems.length === 0, problems.slice(0, 3).join(' | '))
+    await page.close()
+  } catch (err) {
+    check('slideshow (dark) checks ran', false, String(err))
   }
 }

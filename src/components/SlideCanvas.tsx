@@ -44,15 +44,18 @@ export function useNearViewport(ref: RefObject<Element | null>): boolean {
   return visible
 }
 
-/** A small slide preview, drawn lazily through the shared thumbnail queue. */
-export function SlidePreview({ slide, width, className }: { slide: Slide; width: number; className?: string }) {
+/**
+ * A small slide preview, drawn lazily through the shared thumbnail queue.
+ * `invert` overrides the dark-mode setting (the slideshow grid passes false).
+ */
+export function SlidePreview({ slide, width, className, invert }: { slide: Slide; width: number; className?: string; invert?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const visible = useNearViewport(ref)
-  useSlideRender(ref, slide, width / slide.width, 1, { enabled: visible, limited: true })
+  useSlideRender(ref, slide, width / slide.width, 1, { enabled: visible, limited: true, invert })
   return (
     <canvas
       ref={ref}
-      className={cn('block border bg-white dark:bg-neutral-900', className)}
+      className={cn('block border', invert === false ? 'bg-white' : 'bg-white dark:bg-neutral-900', className)}
       style={{ width, height: (width * slide.height) / slide.width }}
     />
   )

@@ -6,7 +6,7 @@ import { useSlideRender } from '@/lib/useSlideRender'
 /** Preview of the slide that follows, as it will first appear. */
 function NextSlide({ slide, width }: { slide: Slide; width: number }) {
   const ref = useRef<HTMLCanvasElement>(null)
-  useSlideRender(ref, slide, width / slide.width, undefined, { cache: true, step: 0 })
+  useSlideRender(ref, slide, width / slide.width, undefined, { cache: true, step: 0, invert: false })
   return <canvas ref={ref} style={{ width, height: (width * slide.height) / slide.width }} className="border border-white/20" />
 }
 

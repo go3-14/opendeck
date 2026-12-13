@@ -62,6 +62,8 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   useSlideRender(canvasRef, slide, scale, undefined, {
     cache: true,
     step: pos.step,
+    // A slideshow shows the slides as authored, whatever the app theme.
+    invert: false,
     onDrawn: () => {
       const t = pendingTransition.current
       pendingTransition.current = null

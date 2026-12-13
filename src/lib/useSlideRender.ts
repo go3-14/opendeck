@@ -18,6 +18,8 @@ interface Options {
   onDrawn?: () => void
   /** Receives the words painted on the slide (for selectable text); null for PDF pages. */
   onText?: (boxes: TextBox[] | null) => void
+  /** Draw colour-inverted; defaults to the dark-mode setting. The slideshow passes false. */
+  invert?: boolean
 }
 
 /**
@@ -32,10 +34,11 @@ export function useSlideRender(
   slide: Slide | undefined,
   scale: number,
   dpr?: number,
-  { cache = false, limited = false, enabled = true, step, onDrawn, onText }: Options = {},
+  { cache = false, limited = false, enabled = true, step, onDrawn, onText, invert: invertOption }: Options = {},
 ) {
   // Dark mode: draw with inverted colours (the canvas redraws when the setting changes).
-  const invert = useInvert()
+  const darkInvert = useInvert()
+  const invert = invertOption ?? darkInvert
   // Latest callback without re-running the render effect when it changes.
   const onDrawnRef = useRef(onDrawn)
   onDrawnRef.current = onDrawn
