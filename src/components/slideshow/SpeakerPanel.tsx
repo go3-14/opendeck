@@ -6,7 +6,7 @@ import { useSlideRender } from '@/lib/useSlideRender'
 /** Preview of the slide that follows, as it will first appear. */
 function NextSlide({ slide, width }: { slide: Slide; width: number }) {
   const ref = useRef<HTMLCanvasElement>(null)
-  useSlideRender(ref, slide, width / slide.width, undefined, { cache: true, step: 0 })
+  useSlideRender(ref, slide, width / slide.width, undefined, { cache: true, step: 0, invert: false })
   return <canvas ref={ref} style={{ width, height: (width * slide.height) / slide.width }} className="border border-white/20" />
 }
 
@@ -17,10 +17,12 @@ interface Props {
   nextSlide: Slide | undefined
   /** Width of the window, in CSS pixels. */
   screenWidth: number
+  /** When the slideshow started (Date.now()); the timer counts from here. */
+  startedAt: number
 }
 
 /** Speaker view: the side panel with the timer, the next slide and the notes. */
-export function SpeakerPanel({ index, count, slide, nextSlide, screenWidth }: Props) {
+export function SpeakerPanel({ index, count, slide, nextSlide, screenWidth, startedAt }: Props) {
   return (
     <aside
       className="flex h-full w-[34%] cursor-default flex-col gap-3 overflow-hidden bg-zinc-900 p-4 text-white"
@@ -29,7 +31,7 @@ export function SpeakerPanel({ index, count, slide, nextSlide, screenWidth }: Pr
     >
       <div className="flex items-baseline justify-between text-sm text-white/70">
         <span>Slide {index + 1} of {count}</span>
-        <span className="text-xl font-medium text-white"><Timer /></span>
+        <span className="text-xl font-medium text-white"><Timer start={startedAt} /></span>
       </div>
       <div>
         <p className="mb-1 text-xs uppercase tracking-wide text-white/50">Next</p>

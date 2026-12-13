@@ -29,7 +29,7 @@ export function SlideGrid({ slides, current, onSelect }: Props) {
             )}
             onClick={() => onSelect(i)}
           >
-            <SlidePreview slide={s} width={200} />
+            <SlidePreview slide={s} width={200} invert={false} />
             {i + 1}
           </button>
         ))}

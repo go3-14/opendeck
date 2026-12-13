@@ -39,6 +39,8 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   const [speaker, setSpeaker] = useState(false)
   const [laser, setLaser] = useState(false)
   const [pen, setPen] = useState(false)
+  // Kept here, not in the timer, so toggling the speaker view does not restart it.
+  const [startedAt] = useState(() => Date.now())
 
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const overlayRef = useRef<HTMLCanvasElement>(null) // snapshot of the outgoing slide
@@ -62,6 +64,8 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   useSlideRender(canvasRef, slide, scale, undefined, {
     cache: true,
     step: pos.step,
+    // A slideshow shows the slides as authored, whatever the app theme.
+    invert: false,
     onDrawn: () => {
       const t = pendingTransition.current
       pendingTransition.current = null
@@ -155,7 +159,7 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
       </div>
 
       {speaker && (
-        <SpeakerPanel index={pos.index} count={slides.length} slide={slide} nextSlide={nextSlide} screenWidth={size.w} />
+        <SpeakerPanel index={pos.index} count={slides.length} slide={slide} nextSlide={nextSlide} screenWidth={size.w} startedAt={startedAt} />
       )}
 
       {blank && <div className={cn('absolute inset-0 z-20', blank === 'black' ? 'bg-black' : 'bg-white')} />}
