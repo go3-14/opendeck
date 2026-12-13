@@ -127,6 +127,17 @@ export default async function viewer() {
     check('PDF link: the file is not added to Recents', (await page.locator('section[aria-label="Recent files"] li').count()) === 0)
     check('PDF link: no console errors', problems.length === 0, problems.slice(0, 3).join(' | '))
 
+    // The viewer refuses to run inside a frame.
+    await page.goto(`${origin}/__blank.html`)
+    await page.evaluate((src) => new Promise((resolve) => {
+      const frame = document.createElement('iframe')
+      frame.onload = resolve
+      frame.src = src
+      document.body.append(frame)
+    }), base)
+    await page.waitForTimeout(1000)
+    const framed = await page.evaluate(() => document.querySelector('iframe').contentDocument.getElementById('root')?.childElementCount)
+    check('a framed viewer renders nothing', framed === 0, `root children: ${framed}`)
     await page.close()
   } catch (err) {
     check('PDF link checks ran', false, String(err))
