@@ -1,4 +1,4 @@
-// Exports: Download original, Export as PDF, and Print (orientation).
+// Exports: Download original, Export as PDF, and Print (orientation, one print call).
 import fs from 'node:fs'
 import path from 'node:path'
 import { browser, check, closeMenu, fixture, menuItem, near, openDeck, openMenu, pdfFixture as pdfIn, settle, watch, work } from '../harness.mjs'
@@ -62,11 +62,16 @@ export default async function exportChecks() {
 
     // Printing: a portrait page is printed on a portrait sheet.
     // The app's own window.print() would still be running when page.pdf() prints the page
-    // ("Page is already being printed"), so it is stubbed out: this checks the print layout only.
-    await doc.evaluate(() => { window.print = () => {} })
+    // ("Page is already being printed"), so it is replaced by a counter: this checks the
+    // print layout, and that one Print action opens the print dialog exactly once.
+    await doc.evaluate(() => {
+      window.__printCalls = 0
+      window.print = () => { window.__printCalls++ }
+    })
     await openMenu(doc)
     await menuItem(doc, 'Print…').click()
     await doc.waitForSelector('.print-pages img', { state: 'attached' })
+    await doc.waitForFunction(() => window.__printCalls > 0, null, { timeout: 15000 }).catch(() => undefined)
     await doc.emulateMedia({ media: 'print' })
     const printInfo = await doc.evaluate(() => {
       const img = document.querySelector('.print-pages img')
@@ -76,6 +81,10 @@ export default async function exportChecks() {
     const printed = (await doc.pdf({ preferCSSPageSize: true })).toString('latin1')
     const sheet = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(printed)
     check('print: the printed sheet of a portrait PDF is portrait', !!sheet && Number(sheet[2]) > Number(sheet[1]), sheet ? sheet[0] : 'no MediaBox')
+    // Read the count only now, so a late second call is caught too.
+    await doc.waitForTimeout(500)
+    const printCalls = await doc.evaluate(() => window.__printCalls)
+    check('print: window.print is called exactly once', printCalls === 1, `called ${printCalls} times`)
     await doc.close()
   } catch (err) {
     check('download and export checks ran', false, String(err))
