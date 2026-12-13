@@ -8,6 +8,25 @@ import { saveBlob } from './download'
 
 export type Slide = ReturnType<typeof parseSlide>
 
+/** Parsing gives the page a chance to paint (the progress message) at least this often. */
+const YIELD_EVERY_MS = 50
+
+/**
+ * Lets the browser paint once, then continues. A hidden tab paints nothing and
+ * throttles timers, so there it continues straight away.
+ */
+function nextFrame(): Promise<void> {
+  if (document.hidden) return Promise.resolve()
+  return new Promise((resolve) => {
+    // rAF also stops if the tab is hidden while waiting; the timer covers that.
+    const fallback = setTimeout(resolve, 100)
+    requestAnimationFrame(() => {
+      clearTimeout(fallback)
+      setTimeout(resolve, 0) // after the frame is painted
+    })
+  })
+}
+
 /**
  * Stands in for a slide that could not be parsed: same size as the others, no
  * shapes, and an `error` that render-canvas.js draws as a placeholder.
@@ -43,8 +62,13 @@ export async function loadPptx(
   const slideSize = parseSlideSize(presentationXml)
   const slides: Slide[] = []
 
+  let lastYield = performance.now()
   for (let i = 0; i < slideXmls.length; i++) {
     onProgress?.(`Parsing slide ${i + 1} of ${slideXmls.length}…`)
+    if (performance.now() - lastYield > YIELD_EVERY_MS) {
+      await nextFrame()
+      lastYield = performance.now()
+    }
     try {
       const rels = slideRels.get(slidePaths[i]) ?? { layoutPath: null, masterPath: null }
       const layoutIdx = layoutPaths.indexOf(rels.layoutPath ?? '')
@@ -72,6 +96,9 @@ export async function loadPptx(
       slides.push(unreadableSlide(slideSize, notes.get(slidePaths[i]), err))
     }
   }
+  // The models hold everything they need (nothing parses XML after this), so the
+  // parsed documents can go instead of staying alive until the next file is opened.
+  clearXmlCache()
   return slides
 }
 

@@ -22,6 +22,29 @@ async function variant(name, edits) {
   return file
 }
 
+/** The fixture deck followed by `extra` copies of slide 1, each with distinct XML (so none is parsed from cache). */
+async function largeDeck(extra) {
+  const zip = await JSZip.loadAsync(fs.readFileSync(fixture))
+  const slideXml = await zip.file('ppt/slides/slide1.xml').async('string')
+  const slideRels = await zip.file('ppt/slides/_rels/slide1.xml.rels').async('string')
+  let ids = ''
+  let rels = ''
+  for (let i = 0; i < extra; i++) {
+    const n = 9 + i
+    zip.file(`ppt/slides/slide${n}.xml`, `${slideXml}<!-- copy ${n} -->`)
+    zip.file(`ppt/slides/_rels/slide${n}.xml.rels`, slideRels)
+    ids += `<p:sldId id="${300 + i}" r:id="rIdX${n}"/>`
+    rels += `<Relationship Id="rIdX${n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide${n}.xml"/>`
+  }
+  const pres = await zip.file('ppt/presentation.xml').async('string')
+  zip.file('ppt/presentation.xml', pres.replace('</p:sldIdLst>', `${ids}</p:sldIdLst>`))
+  const presRels = await zip.file('ppt/_rels/presentation.xml.rels').async('string')
+  zip.file('ppt/_rels/presentation.xml.rels', presRels.replace('</Relationships>', `${rels}</Relationships>`))
+  const file = path.join(work, 'large.pptx')
+  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }))
+  return file
+}
+
 /** Rejects after `ms` (a hung page never answers page.evaluate). */
 const within = (ms, promise, what) => Promise.race([
   promise,
@@ -68,6 +91,24 @@ async function hostileDecks() {
     const bg = await pixel(page, 20, 20)
     check('bad slide: the broken slide shows the error placeholder', near(bg, [244, 244, 245], 3), `got ${bg}`)
     check('bad slide: the placeholder has its message', (await countColour(page, [180, 200, 780, 340], [82, 82, 91], 40)) > 200)
+    await page.close()
+  })
+
+  // Parsing yields to the UI, so the loading message changes while a large deck is read.
+  await scenario('progress: the message updates while a large deck is parsed', async () => {
+    const file = await largeDeck(1500)
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+    await page.addInitScript(() => {
+      window.__progress = new Set()
+      new MutationObserver(() => {
+        const m = /Parsing slide (\d+) of/.exec(document.body?.textContent ?? '')
+        if (m) window.__progress.add(m[1])
+      }).observe(document, { subtree: true, childList: true, characterData: true })
+    })
+    await within(90000, openDeck(page, file), 'large deck')
+    const seen = await page.evaluate(() => window.__progress.size)
+    check('progress: the message updates while a large deck is parsed', seen >= 3, `${seen} distinct "Parsing slide" messages shown`)
+    check('progress: the large deck opens', (await page.locator('[aria-label="Slide 1"]').count()) === 1)
     await page.close()
   })
 }
