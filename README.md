@@ -211,12 +211,16 @@ sequenceDiagram
 
 ### Viewer app (`src/`)
 
-`App.tsx` owns the application state (open file, slide models, current slide, zoom, search, recent files, dialogs) and composes the components:
+Each area of the viewer keeps its state in a hook in `hooks/` and draws through its own components; `App.tsx` only connects them:
 
 | Module | Role |
 | --- | --- |
+| `hooks/useDocument.ts`, `useRecent.ts`, `useOpenFromUrl.ts` | The open document (loading, slides, current slide, errors), the recent-files list, and opening the file named in the URL (intercepted download or PDF link). |
+| `hooks/useShortcuts.ts`, `useZoom.ts`, `useWheelNavigation.ts`, `useDragDrop.ts` | Keyboard shortcuts of the normal view, zoom and fit, mouse-wheel paging and zoom, drag and drop. |
+| `hooks/useSearch.ts`, `useExports.ts`, `useNotice.ts` | Search state and matches; copy, print, download and export actions; the header's status message. |
+| `components/viewer/` | `StartScreen`, `DocumentView` (the open document), `Header`, `MoreMenu` with its `RecentFiles` and `ExportMenuItems` sections, `SlideList`, `FileInput`. |
 | `components/SlideCanvas.tsx` | The main slide and slide-list thumbnails. Thumbnails render lazily (`IntersectionObserver`) through a shared queue. |
-| `components/Presenter.tsx` | The full-screen slideshow: builds, transitions, speaker view, pen, laser, grid. |
+| `components/slideshow/` | The full-screen slideshow: `Presenter.tsx` (position, builds, transitions), `SpeakerPanel`, `Timer`, `SlideGrid`, `PenLayer`, `Laser`, `HelpOverlay`, `useSlideshowKeys`, `useSlideshowWheel`. |
 | `components/SearchBar.tsx`, `SettingsDialog.tsx`, `PrintPages.tsx` | Search UI, permission and privacy settings, print stylesheet content. |
 | `lib/pptx.ts` | `loadPptx()` pipeline (bytes to slide models) and PNG-ZIP export. |
 | `lib/pdfExport.ts`, `lib/download.ts` | Writes a PDF file (one JPEG page per slide, sized like the slide) and saves blobs as downloads. |
@@ -290,7 +294,7 @@ Finished slides are kept in a small least-recently-used cache so paging back and
 
 **Dark mode** passes `invert: true` to `renderSlide`, which wraps the off-screen 2D context in a Proxy (`dark.js`). Every colour set through `fillStyle`, `strokeStyle` or a gradient stop has its lightness flipped (hue and alpha kept), so shapes, text, tables and charts follow without touching each draw call. Pictures are drawn as they are, and light and dark renders are cached separately.
 
-### Slideshow (`Presenter.tsx`)
+### Slideshow (`components/slideshow/`)
 
 The slideshow holds a position `{ index, step }`. A click advances the step until the slide's builds are exhausted, then moves to the next slide. Moving to a new slide plays its transition: the outgoing slide is copied to an overlay canvas, the new slide is drawn, and the Web Animations API animates the two layers (opacity, translation or clip). Transitions are skipped when the system asks for reduced motion. The speaker view, pen layer and laser pointer are overlays on the same stage.
 
@@ -303,8 +307,12 @@ public/                 copied unchanged into dist/
   icons/
 viewer.html             Vite entry for the viewer page
 src/
-  main.tsx, App.tsx     application shell
-  components/           Presenter, SearchBar, SettingsDialog, SlideCanvas, PrintPages, ui/ (shadcn)
+  main.tsx, App.tsx     application shell (connects the hooks and components)
+  hooks/                viewer state, one hook per area (document, recent, shortcuts, zoom, search, exports, …)
+  components/           SearchBar, SettingsDialog, SlideCanvas, SlideTextLayer, PrintPages
+    viewer/             start screen, document view, header, More menu, slide list
+    slideshow/          Presenter and its parts (speaker panel, grid, pen, laser, keys, wheel)
+    ui/                 shadcn/ui components
   lib/                  pipeline, hooks, storage and helpers (see Architecture)
     theme.ts            Auto / Light / Dark state
     wheelNav.ts         mouse-wheel to slide navigation
@@ -321,7 +329,12 @@ src/
     fallback-notice.js  badge for unsupported content
 tests/
   make-fixtures.mjs     generates an 8-slide test deck
-  smoke.mjs             end-to-end test in real Chrome
+  make-pdf.mjs          generates a two-page test PDF
+  smoke.mjs             runs every file in checks/ (npm test)
+  harness.mjs           shared server, browser, fixtures and check helpers
+  checks/               end-to-end checks in real Chrome, one file per area
+                        (renderer, model, viewer, search, slideshow, recent, dark, pdf, text, export, decks)
+  extension.mjs         loads dist/ as an unpacked extension
   visual.mjs            pixel comparison against stored reference images
   bench.mjs             load-time benchmark
   README.md             what the test deck covers
@@ -383,9 +396,14 @@ Tip: the dev server shows the UI and renderer but not the service worker; use th
 npm run build
 npm test                     # generated fixture deck
 npm test -- path/to/decks    # also open every .pptx/.ppsx in a folder, or single files
+npm test -- --only=slideshow,export   # only these files of tests/checks/
 ```
 
-`npm test` runs the built viewer in a real Chrome (via `playwright-core`; set `CHROME_PATH` if Chrome is not in a standard location). It generates a deck that exercises inheritance, groups, crops, colour maps, tables, SmartArt, freeforms, shadows, charts, notes and animations; checks pixels on the canvas, search, the slideshow, the speaker view and recent files; and fails on any console error. With extra paths it opens each deck and checks that every slide draws. See [tests/README.md](tests/README.md) for the deck contents. `npm run test:extension` loads the built extension in Edge (or Chromium via `CHROME_PATH`) and checks the PDF link redirect; it is skipped where no browser allows loading unpacked extensions. The rest of the extension-only behaviour (downloads, the link menu, the permission prompt) is checked by hand in the built extension.
+`npm test` runs the built viewer in a real Chrome (via `playwright-core`; set `CHROME_PATH` if Chrome is not in a standard location). It generates a deck that exercises inheritance, groups, crops, colour maps, tables, SmartArt, freeforms, shadows, charts, notes and animations; checks pixels on the canvas, search, the slideshow, the speaker view and recent files; and fails on any console error. With extra paths it opens each deck and checks that every slide draws. See [tests/README.md](tests/README.md) for the deck contents.
+
+The checks are grouped by area in `tests/checks/` (one file each for the renderer, the slide model, the normal view, search, the slideshow, recent files, dark mode, PDF, selectable text, exports and your own decks). `tests/smoke.mjs` runs every file there in name order, so a new area gets a new file and no shared file changes. The server, browser, fixtures and helpers such as `check()`, `settle()` and `openFixture()` are in `tests/harness.mjs`.
+
+`npm run test:extension` loads the built extension in Edge (or Chromium) and checks the PDF link redirect. Without `CHROME_PATH` it looks for Edge or Chromium and is skipped (exit 0) where none is found or the one found cannot load unpacked extensions. With `CHROME_PATH` set, the test fails (exit 1) when that browser is missing or cannot load the extension, for example branded Google Chrome 137 or later. The rest of the extension-only behaviour (downloads, the link menu, the permission prompt) is checked by hand in the built extension.
 
 ### Visual regression
 

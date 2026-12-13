@@ -1,0 +1,112 @@
+import { useEffect, useState } from 'react'
+import type { PrintPage } from '@/components/PrintPages'
+import { mimeFor, saveBlob } from '@/lib/download'
+import { isPdfPage } from '@/lib/pdf'
+import { exportPdf } from '@/lib/pdfExport'
+import { exportSlidesAsZip, type Slide } from '@/lib/pptx'
+import { slideToJpegUrl, slideToPng } from '@/lib/slideImage'
+import { outline, slideText } from '@/lib/slideText'
+
+interface Options {
+  slides: Slide[]
+  index: number
+  filename: string
+  original: { bytes: ArrayBuffer; name: string } | null
+  setError: (message: string) => void
+  showNotice: (message: string | null, forMs?: number) => void
+}
+
+/** Copy, print, download and export actions for the open document. */
+export function useExports({ slides, index, filename, original, setError, showNotice }: Options) {
+  const [exporting, setExporting] = useState<string | null>(null)
+  const [exportingPdf, setExportingPdf] = useState<string | null>(null)
+  const [printPages, setPrintPages] = useState<PrintPage[] | null>(null)
+
+  // ── Copy ──────────────────────────────────────────────────────────────────
+  const copyImage = async () => {
+    try {
+      const blob = await slideToPng(slides[index])
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      showNotice('Slide copied as an image')
+    } catch (err) {
+      setError(`Could not copy the slide: ${err instanceof Error ? err.message : err}`)
+    }
+  }
+
+  const copyText = async (what: 'slide' | 'all') => {
+    const text = what === 'all' ? outline(slides) : [slideText(slides[index]), slides[index].notes].filter(Boolean).join('\n\n')
+    try {
+      await navigator.clipboard.writeText(text || '')
+      showNotice(text ? (what === 'all' ? 'Text of all slides copied' : 'Slide text copied') : 'This slide has no text')
+    } catch (err) {
+      setError(`Could not copy the text: ${err instanceof Error ? err.message : err}`)
+    }
+  }
+
+  // ── Print ─────────────────────────────────────────────────────────────────
+  // Printing / Save as PDF: render every slide, show them as pages, then open the print dialog.
+  const printDeck = async () => {
+    try {
+      const urls: PrintPage[] = []
+      for (let i = 0; i < slides.length; i++) {
+        showNotice(`Preparing pages ${i + 1}/${slides.length}…`, 0)
+        urls.push({ src: await slideToJpegUrl(slides[i]), portrait: slides[i].height > slides[i].width })
+        await new Promise((r) => setTimeout(r, 0))
+      }
+      showNotice(null)
+      setPrintPages(urls)
+    } catch (err) {
+      showNotice(null)
+      setError(`Could not prepare the pages: ${err instanceof Error ? err.message : err}`)
+    }
+  }
+  useEffect(() => {
+    if (!printPages) return
+    const finish = () => setPrintPages(null)
+    window.addEventListener('afterprint', finish, { once: true })
+    void (async () => {
+      const images = Array.from(document.querySelectorAll<HTMLImageElement>('.print-pages img'))
+      await Promise.all(images.map((img) => img.decode().catch(() => undefined)))
+      window.print()
+    })()
+    return () => window.removeEventListener('afterprint', finish)
+  }, [printPages])
+
+  // ── Download and export ───────────────────────────────────────────────────
+  const exportAll = async () => {
+    setExporting('Exporting…')
+    try {
+      await exportSlidesAsZip(slides, filename, (done, total) => setExporting(`Exporting ${done}/${total}`))
+    } catch (err) {
+      setError(`Export failed: ${err instanceof Error ? err.message : err}`)
+    } finally {
+      setExporting(null)
+    }
+  }
+
+  const downloadOriginal = () => {
+    if (!original) return
+    saveBlob(new Blob([original.bytes], { type: mimeFor(original.name) }), original.name)
+  }
+
+  const exportPdfFile = async () => {
+    setExportingPdf('Exporting PDF…')
+    try {
+      await exportPdf(slides, filename, (done, total) => setExportingPdf(`Exporting PDF ${done}/${total}`))
+    } catch (err) {
+      setError(`PDF export failed: ${err instanceof Error ? err.message : err}`)
+    } finally {
+      setExportingPdf(null)
+    }
+  }
+
+  const isPdfDocument = slides.length > 0 && isPdfPage(slides[0])
+
+  return {
+    copyImage, copyText, printDeck, printPages,
+    exportAll, exporting, exportPdfFile, exportingPdf,
+    downloadOriginal, canDownloadOriginal: !!original, isPdfDocument,
+  }
+}
+
+export type ExportsState = ReturnType<typeof useExports>

@@ -1,0 +1,181 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { HelpOverlay } from '@/components/slideshow/HelpOverlay'
+import { Laser, usePointer } from '@/components/slideshow/Laser'
+import { PenLayer, usePen } from '@/components/slideshow/PenLayer'
+import { SlideGrid } from '@/components/slideshow/SlideGrid'
+import { SpeakerPanel } from '@/components/slideshow/SpeakerPanel'
+import { useSlideshowKeys, type Blank } from '@/components/slideshow/useSlideshowKeys'
+import { useSlideshowWheel } from '@/components/slideshow/useSlideshowWheel'
+import type { Slide } from '@/lib/pptx'
+import { playTransition, prefersReducedMotion, snapshotCanvas } from '@/lib/transitions'
+import { useSlideRender } from '@/lib/useSlideRender'
+import { cn } from '@/lib/utils'
+import { animationStepCount } from '@/renderer/render-canvas.js'
+
+interface Props {
+  slides: Slide[]
+  startIndex: number
+  /** Called when the slideshow ends, with the slide that was showing. */
+  onExit: (index: number) => void
+}
+
+export interface Position {
+  index: number
+  /** Number of animation clicks already played on this slide. */
+  step: number
+}
+
+/**
+ * Full-screen slideshow. Plays each slide's animation builds and transitions:
+ * a click (or arrow / space / enter) reveals the next build, then moves on.
+ * Also offers a speaker view, laser pointer and pen; each lives in its own file here.
+ */
+export default function Presenter({ slides, startIndex, onExit }: Props) {
+  const [pos, setPos] = useState<Position>({ index: startIndex, step: 0 })
+  const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
+  const [blank, setBlank] = useState<Blank>(null)
+  const [grid, setGrid] = useState(false)
+  const [help, setHelp] = useState(false)
+  const [speaker, setSpeaker] = useState(false)
+  const [laser, setLaser] = useState(false)
+  const [pen, setPen] = useState(false)
+
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const overlayRef = useRef<HTMLCanvasElement>(null) // snapshot of the outgoing slide
+  const pendingTransition = useRef<Slide['transition']>(null)
+
+  const posRef = useRef(pos)
+  posRef.current = pos
+  // Keep the latest onExit without re-running effects when the parent re-renders.
+  const onExitRef = useRef(onExit)
+  onExitRef.current = onExit
+  const exit = useCallback(() => onExitRef.current(posRef.current.index), [])
+
+  const slide = slides[pos.index]
+  const nextSlide = slides[pos.index + 1]
+  // In speaker view the slide shares the screen with a side panel.
+  const stage = speaker ? { w: size.w * 0.64, h: size.h * 0.94 } : size
+  const scale = Math.min(stage.w / slide.width, stage.h / slide.height)
+  const stageW = slide.width * scale
+  const stageH = slide.height * scale
+
+  useSlideRender(canvasRef, slide, scale, undefined, {
+    cache: true,
+    step: pos.step,
+    onDrawn: () => {
+      const t = pendingTransition.current
+      pendingTransition.current = null
+      if (t && canvasRef.current && overlayRef.current) playTransition(canvasRef.current, overlayRef.current, t)
+    },
+  })
+
+  const goTo = useCallback((p: Position, animate = false) => {
+    const target = slides[p.index]
+    if (animate && target.transition && !prefersReducedMotion() && canvasRef.current && overlayRef.current) {
+      // Snapshot what is on screen now; the transition plays once the new slide is drawn.
+      snapshotCanvas(canvasRef.current, overlayRef.current)
+      pendingTransition.current = target.transition
+    } else {
+      pendingTransition.current = null
+    }
+    posRef.current = p
+    setPos(p)
+  }, [slides])
+
+  const next = useCallback(() => {
+    const p = posRef.current
+    if (p.step < animationStepCount(slides[p.index])) goTo({ index: p.index, step: p.step + 1 })
+    else if (p.index < slides.length - 1) goTo({ index: p.index + 1, step: 0 }, true)
+  }, [slides, goTo])
+
+  const prev = useCallback(() => {
+    const p = posRef.current
+    if (p.step > 0) goTo({ index: p.index, step: p.step - 1 })
+    // Going back lands on the finished state of the previous slide.
+    else if (p.index > 0) goTo({ index: p.index - 1, step: animationStepCount(slides[p.index - 1]) })
+  }, [slides, goTo])
+
+  const jumpTo = useCallback((index: number) => {
+    goTo({ index: Math.max(0, Math.min(slides.length - 1, index)), step: 0 })
+  }, [slides.length, goTo])
+
+  // Enter full screen, and leave the slideshow when the user leaves full screen (Esc).
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement) exit()
+    }
+    document.addEventListener('fullscreenchange', onFullscreenChange)
+    void document.documentElement.requestFullscreen?.().catch(() => {
+      // Full screen can be refused (for example inside an embedded pane);
+      // the slideshow still works as a window-sized overlay.
+    })
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange)
+      if (document.fullscreenElement) void document.exitFullscreen()
+    }
+  }, [exit])
+
+  useEffect(() => {
+    const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight })
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  const { laserRef, cursorHidden } = usePointer()
+  const { penRef, clearPen } = usePen([pos.index, stageW, stageH])
+
+  const { typed } = useSlideshowKeys(
+    { blank, setBlank, grid, setGrid, help, setHelp, setSpeaker, pen, setPen, laser, setLaser },
+    { slides, next, prev, jumpTo, goTo, clearPen, exit },
+  )
+  useSlideshowWheel(!!(blank || grid || help), next, prev)
+
+  const onClick = () => {
+    // Full screen needs a user gesture; a slideshow that started on its own gets it from the first click.
+    if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => undefined)
+    if (blank) setBlank(null)
+    else if (!grid && !pen) next()
+  }
+
+  const hideCursor = laser || (cursorHidden && !grid && !pen)
+
+  return (
+    <div
+      className={cn('fixed inset-0 z-50 flex items-center justify-center bg-black', hideCursor ? 'cursor-none' : pen ? 'cursor-crosshair' : 'cursor-pointer')}
+      onClick={onClick}
+      onContextMenu={(e) => { e.preventDefault(); prev() }}
+      role="presentation"
+    >
+      <div className={cn('flex items-center justify-center', speaker ? 'w-[66%]' : 'w-full')} style={{ height: '100%' }}>
+        <div className="relative overflow-hidden" style={{ width: stageW, height: stageH }}>
+          <canvas ref={canvasRef} aria-label={`Slide ${pos.index + 1}`} className="absolute left-0 top-0" style={{ width: stageW, height: stageH }} />
+          <canvas ref={overlayRef} aria-hidden className="pointer-events-none absolute left-0 top-0 opacity-0" style={{ width: stageW, height: stageH }} />
+          <PenLayer penRef={penRef} active={pen} width={stageW} height={stageH} />
+        </div>
+      </div>
+
+      {speaker && (
+        <SpeakerPanel index={pos.index} count={slides.length} slide={slide} nextSlide={nextSlide} screenWidth={size.w} />
+      )}
+
+      {blank && <div className={cn('absolute inset-0 z-20', blank === 'black' ? 'bg-black' : 'bg-white')} />}
+
+      {laser && <Laser laserRef={laserRef} />}
+
+      {!speaker && (
+        <span className="pointer-events-none absolute bottom-3 right-4 text-xs text-white/40">
+          {pos.index + 1} / {slides.length}
+        </span>
+      )}
+      {typed && (
+        <span className="pointer-events-none absolute bottom-3 left-4 z-30 rounded bg-white/15 px-2 py-1 text-sm text-white">
+          Go to slide {typed}
+        </span>
+      )}
+
+      {grid && <SlideGrid slides={slides} current={pos.index} onSelect={(i) => { jumpTo(i); setGrid(false) }} />}
+
+      {help && <HelpOverlay />}
+    </div>
+  )
+}

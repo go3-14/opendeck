@@ -15,6 +15,8 @@ export interface PdfPage {
   notes: string
   animation: null
   transition: null
+  /** PDF pages are never hidden (PowerPoint slides can be). */
+  hidden: false
   /** Visible text in reading order, one entry per line (for search and copy). */
   lines: string[]
   /** The pdf.js page proxy used by the renderer. */
@@ -120,6 +122,7 @@ export async function loadPdf(
       notes: '',
       animation: null,
       transition: null,
+      hidden: false,
       lines: await pageLines(page),
       page,
     })

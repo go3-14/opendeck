@@ -1,6 +1,12 @@
 # Renderer test deck
 
-`make-fixtures.mjs` generates an 8-slide deck that exercises the renderer's inheritance and drawing features. `npm test` (see `smoke.mjs`) checks most of the table below automatically; the list is also the manual checklist.
+`make-fixtures.mjs` generates an 8-slide deck that exercises the renderer's inheritance and drawing features. `npm test` checks most of the table below automatically (pixels in `checks/renderer.mjs`, builds in `checks/slideshow.mjs`); the list is also the manual checklist.
+
+## Layout of the checks
+
+- `smoke.mjs` runs every `*.mjs` file in `checks/`, in name order. `npm test -- --only=pdf,text` runs only those files.
+- `harness.mjs` builds the fixtures (this deck and `make-pdf.mjs`'s PDF), serves `dist/`, launches Chrome, and exports `check()` and the helpers (`openFixture`, `showSlide`, `settle`, `pixel`, `openMenu`, …). It also serves `src/renderer/` at `/__renderer/`, so a check can import the parser directly (see `checks/model.mjs`).
+- Each file in `checks/` exports a default async function for one area. To add checks for a new area, add a new file rather than editing another area's file; keep existing check names unchanged, since they are compared across runs.
 
 ```bash
 npm run build
