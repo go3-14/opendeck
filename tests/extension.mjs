@@ -53,6 +53,10 @@ const server = http.createServer((req, res) => {
     // A download link: no .pdf in the address, sent as an attachment.
     res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="report.pdf"' })
     res.end(fs.readFileSync(pdf))
+  } else if (req.url.startsWith('/page/report.pdf')) {
+    // A web page at a .pdf address (a login or error page, say): not a document.
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<!doctype html><title>Sign in</title><p>Please sign in')
   } else if (req.url === '/start') {
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end('<!doctype html><title>start</title>')
@@ -90,10 +94,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const extPage = await ctx.newPage()
 await extPage.goto(`chrome-extension://${extId}/viewer.html?mode=manual`)
 const api = (fn, arg) => extPage.evaluate(fn, arg)
-// Starts a download of the address from a plain page, as a click on a link with a download attribute.
+// Starts a download of the address from a page on the same site, as a click on a link with a
+// download attribute (browsers ignore that attribute on links to other sites).
 async function startDownload(url) {
   const page = await ctx.newPage()
-  await page.goto('about:blank')
+  await page.goto(new URL('/start', url).href)
   await page.evaluate((u) => { const a = document.createElement('a'); a.href = u; a.download = ''; document.body.append(a); a.click() }, url)
   return page
 }
@@ -145,13 +150,26 @@ async function newViewerTab(before) {
   check('a form posted to a .pdf address is not redirected', form.url().startsWith('http://') && (await form.locator('#posted').count()) === 1, form.url())
 
   // A PDF sent as a download (attachment, no .pdf in the address): the download listener catches it.
-  const dlPage = await ctx.newPage()
-  await dlPage.goto('about:blank')
+  // The browser's own download is left to finish, and a copy opens in the viewer.
+  const dlUrl = 'http://127.0.0.1:' + port + '/dl?id=7'
   const beforeDl = new Set(ctx.pages())
-  await dlPage.evaluate((u) => { const a = document.createElement('a'); a.href = u; a.download = ''; document.body.append(a); a.click() }, 'http://127.0.0.1:' + port + '/dl?id=7')
+  await startDownload(dlUrl)
   const dlViewer = await newViewerTab(beforeDl)
   await dlViewer?.waitForSelector('aside button[aria-label^=Slide]', { timeout: 20000 }).catch(() => undefined)
   check('a PDF sent as a download opens in the viewer', !!dlViewer && (await dlViewer.locator('aside button[aria-label^=Slide]').count()) === 2, dlViewer ? dlViewer.url() : 'no viewer tab')
+  const dlDone = await finishedDownload(dlUrl)
+  check('a PDF sent as a download also completes as a normal download', !!dlDone && dlDone.exists, JSON.stringify(await downloadsFor(dlUrl)))
+
+  // A web page at a .pdf address, downloaded: its bytes are not a PDF, so the viewer stays out
+  // of the way and the download completes as usual.
+  const pageUrl = 'http://127.0.0.1:' + port + '/page/report.pdf'
+  const beforePage = new Set(ctx.pages())
+  await startDownload(pageUrl)
+  const pageDone = await finishedDownload(pageUrl)
+  await sleep(2000)
+  const pageViewer = ctx.pages().find((p) => !beforePage.has(p) && p.url().includes('mode=intercepted'))
+  check('an HTML file at a .pdf address leaves a completed download', !!pageDone && pageDone.exists, JSON.stringify(await downloadsFor(pageUrl)))
+  check('an HTML file at a .pdf address opens no viewer tab', !pageViewer, pageViewer?.url())
 
   // A PDF opened from the computer (a file:// address): redirected too.
   const local = await ctx.newPage()
@@ -168,6 +186,9 @@ async function newViewerTab(before) {
     const viewer = await newViewerTab(beforeNav)
     await viewer?.waitForSelector('aside button[aria-label^=Slide]', { timeout: 20000 }).catch(() => undefined)
     check('a local .pptx (file://) opens in the viewer', !!viewer && viewer.url().includes('mode=intercepted') && (await viewer.locator('aside button[aria-label^=Slide]').count()) > 0, viewer ? viewer.url() : 'no viewer tab')
+    // The file is already on the computer, so the browser's copy of it is cancelled.
+    const copies = (await downloadsFor(pathToFileURL(sample).href)).filter((d) => d.state === 'complete')
+    check('a local .pptx is not also copied into Downloads', copies.length === 0, JSON.stringify(copies))
   }
 }
 await ctx.close()

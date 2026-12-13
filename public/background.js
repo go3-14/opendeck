@@ -158,8 +158,8 @@ function displayName(item) {
 }
 
 // ─── Download interception ────────────────────────────────────────────────────
-// The native download is left alone until the bytes are safely stored. If
-// anything fails, the user still gets their normal download.
+// The browser's own download is never cancelled for a web address, so the user
+// keeps the file whatever happens in the viewer.
 chrome.downloads.onCreated.addListener((item) => {
   // Downloads in private windows are left to the browser. The manifest already keeps
   // the extension out of them; this guards against a browser that still reports them.
@@ -231,13 +231,43 @@ chrome.runtime.onStartup.addListener(sweepStaleHandoffs);
 chrome.runtime.onInstalled.addListener(sweepStaleHandoffs);
 
 // ─── Fetch + store ────────────────────────────────────────────────────────────
+/** Thrown when the fetched bytes are not a presentation or PDF (a web page, say). */
+class NotADocumentError extends Error {}
+
+const startsWith = (bytes, at, signature) => signature.every((b, i) => bytes[at + i] === b);
+const ZIP_SIGNATURE = [0x50, 0x4b, 0x03, 0x04]; // "PK\3\4": presentations are ZIP packages
+const PDF_SIGNATURE = [0x25, 0x50, 0x44, 0x46, 0x2d]; // "%PDF-"
+
+/** 'zip' or 'pdf' when the bytes start like one, otherwise null. */
+function documentKind(buffer) {
+  const bytes = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 1024));
+  if (startsWith(bytes, 0, ZIP_SIGNATURE)) return 'zip';
+  // PDF readers accept a header that follows a few stray bytes, so look a little further in.
+  for (let i = 0; i + PDF_SIGNATURE.length <= bytes.length; i++) {
+    if (startsWith(bytes, i, PDF_SIGNATURE)) return 'pdf';
+  }
+  return null;
+}
+
+/** True when the name's extension promises the kind of file the bytes are. */
+function nameFitsKind(name, kind) {
+  const ext = (name.match(EXTENSION_RE) || [])[1];
+  return !ext || (ext.toLowerCase() === 'pdf') === (kind === 'pdf');
+}
+
+/**
+ * Fetches the file and keeps it in IndexedDB for the viewer, which gets only an
+ * opaque key in its address. Throws NotADocumentError, and stores nothing, when
+ * the bytes are not a presentation or PDF.
+ */
 async function fetchAndStore(url, filename) {
   const response = await fetch(url, { credentials: 'include' });
   if (!response.ok) throw new Error(`Fetch failed: ${response.status} ${response.statusText}`);
 
   const bytes = await response.arrayBuffer();
-  // Keep the bytes in IndexedDB. chrome.storage is intended for JSON-like
-  // values; pass only an opaque key in the tab URL.
+  const kind = documentKind(bytes);
+  if (!kind || !nameFitsKind(filename, kind)) throw new NotADocumentError(`Not a presentation or PDF: ${url}`);
+
   const handoffId = crypto.randomUUID();
   const db = await openIdb();
   try {
@@ -248,50 +278,60 @@ async function fetchAndStore(url, filename) {
   return handoffId;
 }
 
-// ─── Main handler ─────────────────────────────────────────────────────────────
-async function handlePptxDownload(item) {
-  if (processingIds.has(item.id)) return;
-
-  const url = item.finalUrl || item.url;
-  if (!isFetchable(url)) {
-    // blob:/data: URLs can't be re-fetched from the service worker.
-    // Leave the native download untouched.
-    console.warn('[Opendeck] Not intercepting download with an unsupported URL:', url);
-    return;
-  }
-
-  if (!(await hasHostAccess())) {
-    // No permission yet: leave the native download alone and explain how to enable this.
-    notifyNeedsAccess();
-    return;
-  }
-
-  processingIds.add(item.id);
+/**
+ * Opening a file from the computer makes the browser copy it into Downloads. The
+ * original stays where it was, so that copy is cancelled. A copy that already
+ * finished is left alone; only the cancelled entry is removed from the list.
+ */
+async function dropLocalCopy(id) {
   try {
-    const name = displayName(item);
-    const handoffId = await fetchAndStore(url, name);
+    await chrome.downloads.cancel(id);
+    const [after] = await chrome.downloads.search({ id });
+    if (after && after.state === 'interrupted') await chrome.downloads.erase({ id });
+  } catch (err) {
+    console.warn('[Opendeck] Could not cancel the copy of a local file:', err);
+  }
+}
 
-    // Bytes are safely stored: now stop the native download and clean up.
-    try {
-      await chrome.downloads.cancel(item.id);
-      await chrome.downloads.erase({ id: item.id });
-    } catch (err) {
-      console.warn('[Opendeck] Could not cancel native download:', err);
+// ─── Main handler ─────────────────────────────────────────────────────────────
+// The browser's own download always carries on: the viewer opens a copy of the
+// file, so nothing is lost if the viewer fails or the file turns out not to be
+// a presentation. Only downloads of files already on the computer are cancelled.
+async function handlePptxDownload(item) {
+  if (item.incognito || processingIds.has(item.id)) return;
+  processingIds.add(item.id);
+  const url = item.finalUrl || item.url;
+  try {
+    if (!isFetchable(url)) {
+      // blob:/data: URLs can't be re-fetched from the service worker.
+      console.warn('[Opendeck] Not opening a download with an unsupported URL:', url);
+      return;
+    }
+    if (!(await hasHostAccess())) {
+      // No permission yet: explain how to enable this.
+      notifyNeedsAccess();
+      return;
     }
 
+    const handoffId = await fetchAndStore(url, displayName(item));
+    if (/^file:/i.test(url)) await dropLocalCopy(item.id);
     await chrome.tabs.create({
       url: `${VIEWER_URL}?mode=intercepted&handoff=${encodeURIComponent(handoffId)}`,
     });
   } catch (err) {
-    // Native download keeps going, so the user is never left without the file.
-    console.error('[Opendeck] Failed to intercept download:', err);
+    if (err instanceof NotADocumentError) {
+      // Not something the viewer can show: the download is all the user needs.
+      console.warn('[Opendeck]', err.message);
+      return;
+    }
+    console.error('[Opendeck] Could not open download:', err);
     chrome.notifications.create(`pptx-error-${item.id}`, {
       type: 'basic',
       iconUrl: chrome.runtime.getURL('icons/icon128.png'),
       title: 'Opendeck — Could not open file',
       message: /^file:/i.test(url)
         ? 'To open local files directly, turn on "Allow access to file URLs" for this extension. The file will download normally.'
-        : 'The file will download normally. Open it later via the toolbar button.',
+        : 'The file is still in your downloads. You can open it later with the toolbar button.',
       priority: 1,
     });
   } finally {
@@ -333,7 +373,9 @@ chrome.contextMenus.onClicked.addListener(async (info) => {
       title: 'Opendeck — Could not open link',
       message: /^file:/i.test(url)
         ? 'Turn on "Allow access to file URLs" for this extension to open local files.'
-        : 'The file could not be fetched.',
+        : err instanceof NotADocumentError
+          ? 'The link does not lead to a presentation or PDF file.'
+          : 'The file could not be fetched.',
       priority: 1,
     });
   }
