@@ -6,7 +6,7 @@ Opendeck includes the following third-party software. Each package is used under
 - @floating-ui/dom 1.8.0: MIT
 - @floating-ui/react-dom 2.1.9: MIT
 - @floating-ui/utils 0.2.12: MIT
-- @fontsource-variable/geist 5.3.0: OFL-1.1
+- @fontsource-variable/geist 5.3.1: OFL-1.1
 - class-variance-authority 0.7.1: Apache-2.0
 - clsx 2.1.1: MIT
 - cn 0.5.2: MIT
@@ -15,8 +15,8 @@ Opendeck includes the following third-party software. Each package is used under
 - react 19.3.1: MIT
 - react-dom 19.3.1: MIT
 - scheduler 0.28.0: MIT
-- shadcn 4.23.0: MIT
-- tailwindcss 4.3.4: MIT
+- shadcn 4.24.1: MIT
+- tailwindcss 4.3.5: MIT
 - tw-animate-css 1.4.0: MIT
 - use-sync-external-store 1.7.0: MIT
 
@@ -173,7 +173,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-@fontsource-variable/geist 5.3.0  (OFL-1.1)
+@fontsource-variable/geist 5.3.1  (OFL-1.1)
 https://github.com/fontsource/font-files
 ------------------------------------------------------------------------------
 Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font) Geist-Italic[wght].ttf: Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
@@ -1422,7 +1422,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-shadcn 4.23.0  (MIT)
+shadcn 4.24.1  (MIT)
 https://github.com/shadcn-ui/ui
 Only its stylesheet and the copied-in component patterns are used (shadcn/ui, MIT).
 ------------------------------------------------------------------------------
@@ -1449,7 +1449,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-tailwindcss 4.3.4  (MIT)
+tailwindcss 4.3.5  (MIT)
 https://github.com/tailwindlabs/tailwindcss
 ------------------------------------------------------------------------------
 MIT License
