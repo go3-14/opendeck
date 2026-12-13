@@ -16,6 +16,11 @@ interface Options {
   showNotice: (message: string | null, forMs?: number) => void
 }
 
+/** The slides that print and export: hidden slides are left out, as PowerPoint does. */
+const visibleSlides = (slides: Slide[]) => slides.filter((s) => !s.hidden)
+
+const ALL_HIDDEN = 'Every slide is hidden, so there is nothing to print or export'
+
 /** Copy, print, download and export actions for the open document. */
 export function useExports({ slides, index, filename, original, setError, showNotice }: Options) {
   const [exporting, setExporting] = useState<string | null>(null)
@@ -44,22 +49,29 @@ export function useExports({ slides, index, filename, original, setError, showNo
   }
 
   // ── Print ─────────────────────────────────────────────────────────────────
-  // Printing / Save as PDF: render every slide, show them as pages, then open the print dialog.
+  // Printing / Save as PDF: render every visible slide, show them as pages, then open
+  // the print dialog.
   // True from the start of preparing the pages until printing ends, so a second Print
   // (a repeated Ctrl+P) does not open a second dialog.
   const printing = useRef(false)
   const printDeck = async () => {
     if (printing.current) return
+    const visible = slides.map((slide, i) => ({ slide, number: i + 1 })).filter(({ slide }) => !slide.hidden)
+    if (!visible.length) { setError(ALL_HIDDEN); return }
     printing.current = true
+    const pages: PrintPage[] = []
     try {
-      const urls: PrintPage[] = []
-      for (let i = 0; i < slides.length; i++) {
-        showNotice(`Preparing pages ${i + 1}/${slides.length}…`, 0)
-        urls.push({ src: await slideToJpegUrl(slides[i]), portrait: slides[i].height > slides[i].width })
+      for (const [k, { slide, number }] of visible.entries()) {
+        showNotice(`Preparing pages ${k + 1}/${visible.length}…`, 0)
+        pages.push({
+          src: await slideToJpegUrl(slide),
+          number,
+          portrait: slide.height > slide.width,
+        })
         await new Promise((r) => setTimeout(r, 0))
       }
       showNotice(null)
-      setPrintPages(urls)
+      setPrintPages(pages)
     } catch (err) {
       printing.current = false
       showNotice(null)
@@ -101,7 +113,9 @@ export function useExports({ slides, index, filename, original, setError, showNo
   const exportPdfFile = async () => {
     setExportingPdf('Exporting PDF…')
     try {
-      await exportPdf(slides, filename, (done, total) => setExportingPdf(`Exporting PDF ${done}/${total}`))
+      const visible = visibleSlides(slides)
+      if (!visible.length) throw new Error(ALL_HIDDEN)
+      await exportPdf(visible, filename, (done, total) => setExportingPdf(`Exporting PDF ${done}/${total}`))
     } catch (err) {
       setError(`PDF export failed: ${err instanceof Error ? err.message : err}`)
     } finally {

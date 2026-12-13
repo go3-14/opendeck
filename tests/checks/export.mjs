@@ -1,9 +1,96 @@
-// Exports: Download original, Export as PDF, and Print (orientation, one print call).
+// Exports: Download original, Export as PDF, and Print (orientation,
+// one print call, hidden slides left out).
 import fs from 'node:fs'
 import path from 'node:path'
+import JSZip from 'jszip'
 import { browser, check, closeMenu, fixture, menuItem, near, openDeck, openMenu, pdfFixture as pdfIn, settle, watch, work } from '../harness.mjs'
 
+/**
+ * The fixture deck with slide 2 hidden (show="0", as PowerPoint saves it).
+ */
+async function hiddenSlideDeck() {
+  const zip = await JSZip.loadAsync(fs.readFileSync(fixture))
+  const slide = 'ppt/slides/slide2.xml'
+  const xml = await zip.file(slide).async('string')
+  if (!xml.includes('<p:sld ')) throw new Error('slide 2 has no <p:sld> root')
+  zip.file(slide, xml.replace('<p:sld ', '<p:sld show="0" '))
+  const file = path.join(work, 'hidden.pptx')
+  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }))
+  return file
+}
+
+/** Replaces window.print with a counter and ends any print still pending. */
+const stubPrint = (page) => page.evaluate(() => {
+  window.__printCalls = 0
+  window.print = () => { window.__printCalls++ }
+  window.dispatchEvent(new Event('afterprint'))
+})
+
+/** Runs one print action on a page whose print is stubbed; returns once window.print was called. */
+async function printOnce(page, trigger) {
+  await page.emulateMedia({ media: 'screen' })
+  await stubPrint(page)
+  await page.waitForSelector('.print-pages', { state: 'detached' })
+  await trigger()
+  const started = await page.waitForSelector('.print-pages img', { state: 'attached', timeout: 15000 }).then(() => true, () => false)
+  if (started) await page.waitForFunction(() => window.__printCalls > 0, null, { timeout: 15000 }).catch(() => undefined)
+  return started
+}
+
+/** Hidden slides are left out of PDF export and print. */
+async function notesAndHiddenChecks() {
+  const download = async (page, label) => {
+    await openMenu(page)
+    return Promise.all([page.waitForEvent('download', { timeout: 120000 }), menuItem(page, label).click()]).then(([d]) => d)
+  }
+
+  const file = await hiddenSlideDeck()
+  const deck = await browser.newPage({ viewport: { width: 1400, height: 900 }, acceptDownloads: true })
+  const problems = watch(deck)
+  await openDeck(deck, file)
+  await deck.waitForSelector('[aria-label="Slide 8"]')
+
+  /** Runs one group of checks; a failure (such as a missing menu item) fails only that group. */
+  const step = async (name, fn) => {
+    try { await fn() } catch (err) {
+      check(`${name} checks ran`, false, String(err).split('\n')[0])
+      await deck.keyboard.press('Escape').catch(() => undefined)
+    }
+  }
+
+  // PDF export leaves the hidden slide out.
+  await step('hidden slides: PDF export', async () => {
+    const pdf = fs.readFileSync(await (await download(deck, 'Export as PDF')).path()).toString('latin1')
+    const pdfPages = (pdf.match(/\/Type \/Page /g) || []).length
+    check('hidden slides: PDF export has one page fewer (7 of 8)', pdfPages === 7, `${pdfPages} pages`)
+  })
+
+  // Print: the hidden slide is left out.
+  await step('print (hidden slide)', async () => {
+    const started = await printOnce(deck, async () => {
+      await openMenu(deck)
+      await menuItem(deck, 'Print…').click()
+    })
+    check('print: the pages are prepared (deck with a hidden slide)', started)
+    if (started) {
+      const info = await deck.evaluate(() => ({
+        slides: Array.from(document.querySelectorAll('.print-page')).map((p) => Number(p.dataset.slide)),
+      }))
+      await deck.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+      check('hidden slides: print has one page fewer (slides 1, 3-8)', JSON.stringify(info.slides) === JSON.stringify([1, 3, 4, 5, 6, 7, 8]), JSON.stringify(info.slides))
+    }
+  })
+
+  check('hidden slides exports: no console errors', problems.length === 0, problems.join(' | '))
+  await deck.close()
+}
+
 export default async function exportChecks() {
+  try {
+    await notesAndHiddenChecks()
+  } catch (err) {
+    check('hidden slides checks ran', false, String(err))
+  }
   try {
     const same = (a, b) => Buffer.compare(fs.readFileSync(a), fs.readFileSync(b)) === 0
     const menu = async (page, label) => {
@@ -81,10 +168,10 @@ export default async function exportChecks() {
       await doc.waitForFunction(() => window.__printCalls > 0, null, { timeout: 15000 }).catch(() => undefined)
       await doc.emulateMedia({ media: 'print' })
       const printInfo = await doc.evaluate(() => {
-        const img = document.querySelector('.print-pages img')
-        return { cls: img.className, page: getComputedStyle(img).page }
+        const page = document.querySelector('.print-page')
+        return { cls: page.className, page: getComputedStyle(page).page }
       })
-      check(`print${suffix}: a portrait PDF page is marked portrait`, printInfo.cls === 'portrait' && printInfo.page === 'portrait', JSON.stringify(printInfo))
+      check(`print${suffix}: a portrait PDF page is marked portrait`, printInfo.cls.split(' ').includes('portrait') && printInfo.page === 'portrait', JSON.stringify(printInfo))
       const printed = (await doc.pdf({ preferCSSPageSize: true })).toString('latin1')
       const sheet = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(printed)
       check(`print${suffix}: the printed sheet of a portrait PDF is portrait`, !!sheet && Number(sheet[2]) > Number(sheet[1]), sheet ? sheet[0] : 'no MediaBox')

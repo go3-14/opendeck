@@ -147,24 +147,32 @@
     background: #fff;
   }
 
-  .print-pages img {
-    display: block;
-    width: 100vw;
+  /* One sheet per slide. Named pages give each sheet its slide's orientation. */
+  .print-page {
+    display: flex;
+    flex-direction: column;
     height: 100vh;
-    object-fit: contain;
     break-after: page;
   }
 
-  .print-pages img.landscape {
+  .print-page.landscape {
     page: landscape;
   }
 
-  .print-pages img.portrait {
+  .print-page.portrait {
     page: portrait;
   }
 
-  .print-pages img:last-child {
+  .print-page:last-child {
     break-after: auto;
+  }
+
+  .print-page img {
+    display: block;
+    width: 100%;
+    min-height: 0;
+    flex: 1 1 auto;
+    object-fit: contain;
   }
 }
 

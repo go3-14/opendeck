@@ -91,7 +91,7 @@ export async function slidesToPdf(
   return new Blob(chunks as BlobPart[], { type: 'application/pdf' })
 }
 
-/** Renders every slide into a PDF and saves it next to the original name (.pdf). */
+/** Renders the given slides (the caller leaves hidden ones out) into a PDF and saves it next to the original name (.pdf). */
 export async function exportPdf(
   slides: Slide[],
   filename: string,
