@@ -2,7 +2,8 @@
 // a .pdf URL (with a query string) is redirected to the viewer, which draws both pages.
 // Host access is forced on in a copy of the manifest, because the optional permission needs a click.
 // Needs a browser that still allows --load-extension (Microsoft Edge, or Chromium via CHROME_PATH);
-// branded Chrome 137+ does not, and the test is skipped when none is found.
+// branded Chrome 137+ does not. Without CHROME_PATH the test is skipped when no such browser is
+// found or the one found does not load the extension. With CHROME_PATH set, both are failures.
 // Run: npm run build && node tests/extension.mjs
 import fs from 'node:fs'
 import os from 'node:os'
@@ -15,7 +16,13 @@ import { createRequire } from 'node:module'
 const root = path.resolve(import.meta.dirname, '..')
 const { chromium } = createRequire(path.join(root, 'package.json'))('playwright-core')
 
-const candidates = [process.env.CHROME_PATH, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe', '/usr/bin/microsoft-edge', '/usr/bin/chromium', '/usr/bin/chromium-browser']
+// CHROME_PATH is a request to test with that browser, so it must work; the others are best effort.
+const explicit = process.env.CHROME_PATH
+if (explicit && !fs.existsSync(explicit)) {
+  console.log('FAIL  CHROME_PATH does not exist: ' + explicit)
+  process.exit(1)
+}
+const candidates = [explicit, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe', '/usr/bin/microsoft-edge', '/usr/bin/chromium', '/usr/bin/chromium-browser']
 const browserPath = candidates.find((p) => p && fs.existsSync(p))
 if (!browserPath) {
   console.log('SKIP  no browser that can load unpacked extensions was found')
@@ -54,14 +61,30 @@ const ctx = await chromium.launchPersistentContext(path.join(tmp, 'profile'), {
 let sw = ctx.serviceWorkers()[0]
 if (!sw) sw = await ctx.waitForEvent('serviceworker', { timeout: 15000 }).catch(() => null)
 if (!sw) {
-  console.log('SKIP  this browser did not load the extension')
   await ctx.close()
+  server.close()
+  fs.rmSync(tmp, { recursive: true, force: true })
+  if (explicit) {
+    console.log('FAIL  the extension\'s service worker did not start in ' + browserPath + ' (CHROME_PATH)')
+    process.exit(1)
+  }
+  console.log('SKIP  this browser did not load the extension: ' + browserPath)
   process.exit(0)
 }
 let failures = 0
 const check = (name, ok, detail = '') => {
   console.log((ok ? 'PASS' : 'FAIL') + '  ' + name + (ok || !detail ? '' : '  (' + detail + ')'))
   if (!ok) failures++
+}
+// Waits for a viewer tab opened from a caught download. Tabs that were already open do not
+// count, so a check cannot pass on the tab an earlier check opened.
+async function newViewerTab(before) {
+  for (let i = 0; i < 60; i++) {
+    const tab = ctx.pages().find((p) => !before.has(p) && p.url().includes('mode=intercepted'))
+    if (tab) return tab
+    await new Promise((r) => setTimeout(r, 250))
+  }
+  return null
 }
 {
   await new Promise((r) => setTimeout(r, 1500))
@@ -77,12 +100,9 @@ const check = (name, ok, detail = '') => {
   // A PDF sent as a download (attachment, no .pdf in the address): the download listener catches it.
   const dlPage = await ctx.newPage()
   await dlPage.goto('about:blank')
+  const beforeDl = new Set(ctx.pages())
   await dlPage.evaluate((u) => { const a = document.createElement('a'); a.href = u; a.download = ''; document.body.append(a); a.click() }, 'http://127.0.0.1:' + port + '/dl?id=7')
-  let dlViewer = null
-  for (let i = 0; i < 60 && !dlViewer; i++) {
-    dlViewer = ctx.pages().find((p) => p.url().includes('mode=intercepted')) ?? null
-    if (!dlViewer) await new Promise((r) => setTimeout(r, 250))
-  }
+  const dlViewer = await newViewerTab(beforeDl)
   await dlViewer?.waitForSelector('aside button[aria-label^=Slide]', { timeout: 20000 }).catch(() => undefined)
   check('a PDF sent as a download opens in the viewer', !!dlViewer && (await dlViewer.locator('aside button[aria-label^=Slide]').count()) === 2, dlViewer ? dlViewer.url() : 'no viewer tab')
 
@@ -96,12 +116,9 @@ const check = (name, ok, detail = '') => {
   const sample = path.join(root, 'store', 'sample', 'Quarterly Business Review.pptx')
   if (fs.existsSync(sample)) {
     const nav = await ctx.newPage()
+    const beforeNav = new Set(ctx.pages())
     await nav.goto(pathToFileURL(sample).href).catch(() => undefined)
-    let viewer = null
-    for (let i = 0; i < 60 && !viewer; i++) {
-      viewer = ctx.pages().find((p) => p.url().includes('mode=intercepted')) ?? null
-      if (!viewer) await new Promise((r) => setTimeout(r, 250))
-    }
+    const viewer = await newViewerTab(beforeNav)
     await viewer?.waitForSelector('aside button[aria-label^=Slide]', { timeout: 20000 }).catch(() => undefined)
     check('a local .pptx (file://) opens in the viewer', !!viewer && viewer.url().includes('mode=intercepted') && (await viewer.locator('aside button[aria-label^=Slide]').count()) > 0, viewer ? viewer.url() : 'no viewer tab')
   }
