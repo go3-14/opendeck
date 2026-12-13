@@ -348,7 +348,7 @@ function nameFitsKind(name, kind) {
  * the bytes are not a presentation or PDF.
  *
  * The name comes from the server's Content-Disposition header when it sends one,
- * then from `names` (in order), so a file found by its media type alone keeps its
+ * then from `names` (in order; a function is called once the bytes are in), so a file found by its media type alone keeps its
  * real name and extension (a .ppsx then opens as a slideshow).
  */
 async function fetchAndStore(url, names = [], mime = '') {
@@ -358,7 +358,7 @@ async function fetchAndStore(url, names = [], mime = '') {
   const bytes = await response.arrayBuffer();
   const kind = documentKind(bytes);
   const filename = kind && chooseName(
-    [nameFromDisposition(response.headers.get('content-disposition')), ...(await names)],
+    [nameFromDisposition(response.headers.get('content-disposition')), ...(typeof names === 'function' ? await names() : names)],
     response.headers.get('content-type') || mime,
     kind,
   );
@@ -411,8 +411,9 @@ async function handlePptxDownload(item) {
       return;
     }
 
-    // The browser may have chosen the file name while the bytes were on their way.
-    const names = chrome.downloads.search({ id: item.id })
+    // Looked up once the bytes have arrived: by then the browser has usually chosen
+    // the file name, even if it had none when the download started.
+    const names = () => chrome.downloads.search({ id: item.id })
       .then(([now]) => [baseName(now?.filename), baseName(item.filename), nameFromUrl(url)])
       .catch(() => [baseName(item.filename), nameFromUrl(url)]);
     const handoffId = await fetchAndStore(url, names, item.mime);
