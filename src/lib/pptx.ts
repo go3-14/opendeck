@@ -28,10 +28,21 @@ function nextFrame(): Promise<void> {
 }
 
 /**
- * Stands in for a slide that could not be parsed: same size as the others, no
- * shapes, and an `error` that render-canvas.js draws as a placeholder.
+ * Whether the slide XML marks the slide hidden (show="0" on its root element),
+ * read from the text so it works when the slide itself could not be parsed.
  */
-function unreadableSlide(slideSize: { width: number; height: number }, notes: string | undefined, err: unknown): Slide {
+function isHiddenSlideXml(xml: string): boolean {
+  // The root element: the first tag that is not a declaration, comment or processing instruction.
+  const tag = /<(?![?!])[^>]*>/.exec(xml)?.[0] ?? ''
+  return /\sshow\s*=\s*(["'])0\1/.test(tag)
+}
+
+/**
+ * Stands in for a slide that could not be parsed: same size as the others, no
+ * shapes, and an `error` that render-canvas.js draws as a placeholder. It keeps
+ * the slide's hidden flag, so the slideshow still skips it.
+ */
+function unreadableSlide(slideSize: { width: number; height: number }, notes: string | undefined, hidden: boolean, err: unknown): Slide {
   return {
     width: slideSize.width,
     height: slideSize.height,
@@ -40,7 +51,7 @@ function unreadableSlide(slideSize: { width: number; height: number }, notes: st
     animation: null,
     transition: null,
     notes: notes || '',
-    hidden: false,
+    hidden,
     error: err instanceof Error ? err.message : String(err),
   } as Slide
 }
@@ -93,7 +104,7 @@ export async function loadPptx(
       )
     } catch (err) {
       console.warn(`[Opendeck] Slide ${i + 1} could not be read:`, err)
-      slides.push(unreadableSlide(slideSize, notes.get(slidePaths[i]), err))
+      slides.push(unreadableSlide(slideSize, notes.get(slidePaths[i]), isHiddenSlideXml(slideXmls[i] ?? ''), err))
     }
   }
   // The models hold everything they need (nothing parses XML after this), so the
