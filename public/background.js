@@ -161,6 +161,9 @@ function displayName(item) {
 // The native download is left alone until the bytes are safely stored. If
 // anything fails, the user still gets their normal download.
 chrome.downloads.onCreated.addListener((item) => {
+  // Downloads in private windows are left to the browser. The manifest already keeps
+  // the extension out of them; this guards against a browser that still reports them.
+  if (item.incognito) return;
   if (isSupportedDocument(item)) {
     handlePptxDownload(item);
   } else if (isUndecided(item)) {
@@ -175,7 +178,7 @@ chrome.downloads.onChanged.addListener(async (delta) => {
   undecidedIds.delete(delta.id);
   try {
     const [item] = await chrome.downloads.search({ id: delta.id });
-    if (item && isSupportedDocument(item)) handlePptxDownload(item);
+    if (item && !item.incognito && isSupportedDocument(item)) handlePptxDownload(item);
   } catch (err) {
     console.error('[Opendeck] Could not look up download:', err);
   }

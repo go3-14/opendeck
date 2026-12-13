@@ -123,6 +123,8 @@ async function newViewerTab(before) {
   const rules = await sw.evaluate(() => chrome.declarativeNetRequest.getDynamicRules())
   check('the PDF redirect rules are installed when website access exists', rules.length === 2, JSON.stringify(rules.map((r) => r.condition.regexFilter)))
   check('the redirect for web addresses applies to GET requests only', rules.some((r) => /https/.test(r.condition.regexFilter) && JSON.stringify(r.condition.requestMethods) === '["get"]'))
+  // Private windows are left to the browser: the extension does not run there.
+  check('the manifest keeps the extension out of private windows', mf.incognito === 'not_allowed', String(mf.incognito))
   // This permission works only where website access was granted, so it adds no warning at install.
   check('the redirect permission is declarativeNetRequestWithHostAccess', mf.permissions.includes('declarativeNetRequestWithHostAccess') && !mf.permissions.includes('declarativeNetRequest'), mf.permissions.join(', '))
   const page = await ctx.newPage()

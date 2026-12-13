@@ -16,6 +16,7 @@
     "contextMenus",
     "declarativeNetRequestWithHostAccess"
   ],
+  "incognito": "not_allowed",
   "optional_host_permissions": [
     "<all_urls>"
   ],
