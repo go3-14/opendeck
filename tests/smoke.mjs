@@ -82,7 +82,7 @@ function watch(page) {
   return problems
 }
 
-/** Waits until the main canvas stops changing. */
+/** Waits until the main canvas stops changing. Throws if it never does (about 5 s). */
 async function settle(page, selector = 'main canvas') {
   let last = ''
   for (let i = 0; i < 40; i++) {
@@ -98,6 +98,7 @@ async function settle(page, selector = 'main canvas') {
     last = sig
     await page.waitForTimeout(120)
   }
+  throw new Error(`settle: ${selector} ${last === 'none' ? 'was never drawn' : 'kept changing'}`)
 }
 
 // The menu fades and zooms in and out. Clicking an item while it animates fails with
@@ -511,7 +512,7 @@ for (const deck of decks) {
     await openDeck(page, deck)
     const alert = await page.locator('[role=alert]').count()
     const slides = await page.locator('aside button[aria-label^="Slide"]').count()
-    let blank = 0
+    const plain = [] // slides drawn in one flat colour
     for (let n = 1; n <= Math.min(slides, 40); n++) {
       await page.click(`[aria-label="Slide ${n}"]`)
       await settle(page)
@@ -526,10 +527,11 @@ for (const deck of decks) {
         }
         return false
       })
-      if (!inked) blank++
+      if (!inked) plain.push(n)
     }
-    const ok = !alert && slides > 0 && !problems.some((p) => p.startsWith('pageerror'))
-    check(`${path.basename(deck)}: ${slides} slides, ${blank} plain, ${problems.length} console messages`, ok, problems.slice(0, 2).join(' | '))
+    const ok = !alert && slides > 0 && plain.length === 0 && !problems.some((p) => p.startsWith('pageerror'))
+    const detail = [plain.length ? `plain slides: ${plain.join(', ')}` : '', ...problems.slice(0, 2)].filter(Boolean).join(' | ')
+    check(`${path.basename(deck)}: ${slides} slides, ${plain.length} plain, ${problems.length} console messages`, ok, detail)
   } catch (err) {
     check(`${path.basename(deck)}`, false, err.message)
   }
