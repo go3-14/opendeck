@@ -1,4 +1,4 @@
-import type { Dispatch, ReactNode, SetStateAction } from 'react'
+import { useEffect, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { PrintPages } from '@/components/PrintPages'
 import { SearchBar } from '@/components/SearchBar'
 import { SlideCanvas } from '@/components/SlideCanvas'
@@ -53,6 +53,12 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
     setSearchOpen: search.setOpen,
     setPresenting: doc.setPresenting,
   })
+
+  // The tab is named after the open file.
+  useEffect(() => {
+    document.title = `${doc.filename} – Opendeck`
+    return () => { document.title = 'Opendeck' }
+  }, [doc.filename])
 
   return (
     <>

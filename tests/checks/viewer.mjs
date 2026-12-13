@@ -44,6 +44,10 @@ export default async function viewer() {
     check('Ctrl+wheel zooms instead of changing slides', (await zoomText(page)) !== zoomBefore && (await counter(page)) === '6 / 8')
     await page.keyboard.press('0') // back to fit
 
+    // The tab is named after the open file.
+    const title = await page.title()
+    check('tab title: the file name, then Opendeck', title.startsWith('rich.pptx') && title.endsWith('Opendeck'), title)
+
     // Opening another file starts fresh: no leftover search jumping to a match, no zoom.
     await page.keyboard.press('Control+f')
     await page.fill('[role=search] input', 'note')
