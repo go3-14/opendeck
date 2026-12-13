@@ -34,12 +34,15 @@ The automated test cannot cover browser features that only exist in an installed
 
 - [ ] First install opens the Settings page; closing it leaves a working extension.
 - [ ] Toolbar icon opens the viewer; choosing a file, dragging a file and the recent-files list all open it.
-- [ ] Without website access: downloading a `.pptx` saves normally and shows the "one more step" notification once; clicking it opens Settings.
-- [ ] Settings → **Turn on** shows Chrome's permission prompt; afterwards a downloaded `.pptx` opens in the viewer and does **not** appear in downloads.
+- [ ] Installing shows no warning about reading or changing data on websites (the redirect permission is `declarativeNetRequestWithHostAccess`).
+- [ ] Without website access: downloading a `.pptx` saves normally and shows the "one more step" notification once; clicking it opens Settings. Wait a minute (the service worker stops when idle), download another: no second notification.
+- [ ] Settings → **Turn on** shows Chrome's permission prompt; afterwards a downloaded `.pptx` opens in the viewer **and** completes in the downloads list.
+- [ ] A download link that serves a web page instead of the file (for example a sign-in page at a `.pdf` address) completes as a normal download and opens no viewer tab.
 - [ ] Right-click a `.pptx` link: **Open in Opendeck** opens it. With access off it opens Settings instead.
 - [ ] Settings → **Turn off** removes the access again.
 - [ ] A broken or blocked download (for example a link that needs a login you do not have) leaves the normal download in place and shows the notification.
-- [ ] Optional: with "Allow access to file URLs" enabled, opening a local `.pptx` works.
+- [ ] **Private window:** `chrome://extensions` → Details shows no "Allow in Incognito" switch. In a private window, downloading a `.pptx` or opening a `.pdf` address is handled by the browser alone: no viewer tab, no notification.
+- [ ] Optional: with "Allow access to file URLs" enabled, opening a local `.pptx` works and leaves no copy in the Downloads folder.
 - [ ] Slideshow: builds, transitions, speaker view, `Esc`; print preview shows one slide per page.
 - [ ] Extension page on `chrome://extensions` shows the new icon and no errors in the service worker.
 
@@ -71,7 +74,7 @@ Same zip. Create a new extension in the Partner Center, upload the package, reus
 
 ## Updating later
 
-Bump the version, repeat the checks, run `npm run package`, then upload the new zip as a new package of the same item. Chrome updates installed copies automatically (usually within hours). If an update adds a permission, Chrome asks existing users to approve it, so avoid new permissions unless needed.
+Bump the version, repeat the checks (including `npm run test:extension` with Edge or Chromium), run `npm run package`, then upload the new zip as a new package of the same item. Chrome updates installed copies automatically (usually within hours). If an update adds a permission, Chrome asks existing users to approve it, so avoid new permissions unless needed.
 
 ## Firefox and Zen
 
@@ -83,7 +86,7 @@ Firefox and Zen use the same code with a different manifest (event-page backgrou
    - **On your own** (unlisted). Mozilla signs it within minutes and gives you an `.xpi` to attach to the GitHub release. Firefox and Zen only install signed files.
 3. When asked for source code, upload a zip of the repository (or link it) and point to the README's build steps (`npm install`, `npm run build`). The bundled React and JSZip code triggers the automatic "innerHTML" and "Function constructor" warnings; that is expected.
 4. Listing text, screenshots and privacy policy URL are the same as for Chrome. Data collection is declared as "none" in the manifest.
-5. Test before submitting: in Firefox open `about:debugging`, choose This Firefox, **Load Temporary Add-on**, and select the unzipped `manifest.json`. Run the manual checks above. Downloads interception and the permission prompt behave slightly differently in Firefox, so check them there.
+5. Test before submitting: in Firefox open `about:debugging`, choose This Firefox, **Load Temporary Add-on**, and select the unzipped `manifest.json`. Run the manual checks above. Downloads interception, private windows and the permission prompt behave slightly differently in Firefox, so check them there.
 
 Requires Firefox 140 or newer.
 
