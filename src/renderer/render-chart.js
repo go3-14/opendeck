@@ -2,6 +2,7 @@
 // Draws a ChartModel (see parse-chart.js) inside a slide shape's box.
 //
 // export function drawChart(ctx, shape, scale)
+// export function formatValue(n, formatCode)
 
 const FONT = 'Calibri, Arial, sans-serif';
 const TEXT = '#595959';
@@ -46,7 +47,144 @@ function formatNumber(n) {
   return String(+n.toFixed(2));
 }
 
+// ─── Number formats ───────────────────────────────────────────────────────────
+
+const MAX_DECIMALS = 20;
+
+/** Splits a format code into sections at ';' outside quotes and escapes. */
+function formatSections(code) {
+  const sections = [''];
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i];
+    if (ch === '"') {
+      const end = code.indexOf('"', i + 1);
+      const stop = end < 0 ? code.length : end;
+      sections[sections.length - 1] += code.slice(i, stop + 1);
+      i = stop;
+    } else if (ch === '\\') {
+      sections[sections.length - 1] += code.slice(i, i + 2);
+      i++;
+    } else if (ch === ';') sections.push('');
+    else sections[sections.length - 1] += ch;
+  }
+  return sections;
+}
+
+/** Digits of x (already scaled, not negative) laid out by a pattern such as "#,##0.00". */
+function layoutDigits(x, pattern, scientific) {
+  const dot = pattern.indexOf('.');
+  let int = dot < 0 ? pattern : pattern.slice(0, dot);
+  const frac = dot < 0 ? '' : pattern.slice(dot + 1);
+  const decimals = Math.min(MAX_DECIMALS, (frac.match(/[0#?]/g) || []).length);
+  const minDecimals = Math.min(decimals, (frac.match(/0/g) || []).length);
+  const thousands = /[0#?],+[0#?]/.test(int);
+  int = int.replace(/,/g, '');
+  const minInt = (int.match(/0/g) || []).length;
+
+  let exponent = '';
+  if (scientific) {
+    const [m, e] = x.toExponential(decimals).split('e');
+    x = Number(m);
+    exponent = `E${e[0] === '-' ? '-' : '+'}${e.replace(/^[+-]/, '').padStart(2, '0')}`;
+  }
+  let text = x.toFixed(decimals);
+  if (text.includes('e')) return String(x); // 1e21 and above: toFixed gives up too
+  let [whole, part = ''] = text.split('.');
+  while (part.length > minDecimals && part.endsWith('0')) part = part.slice(0, -1);
+  if (whole === '0' && minInt === 0) whole = '';
+  whole = whole.padStart(minInt, '0');
+  if (thousands) whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return whole + (part ? `.${part}` : '') + exponent;
+}
+
+/**
+ * A value as an Excel number format shows it, for the common codes charts use:
+ * "0", "0.0", "#,##0.00", "0%", "0.0%", "$#,##0", "0.00E+00", "#,##0,\"K\"",
+ * quoted text, [$€-407] currency, and positive;negative;zero sections. Dates and
+ * anything unrecognised fall back to General.
+ */
+export function formatValue(n, code) {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return String(n ?? '');
+  if (!code || /^general$/i.test(code.trim()) || code.length > 255) return formatNumber(n);
+  const sections = formatSections(code);
+  let section = sections[0];
+  let sign = n < 0 ? '-' : '';
+  if (n < 0 && sections.length > 1) { section = sections[1]; sign = ''; }
+  else if (n === 0 && sections.length > 2) section = sections[2];
+  if (/general/i.test(section)) return formatNumber(n);
+
+  const out = [];
+  let pattern = null;
+  let at = -1; // index of the digits in out
+  let percent = 0;
+  let scientific = false;
+  for (let i = 0; i < section.length; i++) {
+    const ch = section[i];
+    if (ch === '"') {
+      const end = section.indexOf('"', i + 1);
+      const stop = end < 0 ? section.length : end;
+      out.push(section.slice(i + 1, stop));
+      i = stop;
+    } else if (ch === '\\') { out.push(section[i + 1] ?? ''); i++; }
+    else if (ch === '_') { out.push(' '); i++; }
+    else if (ch === '*') i++;
+    else if (ch === '[') {
+      const end = section.indexOf(']', i);
+      const stop = end < 0 ? section.length : end;
+      const inner = section.slice(i + 1, stop);
+      if (inner.startsWith('$')) out.push(inner.slice(1).split('-')[0]); // [$€-407]: the symbol
+      i = stop; // colours, conditions and locales are ignored
+    } else if ('0#?.,'.includes(ch) && (at < 0 || at === out.length - 1)) {
+      if (at < 0) { pattern = ''; at = out.push('') - 1; }
+      pattern += ch;
+    } else if (ch === ',' && at >= 0) {
+      // a scaling comma after text, as in 0" "," : ignored
+    } else if ((ch === 'E' || ch === 'e') && pattern != null && /[+-]/.test(section[i + 1] ?? '')) {
+      scientific = true;
+      i++;
+      while (/[0#?]/.test(section[i + 1] ?? '')) i++;
+    } else if (/[dmyhs]/i.test(ch)) return formatNumber(n); // a date or time
+    else if (ch === '%') { percent++; out.push('%'); }
+    else if (ch === '@') out.push(formatNumber(n));
+    else out.push(ch);
+  }
+  if (pattern == null) return out.join('') || formatNumber(n);
+
+  // Commas right before the point (or the end) divide by a thousand each.
+  const scaleCommas = (/,+(?=\.|$)/.exec(pattern.replace(/\..*$/, '')) || [''])[0].length;
+  let x = Math.abs(n) * 100 ** Math.min(percent, 4) / 1000 ** Math.min(scaleCommas, 4);
+  if (!Number.isFinite(x)) return formatNumber(n);
+  const digits = layoutDigits(x, pattern.replace(/,+(?=\.|$)/, ''), scientific);
+  if (/^[0.,E+-]*$/.test(digits) && !/[1-9]/.test(digits)) sign = ''; // rounds to zero: no "-0"
+  out[at] = digits;
+  return sign + out.join('');
+}
+
 const font = (px, bold = false) => `${bold ? '700 ' : ''}${px}px ${FONT}`;
+
+/**
+ * Stacked line or area series: for each series, each point's [bottom, top] once
+ * the series before it are added (a missing value counts as 0, as in Excel).
+ * percentStacked divides by the category's total, so the top series reaches 1.
+ */
+function stackLines(g, n) {
+  const percent = g.grouping === 'percentStacked';
+  const totals = new Array(n).fill(0);
+  if (percent) for (const s of g.series) for (let i = 0; i < n; i++) totals[i] += Math.abs(s.values[i] ?? 0);
+  const running = new Array(n).fill(0);
+  return g.series.map((s) => {
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const v = s.values[i] ?? 0;
+      const share = percent ? (totals[i] ? v / totals[i] : 0) : v;
+      out.push([running[i], running[i] + share]);
+      running[i] += share;
+    }
+    return out;
+  });
+}
+
+const isStacked = (g) => g.grouping === 'stacked' || g.grouping === 'percentStacked';
 
 /** Value range across all cartesian groups, honouring stacking. */
 function valueRange(groups, chart) {
@@ -55,11 +193,20 @@ function valueRange(groups, chart) {
   let seenAny = false;
   for (const g of groups) {
     const n = Math.max(...g.series.map((s) => s.values.length), 0);
-    if (g.grouping === 'percentStacked') {
+    if (isStacked(g) && g.kind !== 'bar') {
+      // Lines and areas add signed values, so the range is that of the running sums.
+      for (const pts of stackLines(g, n)) {
+        for (const [, top] of pts) {
+          hi = Math.max(hi, top);
+          lo = Math.min(lo, top);
+          seenAny = true;
+        }
+      }
+    } else if (g.grouping === 'percentStacked') {
       lo = Math.min(lo, 0);
       hi = Math.max(hi, 1);
       seenAny = true;
-    } else if (g.grouping === 'stacked' && g.kind !== 'line') {
+    } else if (g.grouping === 'stacked') {
       for (let i = 0; i < n; i++) {
         let pos = 0;
         let neg = 0;
@@ -123,7 +270,7 @@ function drawPie(ctx, chart, group, area, fs) {
     if (labels) {
       const parts = [];
       if (labels.category && series.categories[i] != null) parts.push(series.categories[i]);
-      if (labels.value) parts.push(formatNumber(v));
+      if (labels.value) parts.push(formatValue(v, labels.format && !labels.format.linked ? labels.format.code : series.formatCode));
       if (labels.percent) parts.push(`${Math.round((v / total) * 100)}%`);
       if (parts.length && sweep > 0.15) {
         const mid = angle + sweep / 2;
@@ -156,7 +303,15 @@ function drawCartesian(ctx, chart, groups, area, fs) {
   const hi = fixedMax != null && usable(lo, fixedMax) ? fixedMax : scale.max;
   const ticks = tickValues(scale);
 
-  const fmt = (v) => (groups.some((g) => g.grouping === 'percentStacked') ? `${Math.round(v * 100)}%` : formatNumber(v));
+  // The axis uses its own number format, or else follows the first series' data;
+  // a percent-stacked axis shows shares, so its default is "0%".
+  const percentAxis = groups.some((g) => g.grouping === 'percentStacked');
+  const axisCode = chart.valueFormat && !chart.valueFormat.linked
+    ? chart.valueFormat.code
+    : percentAxis ? '0%' : groups.flatMap((g) => g.series).find((s) => s.formatCode)?.formatCode;
+  const fmt = (v) => formatValue(v, axisCode);
+  /** A data label: the label's own format, or else the series' data format. */
+  const labelText = (s, v) => formatValue(v, s.labels?.format && !s.labels.format.linked ? s.labels.format.code : s.formatCode);
 
   // Reserve room for axis labels.
   ctx.font = font(fs);
@@ -268,7 +423,7 @@ function drawCartesian(ctx, chart, groups, area, fs) {
               ctx.fillStyle = TEXT;
               ctx.font = font(fs);
               ctx.textAlign = 'left';
-              ctx.fillText(fmt(v), Math.max(a, b) + fs * 0.3, bottom - barW / 2);
+              ctx.fillText(labelText(s, v), Math.max(a, b) + fs * 0.3, bottom - barW / 2);
             }
           } else {
             const left = centre - cluster / 2 + k * barW;
@@ -277,27 +432,39 @@ function drawCartesian(ctx, chart, groups, area, fs) {
               ctx.fillStyle = TEXT;
               ctx.font = font(fs);
               ctx.textAlign = 'center';
-              ctx.fillText(fmt(v), left + barW / 2, Math.min(a, b) - fs * 0.7);
+              ctx.fillText(labelText(s, v), left + barW / 2, Math.min(a, b) - fs * 0.7);
             }
           }
         }
       });
       barIndex += stacked ? 1 : g.series.length;
     } else {
-      // line / area
-      g.series.forEach((s) => {
+      // line / area. Stacked series start where the series before them end; a
+      // stacked area fills down to the one below it instead of to the axis.
+      const stack = stacked ? stackLines(g, n) : null;
+      g.series.forEach((s, si) => {
         const pts = [];
+        const floor = [];
         for (let i = 0; i < n; i++) {
           const v = s.values[i];
-          if (v != null) pts.push([catCenter(i), valueToPx(v), v]);
+          if (stack) {
+            const [bottom, top] = stack[si][i];
+            if (v != null || g.kind === 'area') pts.push([catCenter(i), valueToPx(top), v ?? 0]);
+            if (g.kind === 'area') floor.push([catCenter(i), valueToPx(bottom)]);
+          } else if (v != null) pts.push([catCenter(i), valueToPx(v), v]);
         }
         if (!pts.length) return;
         const at = (p) => (horizontal ? [p[1], p[0]] : [p[0], p[1]]);
         if (g.kind === 'area') {
           ctx.beginPath();
-          ctx.moveTo(at([pts[0][0], baseline])[0], at([pts[0][0], baseline])[1]);
-          for (const p of pts) ctx.lineTo(...at(p));
-          ctx.lineTo(...at([pts[pts.length - 1][0], baseline]));
+          if (stack) {
+            pts.forEach((p, i) => (i ? ctx.lineTo(...at(p)) : ctx.moveTo(...at(p))));
+            for (let i = floor.length - 1; i >= 0; i--) ctx.lineTo(...at(floor[i]));
+          } else {
+            ctx.moveTo(at([pts[0][0], baseline])[0], at([pts[0][0], baseline])[1]);
+            for (const p of pts) ctx.lineTo(...at(p));
+            ctx.lineTo(...at([pts[pts.length - 1][0], baseline]));
+          }
           ctx.closePath();
           ctx.globalAlpha = 0.65;
           ctx.fillStyle = s.color;
@@ -322,7 +489,7 @@ function drawCartesian(ctx, chart, groups, area, fs) {
           ctx.fillStyle = TEXT;
           ctx.font = font(fs);
           ctx.textAlign = 'center';
-          for (const p of pts) ctx.fillText(fmt(p[2]), at(p)[0], at(p)[1] - fs * 0.8);
+          for (const p of pts) ctx.fillText(labelText(s, p[2]), at(p)[0], at(p)[1] - fs * 0.8);
         }
       });
     }
