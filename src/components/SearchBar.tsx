@@ -11,18 +11,25 @@ interface Props {
   /** Which hit is current (index into `hits`). */
   cursor: number
   onCursor: (i: number) => void
+  /**
+   * Moves to the next (1) or previous (-1) match (Enter, Shift+Enter, Prev, Next). Without
+   * it, those move a whole matching slide at a time.
+   */
+  onStep?: (delta: 1 | -1) => void
   onClose: () => void
   /** The document's text is still being read, so there are no results yet. */
   searching?: boolean
 }
 
 /** Find-in-presentation bar with a short list of matching slides. */
-export function SearchBar({ query, onQueryChange, hits, cursor, onCursor, onClose, searching = false }: Props) {
+export function SearchBar({ query, onQueryChange, hits, cursor, onCursor, onStep, onClose, searching = false }: Props) {
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => input.current?.select(), [])
 
-  const step = (delta: number) => {
-    if (hits.length) onCursor((cursor + delta + hits.length) % hits.length)
+  const step = (delta: 1 | -1) => {
+    if (!hits.length) return
+    if (onStep) onStep(delta)
+    else onCursor((cursor + delta + hits.length) % hits.length)
   }
   const total = hits.reduce((n, h) => n + h.count, 0)
 
