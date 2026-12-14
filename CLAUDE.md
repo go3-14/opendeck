@@ -60,7 +60,7 @@ Where to add things: preset shape → `buildPath` in `render-canvas.js`; new con
 - Supported extensions: `public/background.js` and `src/lib/files.ts`.
 - Handoff database and store names: `public/background.js` and `src/lib/idb.ts`.
 - Setting keys: `public/background.js` and `src/lib/permissions.ts`.
-- What the extension does with permissions and data is described in `PRIVACY.md`, `README.md`, `store/LISTING.md`, `store/RELEASING.md` and `site/Site.tsx`.
+- What the extension does with permissions and data is described in `PRIVACY.md`, `README.md`, `store/LISTING.md`, `store/RELEASING.md` and `site/pages/` (Home and Privacy).
 - Version: `package.json` and `public/manifest.json`. See `store/RELEASING.md`.
 - `docs/` is generated and committed (GitHub Pages serves it). After a change to `site/` or to anything in `src/` (the web app bundles the viewer), run `npm run site:build` and commit the output.
 - `npm run licenses` after dependency changes; `npm run screenshots` (after a build) after UI changes.

@@ -149,15 +149,60 @@ async function rendered(page) {
 // ─── Marketing site ───────────────────────────────────────────────────────────
 
 await step('marketing site loads', async () => {
+  const links = new Set()
+  for (const [name, url, heading] of [
+    ['home', '/', /PowerPoint and PDF/],
+    ['how it works', '/how-it-works/', /How Opendeck works/],
+    ['privacy', '/privacy/', /Your files are yours/],
+  ]) {
+    const page = await context.newPage()
+    const problems = watch(page)
+    const foreign = watchForeign(page)
+    await page.goto(`${origin}${url}`)
+    await page.waitForSelector('h1')
+    check(`marketing site, ${name}: renders its heading`, heading.test(await page.textContent('h1')))
+    check(`marketing site, ${name}: links to the web app`, (await page.$('a[href="./app/"], a[href="../app/"]')) !== null)
+    for (const href of await page.$$eval('a[href]', (as) => as.map((a) => a.href))) links.add(href)
+    check(`marketing site, ${name}: no console errors`, problems.length === 0, problems.join(' | '))
+    check(`marketing site, ${name}: no requests to other sites`, foreign.length === 0, foreign.join(' '))
+    await page.close()
+  }
+
+  // Every link within the site leads to a file, and every #anchor on the home page to a section.
+  const home = await context.newPage()
+  await home.goto(`${origin}/`)
+  await home.waitForSelector('h1')
+  const broken = []
+  for (const link of links) {
+    if (!link.startsWith(origin)) continue
+    const url = new URL(link)
+    if (!(await context.request.get(url.origin + url.pathname)).ok()) broken.push(link)
+    else if (url.pathname === '/' && url.hash && !(await home.$(url.hash))) broken.push(link)
+  }
+  check('marketing site: links within the site resolve', broken.length === 0, broken.join(' '))
+  await home.close()
+})
+
+await step('marketing site demo', async () => {
   const page = await context.newPage()
   const problems = watch(page)
   const foreign = watchForeign(page)
   await page.goto(`${origin}/`)
-  await page.waitForSelector('h1')
-  check('marketing site: renders its heading', /PowerPoint and PDF/.test(await page.textContent('h1')))
-  check('marketing site: links to the web app', (await page.$('a[href="./app/"]')) !== null)
-  check('marketing site: no console errors', problems.length === 0, problems.join(' | '))
-  check('marketing site: no requests to other sites', foreign.length === 0, foreign.join(' '))
+  await page.locator('#demo').scrollIntoViewIfNeeded()
+  const counter = page.locator('[data-demo] .tabular-nums')
+  await page.waitForSelector('[data-demo] canvas[aria-label="Current slide"]')
+  check('demo: opens the sample deck', (await counter.textContent()) === '1 / 6', await counter.textContent())
+  await page.click('[data-demo] [aria-label="Next slide"]')
+  check('demo: moves to the next slide', (await counter.textContent()) === '2 / 6')
+  await page.setInputFiles('[data-demo] input[type=file]', { name: 'broken.pptx', mimeType: 'application/octet-stream', buffer: Buffer.from('not a zip') })
+  await page.waitForSelector('[data-demo] [role=status]:has-text("Could not open broken.pptx")')
+  check('demo: keeps the deck when a file cannot be opened', (await counter.textContent()) === '2 / 6')
+  await page.setInputFiles('[data-demo] input[type=file]', path.join(root, 'store', 'sample', 'Quarterly Business Review.pptx'))
+  await page.waitForFunction(() => document.querySelector('[data-demo] .tabular-nums')?.textContent === '1 / 6')
+  check('demo: opens a chosen file', true)
+  check('demo: no requests to other sites', foreign.length === 0, foreign.join(' '))
+  const unexpected = problems.filter((p) => !/could not open a file/i.test(p))
+  check('demo: no console errors', unexpected.length === 0, unexpected.join(' | '))
   await page.close()
 })
 

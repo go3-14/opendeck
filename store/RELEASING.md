@@ -94,8 +94,10 @@ Requires Firefox 140 or newer.
 
 ## Website
 
-The site in `docs/` is plain HTML and CSS, served by GitHub Pages (Settings → Pages → Deploy from branch → `master` → `/docs`). Once a store listing is live, replace its "coming soon" button in `docs/index.html` with the real link, and put the site URL in the store's homepage field. Support requests go to GitHub Issues through the forms in `.github/ISSUE_TEMPLATE/`.
+The site in `docs/` is built from `site/` and served by GitHub Pages (Settings → Pages → Deploy from branch → `master` → `/docs`). It has three pages: home (`site/pages/Home.tsx`, with a live demo in `site/demo/` that runs the real renderer), How it works and Privacy. It shows no version numbers or release notes; those live on the GitHub Releases page. Support requests go to GitHub Issues through the forms in `.github/ISSUE_TEMPLATE/`.
+
+Once a Chrome or Edge store listing is live, put its link in `site/links.ts` and replace the load-by-hand steps in the Install section of `site/pages/Home.tsx` (and the FAQ and hero button), then put the site URL in the store's homepage field.
 
 ### Editing the site
 
-The site is a small React app in `site/` that reuses the extension's design tokens and shadcn components. Edit it there, then run `npm run site:build` and commit the regenerated `docs/` folder (`npm run site` starts a dev server). `site/public/CNAME` holds the custom domain once one is set; the build copies it into `docs/`.
+The site is a small React app in `site/` that reuses the extension's design tokens and shadcn components; its accent colour is set in `site/site.css`. Edit it there, then run `npm run site:build` and commit the regenerated `docs/` folder (`npm run site` starts a dev server). `site/public/CNAME` holds the custom domain; the build copies it into `docs/`.

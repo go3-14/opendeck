@@ -35,6 +35,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: path.resolve(import.meta.dirname, 'site/index.html'),
+        how: path.resolve(import.meta.dirname, 'site/how-it-works/index.html'),
+        privacy: path.resolve(import.meta.dirname, 'site/privacy/index.html'),
         404: path.resolve(import.meta.dirname, 'site/404.html'),
       },
     },
