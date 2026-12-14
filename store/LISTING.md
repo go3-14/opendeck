@@ -51,7 +51,7 @@ Text with master and layout styles, shapes, pictures, tables with table styles, 
 
 PRIVATE BY DESIGN
 • Nothing is uploaded and nothing is tracked
-• Access to websites is optional and off until you turn it on in Settings; it is used only to fetch the presentation or PDF you download, right-click or open
+• Access to websites is optional and off until you allow it, in Settings or when you first use "Open in Opendeck" on a link; it is used only to fetch the presentation or PDF you download, right-click or open
 • Downloads from the web are never cancelled: the viewer opens a copy and the file stays in your downloads
 • Does not run in private windows
 • Recent files (the last five) stay in your browser and can be cleared at any time
