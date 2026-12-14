@@ -100,6 +100,34 @@ async function lazyTextChecks(long) {
   await context.close()
 }
 
+/** While a PDF's text is still being read, the search bar says so instead of "No matches". */
+async function searchingChecks(long) {
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } })
+  // Holds back pdf.js text requests for pages other than the first, so reading is slow.
+  await context.addInitScript(() => {
+    const post = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (msg, ...rest) {
+      if (msg && msg.action === 'GetTextContent' && msg.data?.pageIndex > 0) {
+        setTimeout(() => post.call(this, msg, ...rest), 2500)
+        return
+      }
+      return post.call(this, msg, ...rest)
+    }
+  })
+  const page = await context.newPage()
+  await openDeck(page, long)
+  await settle(page)
+  await page.keyboard.press('Control+f')
+  await page.fill('[role=search] input', 'quokka')
+  await page.waitForTimeout(300)
+  const status = () => page.locator('[role=search] [aria-live]').innerText()
+  const during = await status()
+  check('pdf (lazy text): the search bar shows "Searching…" while the text is read', during.includes('Searching'), JSON.stringify(during))
+  await page.waitForSelector('[role=search] li', { timeout: 30000 })
+  check('pdf (lazy text): the results follow once the text is read', (await status()).includes('1 of 1'), await status())
+  await context.close()
+}
+
 /** A PDF is destroyed (its worker ended) once another file replaces it, and nothing still uses it. */
 async function disposeChecks(long) {
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 } })
@@ -205,6 +233,7 @@ export default async function pdfChecks() {
     const long = path.join(work, 'long.pdf')
     writeLongPdf(long, LONG_PAGES)
     await lazyTextChecks(long)
+    await searchingChecks(long)
     await disposeChecks(long)
   } catch (err) {
     check('pdf checks ran', false, String(err))
