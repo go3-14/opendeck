@@ -701,6 +701,15 @@ function drawTextBlock(ctx, text, x, y, w, h, K) {
   ctx.save();
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
+  // Inside a flipped group the transform is a mirror image: flip the text back around the
+  // middle of its box, so it stays readable (a vertical flip then shows it upside down,
+  // as PowerPoint does).
+  const m = ctx.getTransform();
+  if (m.a * m.d - m.b * m.c < 0) {
+    ctx.translate(x + w / 2, 0);
+    ctx.scale(-1, 1);
+    ctx.translate(-(x + w / 2), 0);
+  }
 
   for (const line of layout.lines) {
     const base = top + line.baseline;
