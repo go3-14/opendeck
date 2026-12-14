@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: Privacy questions
-    url: https://github.com/go3-14/pptx_viewer_extension/blob/master/PRIVACY.md
+    url: https://github.com/go3-14/opendeck/blob/master/PRIVACY.md
     about: What the extension stores and which permissions it uses.
   - name: Frequently asked questions
     url: https://opendeck.gopi.is-a.dev/#faq
