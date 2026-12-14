@@ -102,7 +102,7 @@ async function orderedSlidePaths(zip, existingSlidePaths) {
  *   media: Map<string, () => Promise<Blob>>,
  *   slideRels: Map<string, {layoutPath: string, masterPath: string}>,
  *   imageRels: Map<string, Map<string, string>>,
- *   diagrams: Map<string, Map<string, string>>,
+ *   diagrams: Map<string, Map<string, {xml: string, images: Map<string, string>, links: Map<string, string>}>>,
  *   charts: Map<string, Map<string, string>>,
  *   links: Map<string, Map<string, string>>,
  *   notes: Map<string, string>,
@@ -116,7 +116,8 @@ async function orderedSlidePaths(zip, existingSlidePaths) {
  *   - media: lazy loaders keyed by zip path; each reads and caches its Blob on first call
  *   - imageRels: rId → media path for every slide, layout and master
  *   - diagrams: per slide, the SmartArt data-model rId → the pre-drawn fallback
- *     drawing XML PowerPoint stores next to it (what we render instead of the badge)
+ *     drawing PowerPoint stores next to it (what we render instead of the badge):
+ *     its XML, and its own image (rId → media path) and hyperlink relationships
  *   - notes: slide path → speaker notes as plain text (paragraphs separated by newlines)
  *   - charts: per slide, chart relationship rId → chart part XML
  *   - links: per slide, layout and master, external hyperlink rId → target URL as
@@ -189,7 +190,15 @@ export async function unzipPptx(arrayBuffer) {
       // The data model names the slide relationship that holds its drawing.
       const link = (await text(dm.target)).match(/dataModelExt[^>]*relId="([^"]+)"/);
       const drawing = link && rels.find((r) => r.id === link[1] && r.type.endsWith('/diagramDrawing'));
-      if (drawing && zip.file(drawing.target)) byDataModel.set(dm.id, await text(drawing.target));
+      if (!drawing || !zip.file(drawing.target)) continue;
+      // The drawing's pictures and links are relationships of the drawing part, not of the slide.
+      const external = [];
+      const drawingRels = await readRels(zip, drawing.target, external);
+      byDataModel.set(dm.id, {
+        xml: await text(drawing.target),
+        images: new Map(drawingRels.filter((r) => r.type.endsWith('/image')).map((r) => [r.id, r.target])),
+        links: new Map(external.filter((r) => r.type.endsWith('/hyperlink') && r.id && r.target).map((r) => [r.id, r.target])),
+      });
     }
     if (byDataModel.size) diagrams.set(slidePath, byDataModel);
   }

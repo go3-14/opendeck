@@ -100,6 +100,44 @@ async function freeformPoints() {
   })
 }
 
+// ─── SmartArt: pictures and text boxes ────────────────────────────────────────
+
+async function smartArt() {
+  await scenario('SmartArt: pictures and text positions', async () => {
+    // A picture shape whose r:embed is a relationship of the drawing part. The slide has an
+    // rId1 too (its layout), so resolving it against the slide finds no picture.
+    const picture =
+      `<dsp:sp modelId="{00000009-0000-0000-0000-000000000000}"><dsp:nvSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvSpPr/></dsp:nvSpPr>` +
+      `<dsp:spPr><a:xfrm><a:off x="4900000" y="0"/><a:ext cx="600000" cy="600000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>` +
+      `<a:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></dsp:spPr></dsp:sp>`
+    // "Step A" gets black text and a text box below its shape (txXfrm), as SmartArt does
+    // for labels beside pictures.
+    const txXfrm = '<dsp:txXfrm><a:off x="0" y="1000000"/><a:ext cx="1800000" cy="400000"/></dsp:txXfrm>'
+    const file = await variant('smartart', {
+      'ppt/diagrams/drawing1.xml': (xml) => xml
+        .replace('<a:srgbClr val="FFFFFF"/>', '<a:srgbClr val="000000"/>') // the first shape's label (Step A)
+        .replace('<a:t>Step A</a:t></a:r></a:p></dsp:txBody>', `<a:t>Step A</a:t></a:r></a:p></dsp:txBody>${txXfrm}`)
+        .replace('</dsp:spTree>', `${picture}</dsp:spTree>`),
+      'ppt/diagrams/_rels/drawing1.xml.rels':
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>',
+    })
+    const { page, problems } = await openVariant(file, 'SmartArt')
+    await within(20000, showSlide(page, 7), 'slide 7')
+    // The frame is at (72, 115.2) pt; the picture at +385.8 pt, 47.2 pt square, red top-left quadrant.
+    const red = await pixel(page, 466, 124)
+    check('SmartArt: a picture from the drawing\'s own relationships is drawn', near(red, [255, 0, 0], 30), `got ${red}`)
+    // Step A's shape spans y 115-186 pt; its text box y 194-225 pt.
+    const inBox = await countColour(page, [74, 117, 212, 185], [0, 0, 0], 60)
+    const below = await countColour(page, [72, 190, 214, 230], [0, 0, 0], 60)
+    check('SmartArt: text is drawn in its txXfrm box, below the shape', below > 40, `${below} text pixels below`)
+    check('SmartArt: no text is left inside the shape', inBox === 0, `${inBox} text pixels inside`)
+    check('SmartArt: the shape itself is still drawn', near(await pixel(page, 80, 125), [112, 48, 160], 20))
+    check('SmartArt: no console errors', problems.length === 0, problems.slice(0, 3).join(' | '))
+    await page.close()
+  })
+}
+
 // ─── By-paragraph builds ──────────────────────────────────────────────────────
 
 async function paragraphBuilds() {
@@ -147,5 +185,6 @@ async function paragraphBuilds() {
 
 export default async function parser() {
   await freeformPoints()
+  await smartArt()
   await paragraphBuilds()
 }

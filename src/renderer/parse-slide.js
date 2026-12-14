@@ -584,11 +584,24 @@ function parseSp(el, pc) {
     });
   }
 
-  return {
+  const shape = {
     type: 'shape',
     x: xf.x, y: xf.y, w: xf.w, h: xf.h, rot: xf.rot, flipH: xf.flipH, flipV: xf.flipV,
     geometry, adj, custom: customPaths, fill, line: finishLine(linePartial), text,
     shadow: parseShadow(spPrs, pc),
+  };
+  // SmartArt drawings give a shape's text its own box (<dsp:txXfrm>), often not the
+  // shape's (beside an icon, inside a ring). The text is drawn as a second, empty shape there.
+  const txXf = text ? parseXfrm(child(el, 'txXfrm')) : null;
+  if (!txXf) return shape;
+  const textBox = {
+    type: 'shape',
+    x: txXf.x, y: txXf.y, w: txXf.w, h: txXf.h, rot: txXf.rot, flipH: false, flipV: false,
+    geometry: 'rect', adj: undefined, custom: null, fill: NONE, line: null, text, shadow: null,
+  };
+  return {
+    type: 'group', x: xf.x, y: xf.y, w: xf.w, h: xf.h, rot: 0, flipH: false, flipV: false,
+    shapes: [{ ...shape, text: null }, textBox],
   };
 }
 
@@ -631,8 +644,8 @@ function parseGraphicFrame(el, pc) {
   }
   if (uri.includes('diagram')) {
     const dataModelId = findFirst(graphicData, 'relIds')?.getAttribute('r:dm');
-    const drawingXml = dataModelId ? pc.diagrams?.get(dataModelId) : null;
-    if (drawingXml) return parseDiagramDrawing(drawingXml, pc, box);
+    const drawing = dataModelId ? pc.diagrams?.get(dataModelId) : null;
+    if (drawing) return parseDiagramDrawing(drawing, pc, box);
   }
 
   const label = uri.includes('chart') ? 'Chart' : uri.includes('diagram') ? 'SmartArt' : 'Embedded object';
@@ -643,11 +656,11 @@ function parseGraphicFrame(el, pc) {
  * SmartArt: PowerPoint stores a pre-drawn copy of each diagram as ordinary
  * shapes (positions relative to the frame). We draw that copy.
  */
-function parseDiagramDrawing(drawingXml, pc, box) {
-  const tree = findFirst(parseXml(drawingXml), 'spTree');
+function parseDiagramDrawing(drawing, pc, box) {
+  const tree = findFirst(parseXml(drawing.xml), 'spTree');
   // Not a slide context: no placeholder lookup and no ids (they would clash with the slide's).
-  // Its relationship ids belong to the drawing part, not to the slide: no links.
-  const diagramPc = { ...pc, placeholders: null, links: null };
+  // Its relationship ids (pictures, links) belong to the drawing part, not to the slide.
+  const diagramPc = { ...pc, placeholders: null, rels: drawing.images || new Map(), links: drawing.links || null };
   const shapes = [];
   for (const el of tree?.children || []) shapes.push(...parseShapeList(el, diagramPc));
   const shift = (list) => {
@@ -1026,7 +1039,8 @@ export function parseSlideSize(presentationXml) {
  * @param {Map<string,string>} [inherit.layoutImageRels]
  * @param {Map<string,string>} [inherit.masterImageRels]
  * @param {number} [inherit.slideNumber]    1-based, for slide-number fields
- * @param {Map<string,string>} [inherit.diagrams]  SmartArt data-model rId → fallback drawing XML
+ * @param {Map<string,{xml:string, images:Map<string,string>, links:Map<string,string>}>} [inherit.diagrams]
+ *        SmartArt data-model rId → fallback drawing (from unzip.js)
  * @param {string} [inherit.notes]        speaker notes (plain text)
  * @param {Map<string,string>} [inherit.charts]    chart relationship rId → chart part XML
  * @param {string|null} [inherit.tableStylesXml]   ppt/tableStyles.xml
