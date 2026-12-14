@@ -4,6 +4,7 @@ import { PdfCancelled, loadPdf, looksLikePdf } from '@/lib/pdf'
 import { prefetchAround } from '@/lib/prefetch'
 import { loadPptx, type Slide } from '@/lib/pptx'
 import { addRecent, loadRecent, setRecentIndex, type RecentEntry } from '@/lib/recent'
+import { clearCaches } from '@/renderer/render-canvas.js'
 
 export type Status = 'empty' | 'loading' | 'ready'
 
@@ -101,6 +102,9 @@ export function useDocument(refreshRecent: () => void) {
         dispose?.() // a newer open replaced this one before it was shown
         return
       }
+      // The new file replaces the old one: free the old one's decoded pictures and
+      // finished slides now (only here, so a failed open keeps the shown file fast).
+      clearCaches()
       setSlides(loaded)
       setRelease(dispose ? { dispose } : null)
       setOriginal({ bytes, name })
