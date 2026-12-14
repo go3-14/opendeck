@@ -6,6 +6,18 @@
 html { scroll-behavior: smooth; scroll-padding-top: 4.5rem; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
+/* The site's accent (the blue of the icon). Set here only, so the extension keeps its look. */
+:root {
+  --primary: oklch(0.52 0.22 263);
+  --primary-foreground: oklch(0.985 0 0);
+  --ring: oklch(0.62 0.19 263);
+}
+.dark {
+  --primary: oklch(0.72 0.15 258);
+  --primary-foreground: oklch(0.16 0.03 263);
+  --ring: oklch(0.62 0.17 260);
+}
+
 body { @apply bg-background text-foreground antialiased; font-family: var(--font-sans); }
 
 /* shadcn accordion: let the panel animate to its measured height (Base UI sets --accordion-panel-height). */
@@ -17,6 +29,10 @@ body { @apply bg-background text-foreground antialiased; font-family: var(--font
 [data-slot='accordion-content'][data-starting-style],
 [data-slot='accordion-content'][data-ending-style] { height: 0; }
 
-/* Scroll progress bar: a thin shadcn Progress pinned to the top. */
-.scroll-progress [data-slot='progress-track'] { height: 2px; border-radius: 0; background: transparent; }
-.scroll-progress [data-slot='progress-indicator'] { transition: width 0.12s linear; }
+/* Soft accent glow and dot grid behind the hero and the closing call to action. */
+.backdrop {
+  background-image:
+    radial-gradient(60rem 28rem at 50% -8rem, color-mix(in oklch, var(--primary) 16%, transparent), transparent 70%),
+    radial-gradient(color-mix(in oklch, var(--foreground) 9%, transparent) 1px, transparent 1px);
+  background-size: 100% 100%, 22px 22px;
+}
