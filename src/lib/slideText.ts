@@ -69,6 +69,42 @@ export function outline(slides: Slide[], includeNotes = true): string {
     .join('\n\n')
 }
 
+/**
+ * Escapes text so Markdown shows it as written: inline markup characters, and
+ * a line start that would otherwise begin a heading, quote, list or rule.
+ */
+function mdEscape(line: string): string {
+  return line
+    .replace(/[\\`*_[\]<>|]/g, '\\$&')
+    .replace(/^(\s*)([#>+=~-])/, '$1\\$2')
+    .replace(/^(\s*\d+)([.)])/, '$1\\$2')
+}
+
+/**
+ * The document as Markdown: a `## Slide N: <title>` heading per visible slide (or
+ * `## Page N` for a PDF), its text, then its speaker notes under a "Notes" heading.
+ * Hidden slides are left out; the others keep their own numbers. The title is the
+ * first line in reading order, since the slide model does not mark title placeholders.
+ */
+export function toMarkdown(slides: Slide[], title: string): string {
+  const out = [`# ${mdEscape(title)}`]
+  slides.forEach((slide, i) => {
+    if (slide.hidden) return
+    const lines = slideLines(slide).map((l) => mdEscape(l.trim()).replace(/\t+/g, ' · '))
+    if (isPdfPage(slide)) {
+      out.push(`## Page ${i + 1}`)
+      if (lines.length) out.push(lines.join('\n\n'))
+      return
+    }
+    const [head, ...body] = lines
+    out.push(head ? `## Slide ${i + 1}: ${head}` : `## Slide ${i + 1}`)
+    if (body.length) out.push(body.map((l) => `- ${l}`).join('\n'))
+    const notes = (slide.notes || '').split('\n').map((l) => l.trim()).filter(Boolean)
+    if (notes.length) out.push('### Notes', notes.map(mdEscape).join('\n\n'))
+  })
+  return `${out.join('\n\n')}\n`
+}
+
 export interface SearchHit {
   /** Slide index. */
   index: number

@@ -1,9 +1,176 @@
-// Exports: Download original, Export as PDF, and Print (orientation, one print call).
+// Exports: Download original, Export as PDF, Export as Markdown, and Print (orientation,
+// one print call, Blob URLs revoked, hidden slides left out, notes under each slide).
 import fs from 'node:fs'
 import path from 'node:path'
+import JSZip from 'jszip'
 import { browser, check, closeMenu, fixture, menuItem, near, openDeck, openMenu, pdfFixture as pdfIn, settle, watch, work } from '../harness.mjs'
 
+/**
+ * The fixture deck with slide 2 hidden (show="0", as PowerPoint saves it). Slide 2 also
+ * gets slide 6's speaker notes, so notes of a hidden slide showing up anywhere is caught.
+ */
+async function hiddenSlideDeck() {
+  const zip = await JSZip.loadAsync(fs.readFileSync(fixture))
+  const slide = 'ppt/slides/slide2.xml'
+  const xml = await zip.file(slide).async('string')
+  if (!xml.includes('<p:sld ')) throw new Error('slide 2 has no <p:sld> root')
+  zip.file(slide, xml.replace('<p:sld ', '<p:sld show="0" '))
+  const relsPath = 'ppt/slides/_rels/slide2.xml.rels'
+  const rels = await zip.file(relsPath).async('string')
+  zip.file(relsPath, rels.replace('</Relationships>',
+    '<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>'))
+  const file = path.join(work, 'hidden.pptx')
+  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }))
+  return file
+}
+
+/** Replaces window.print with a counter and ends any print still pending. */
+const stubPrint = (page) => page.evaluate(() => {
+  window.__printCalls = 0
+  window.print = () => { window.__printCalls++ }
+  window.dispatchEvent(new Event('afterprint'))
+})
+
+/** Runs one print action on a page whose print is stubbed; returns once window.print was called. */
+async function printOnce(page, trigger) {
+  await page.emulateMedia({ media: 'screen' })
+  await stubPrint(page)
+  await page.waitForSelector('.print-pages', { state: 'detached' })
+  await trigger()
+  const started = await page.waitForSelector('.print-pages img', { state: 'attached', timeout: 15000 }).then(() => true, () => false)
+  if (started) await page.waitForFunction(() => window.__printCalls > 0, null, { timeout: 15000 }).catch(() => undefined)
+  return started
+}
+
+/** Hidden slides, print with notes, Blob URLs, Markdown export. */
+async function notesAndHiddenChecks() {
+  const md = (text) => [...text.matchAll(/^## (?:Slide|Page) (\d+)/gm)].map((m) => Number(m[1]))
+  const download = async (page, label) => {
+    await openMenu(page)
+    return Promise.all([page.waitForEvent('download', { timeout: 120000 }), menuItem(page, label).click()]).then(([d]) => d)
+  }
+
+  const file = await hiddenSlideDeck()
+  const deck = await browser.newPage({ viewport: { width: 1400, height: 900 }, acceptDownloads: true })
+  const problems = watch(deck)
+  await openDeck(deck, file)
+  await deck.waitForSelector('[aria-label="Slide 8"]')
+
+  /** Runs one group of checks; a failure (such as a missing menu item) fails only that group. */
+  const step = async (name, fn) => {
+    try { await fn() } catch (err) {
+      check(`${name} checks ran`, false, String(err).split('\n')[0])
+      await deck.keyboard.press('Escape').catch(() => undefined)
+    }
+  }
+
+  // PDF export leaves the hidden slide out.
+  await step('hidden slides: PDF export', async () => {
+    const pdf = fs.readFileSync(await (await download(deck, 'Export as PDF')).path()).toString('latin1')
+    const pdfPages = (pdf.match(/\/Type \/Page /g) || []).length
+    check('hidden slides: PDF export has one page fewer (7 of 8)', pdfPages === 7, `${pdfPages} pages`)
+  })
+
+  // Markdown export: one heading per visible slide, in order, notes under their slide.
+  await step('markdown', async () => {
+    const mdFile = await download(deck, 'Export as Markdown')
+    check('markdown: named after the file (.md)', mdFile.suggestedFilename() === 'hidden.md', mdFile.suggestedFilename())
+    const text = fs.readFileSync(await mdFile.path(), 'utf8')
+    check('markdown: one "## Slide N" heading per visible slide, in order, hidden slide 2 left out',
+      JSON.stringify(md(text)) === JSON.stringify([1, 3, 4, 5, 6, 7, 8]), JSON.stringify(md(text)))
+    const section = (n) => text.split(/^(?=## )/m).find((s) => s.startsWith(`## Slide ${n}`)) ?? ''
+    check('markdown: slide 6 has its notes under a "Notes" heading',
+      /^### Notes\n\nFirst note line\n\nSecond note line/m.test(section(6)), JSON.stringify(section(6)))
+    check('markdown: notes appear only under their own slide (not under hidden slide 2)',
+      text.split('First note line').length === 2, `${text.split('First note line').length - 1} times`)
+    check('markdown: a slide heading carries the slide title', /^## Slide 8: Charts$/m.test(text), JSON.stringify(section(8).slice(0, 60)))
+  })
+
+  // Print (slides only): hidden slide left out; images are Blob URLs, revoked after printing.
+  await step('print (hidden slide, Blob URLs)', async () => {
+    const started = await printOnce(deck, async () => {
+      await openMenu(deck)
+      await menuItem(deck, 'Print…').click()
+    })
+    check('print: the pages are prepared (deck with a hidden slide)', started)
+    if (started) {
+      const info = await deck.evaluate(() => ({
+        slides: Array.from(document.querySelectorAll('.print-page')).map((p) => Number(p.dataset.slide)),
+        srcs: Array.from(document.querySelectorAll('.print-pages img')).map((i) => i.src),
+        notes: document.querySelectorAll('.print-notes').length,
+      }))
+      check('hidden slides: print has one page fewer (slides 1, 3-8)', JSON.stringify(info.slides) === JSON.stringify([1, 3, 4, 5, 6, 7, 8]), JSON.stringify(info.slides))
+      check('print: no notes when printing slides only', info.notes === 0, `${info.notes} notes blocks`)
+      check('print: page images are Blob URLs, not data URLs', info.srcs.length > 0 && info.srcs.every((s) => s.startsWith('blob:')), info.srcs[0]?.slice(0, 30))
+      const live = (srcs) => deck.evaluate((list) => Promise.all(list.map((s) => fetch(s).then(() => true, () => false))), srcs)
+      check('print: the Blob URLs load while printing', (await live(info.srcs)).every(Boolean))
+      await deck.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+      await deck.waitForSelector('.print-pages', { state: 'detached' })
+      const before = problems.length
+      check('print: the Blob URLs are revoked after printing (afterprint)', (await live(info.srcs)).every((ok) => !ok))
+      // Fetching a revoked URL logs a load error by design; only those are dropped.
+      await deck.waitForTimeout(200)
+      problems.splice(before, problems.length - before, ...problems.slice(before).filter((p) => !/ERR_FILE_NOT_FOUND/.test(p)))
+    }
+  })
+
+  // Print with notes: notes text under the slide image, no empty notes blocks, one print call.
+  await step('print with notes', async () => {
+    const withNotes = await printOnce(deck, async () => {
+      await openMenu(deck)
+      await menuItem(deck, 'Print with notes…').click()
+    })
+    check('print with notes: the pages are prepared', withNotes)
+    if (withNotes) {
+      await deck.emulateMedia({ media: 'print' })
+      const info = await deck.evaluate(() => Array.from(document.querySelectorAll('.print-page')).map((p) => {
+        const img = p.querySelector('img').getBoundingClientRect()
+        const notes = p.querySelector('.print-notes')
+        return {
+          slide: Number(p.dataset.slide), page: getComputedStyle(p).page,
+          notes: notes?.textContent ?? null, below: notes ? notes.getBoundingClientRect().top >= img.bottom - 1 : null,
+          imgHeight: img.height,
+        }
+      }))
+      const six = info.find((p) => p.slide === 6)
+      check('print with notes: hidden slide 2 is left out', JSON.stringify(info.map((p) => p.slide)) === JSON.stringify([1, 3, 4, 5, 6, 7, 8]), JSON.stringify(info.map((p) => p.slide)))
+      check('print with notes: slide 6 shows its notes text', !!six && six.notes === 'First note line\nSecond note line', JSON.stringify(six?.notes))
+      check('print with notes: the notes are below the slide image', !!six && six.below === true && six.imgHeight > 0, JSON.stringify(six))
+      check('print with notes: slides without notes have no notes block', info.filter((p) => p.slide !== 6).every((p) => p.notes === null), JSON.stringify(info.map((p) => p.notes)))
+      check('print with notes: pages keep their orientation (landscape)', info.every((p) => p.page === 'landscape'), JSON.stringify(info.map((p) => p.page)))
+      const printed = (await deck.pdf({ preferCSSPageSize: true })).toString('latin1')
+      const sheets = (printed.match(/\/Type\s*\/Page\b(?!s)/g) || []).length
+      check('print with notes: one sheet per visible slide', sheets === 7, `${sheets} sheets`)
+      await deck.waitForTimeout(500)
+      const calls = await deck.evaluate(() => window.__printCalls)
+      check('print with notes: window.print is called exactly once', calls === 1, `called ${calls} times`)
+      await deck.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+    }
+  })
+  check('hidden slides and notes exports: no console errors', problems.length === 0, problems.join(' | '))
+  await deck.close()
+
+  // A PDF document: each page becomes a section with its text. No "Print with notes".
+  const doc = await browser.newPage({ viewport: { width: 1400, height: 900 }, acceptDownloads: true })
+  await openDeck(doc, pdfIn)
+  await settle(doc)
+  await openMenu(doc)
+  check('PDF document: no "Print with notes" item', (await menuItem(doc, 'Print with notes').count()) === 0)
+  await closeMenu(doc)
+  const pdfMd = await download(doc, 'Export as Markdown')
+  const pdfText = fs.readFileSync(await pdfMd.path(), 'utf8')
+  check('markdown (PDF): one "## Page N" section per page', JSON.stringify(md(pdfText)) === '[1,2]' && /^## Page 1$/m.test(pdfText), JSON.stringify(md(pdfText)))
+  const pageTwo = pdfText.split(/^(?=## )/m).find((s) => s.startsWith('## Page 2')) ?? ''
+  check('markdown (PDF): each page section has its text', pdfText.includes('Opendeck PDF test page one') && pageTwo.includes('Second page with the word zebra'), JSON.stringify(pdfText.slice(0, 200)))
+  await doc.close()
+}
+
 export default async function exportChecks() {
+  try {
+    await notesAndHiddenChecks()
+  } catch (err) {
+    check('hidden slides, notes and Markdown checks ran', false, String(err))
+  }
   try {
     const same = (a, b) => Buffer.compare(fs.readFileSync(a), fs.readFileSync(b)) === 0
     const menu = async (page, label) => {
@@ -81,10 +248,10 @@ export default async function exportChecks() {
       await doc.waitForFunction(() => window.__printCalls > 0, null, { timeout: 15000 }).catch(() => undefined)
       await doc.emulateMedia({ media: 'print' })
       const printInfo = await doc.evaluate(() => {
-        const img = document.querySelector('.print-pages img')
-        return { cls: img.className, page: getComputedStyle(img).page }
+        const page = document.querySelector('.print-page')
+        return { cls: page.className, page: getComputedStyle(page).page }
       })
-      check(`print${suffix}: a portrait PDF page is marked portrait`, printInfo.cls === 'portrait' && printInfo.page === 'portrait', JSON.stringify(printInfo))
+      check(`print${suffix}: a portrait PDF page is marked portrait`, printInfo.cls.split(' ').includes('portrait') && printInfo.page === 'portrait', JSON.stringify(printInfo))
       const printed = (await doc.pdf({ preferCSSPageSize: true })).toString('latin1')
       const sheet = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(printed)
       check(`print${suffix}: the printed sheet of a portrait PDF is portrait`, !!sheet && Number(sheet[2]) > Number(sheet[1]), sheet ? sheet[0] : 'no MediaBox')

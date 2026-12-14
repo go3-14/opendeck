@@ -4,6 +4,7 @@ import { Laser, usePointer } from '@/components/slideshow/Laser'
 import { PenLayer, usePen } from '@/components/slideshow/PenLayer'
 import { SlideGrid } from '@/components/slideshow/SlideGrid'
 import { SpeakerPanel } from '@/components/slideshow/SpeakerPanel'
+import { nextShown, prevShown } from '@/components/slideshow/shownSlides'
 import { useSlideshowKeys, type Blank } from '@/components/slideshow/useSlideshowKeys'
 import { useSlideshowWheel } from '@/components/slideshow/useSlideshowWheel'
 import type { Slide } from '@/lib/pptx'
@@ -54,7 +55,9 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   const exit = useCallback(() => onExitRef.current(posRef.current.index), [])
 
   const slide = slides[pos.index]
-  const nextSlide = slides[pos.index + 1]
+  // Hidden slides are skipped (shownSlides.ts), so the preview shows the next shown one.
+  const nextIndex = nextShown(slides, pos.index)
+  const nextSlide = slides[nextIndex] as Slide | undefined
   // In speaker view the slide shares the screen with a side panel.
   const stage = speaker ? { w: size.w * 0.64, h: size.h * 0.94 } : size
   const scale = Math.min(stage.w / slide.width, stage.h / slide.height)
@@ -89,14 +92,20 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   const next = useCallback(() => {
     const p = posRef.current
     if (p.step < animationStepCount(slides[p.index])) goTo({ index: p.index, step: p.step + 1 })
-    else if (p.index < slides.length - 1) goTo({ index: p.index + 1, step: 0 }, true)
+    else {
+      const i = nextShown(slides, p.index)
+      if (i >= 0) goTo({ index: i, step: 0 }, true)
+    }
   }, [slides, goTo])
 
   const prev = useCallback(() => {
     const p = posRef.current
     if (p.step > 0) goTo({ index: p.index, step: p.step - 1 })
     // Going back lands on the finished state of the previous slide.
-    else if (p.index > 0) goTo({ index: p.index - 1, step: animationStepCount(slides[p.index - 1]) })
+    else {
+      const i = prevShown(slides, p.index)
+      if (i >= 0) goTo({ index: i, step: animationStepCount(slides[i]) })
+    }
   }, [slides, goTo])
 
   const jumpTo = useCallback((index: number) => {
@@ -152,14 +161,14 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
     >
       <div className={cn('flex items-center justify-center', speaker ? 'w-[66%]' : 'w-full')} style={{ height: '100%' }}>
         <div className="relative overflow-hidden" style={{ width: stageW, height: stageH }}>
-          <canvas ref={canvasRef} aria-label={`Slide ${pos.index + 1}`} className="absolute left-0 top-0" style={{ width: stageW, height: stageH }} />
+          <canvas ref={canvasRef} aria-label={`Slide ${pos.index + 1}${slide.hidden ? ' (hidden)' : ''}`} className="absolute left-0 top-0" style={{ width: stageW, height: stageH }} />
           <canvas ref={overlayRef} aria-hidden className="pointer-events-none absolute left-0 top-0 opacity-0" style={{ width: stageW, height: stageH }} />
           <PenLayer penRef={penRef} active={pen} width={stageW} height={stageH} />
         </div>
       </div>
 
       {speaker && (
-        <SpeakerPanel index={pos.index} count={slides.length} slide={slide} nextSlide={nextSlide} screenWidth={size.w} startedAt={startedAt} />
+        <SpeakerPanel index={pos.index} count={slides.length} slide={slide} nextSlide={nextSlide} nextIndex={nextIndex} screenWidth={size.w} startedAt={startedAt} />
       )}
 
       {blank && <div className={cn('absolute inset-0 z-20', blank === 'black' ? 'bg-black' : 'bg-white')} />}
@@ -168,7 +177,7 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
 
       {!speaker && (
         <span className="pointer-events-none absolute bottom-3 right-4 text-xs text-white/40">
-          {pos.index + 1} / {slides.length}
+          {pos.index + 1} / {slides.length}{slide.hidden && ' (hidden)'}
         </span>
       )}
       {typed && (

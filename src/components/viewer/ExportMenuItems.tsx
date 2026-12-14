@@ -24,7 +24,11 @@ export function ExportMenuItems({ exports }: { exports: ExportsState }) {
             {exportingPdf ?? 'Export as PDF'}
           </DropdownMenuItem>
         )}
+        <DropdownMenuItem onClick={() => void exports.exportMarkdown()}>Export as Markdown</DropdownMenuItem>
         <DropdownMenuItem onClick={() => void exports.printDeck()}>Print…</DropdownMenuItem>
+        {!isPdfDocument && (
+          <DropdownMenuItem onClick={() => void exports.printDeck(true)}>Print with notes…</DropdownMenuItem>
+        )}
       </DropdownMenuGroup>
       <DropdownMenuSeparator />
       <DropdownMenuItem disabled={!!exporting} onClick={exports.exportAll}>
