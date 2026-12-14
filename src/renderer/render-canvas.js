@@ -611,24 +611,44 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
           const str = gs.join('');
           add({ ...t, str, w: ctx.measureText(str).width });
         };
+        // The piece's width and where its trailing run of line-start punctuation begins are
+        // kept up to date as characters are added, so a long run of such punctuation (which
+        // can never be broken) costs linear, not quadratic, time. Adding a character adds
+        // its width plus the kerning with the previous one.
+        const width = (s) => ctx.measureText(s).width;
         let piece = [];
+        let pieceW = 0;
+        let tail = 0; // piece[tail..] are all characters that may not start a line
+        const append = (g) => {
+          const prev = piece[piece.length - 1];
+          pieceW += prev === undefined ? width(g) : width(prev + g) - width(prev);
+          if (!NO_START.test(g)) tail = piece.length + 1;
+          piece.push(g);
+        };
+        const reset = (gs) => {
+          piece = [];
+          pieceW = 0;
+          tail = 0;
+          gs.forEach(append);
+        };
         for (const g of graphemes(t.str)) {
-          const fits = cur.w + ctx.measureText(piece.join('') + g).width <= availFor(paraLines.length === 0);
+          const prev = piece[piece.length - 1];
+          const nextW = pieceW + (prev === undefined ? width(g) : width(prev + g) - width(prev));
+          const fits = cur.w + nextW <= availFor(paraLines.length === 0);
           if (fits || (!piece.length && !cur.hasWord)) {
-            piece.push(g);
+            append(g);
             continue;
           }
+          // Break before g, or, if g may not start a line, before the character that
+          // precedes the run of such characters ending the piece.
           let k = piece.length;
-          if (NO_START.test(g)) {
-            k = piece.length - 1;
-            while (k > 0 && NO_START.test(piece[k])) k--;
-          }
+          if (NO_START.test(g)) k = piece.length ? Math.max(0, tail - 1) : -1;
           if (k > 0 || (k === 0 && cur.hasWord && !NO_START.test(piece[0] ?? g))) {
             emit(piece.slice(0, k));
             breakLine();
-            piece = [...piece.slice(k), g];
+            reset([...piece.slice(k), g]);
           } else {
-            piece.push(g);
+            append(g);
           }
         }
         emit(piece);
