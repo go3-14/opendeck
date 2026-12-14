@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!--
+      Everything the app loads comes from this site. Nothing is ever sent anywhere:
+      files are read from the device and drawn in the page.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; media-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'none'"
+    />
+    <title>Opendeck</title>
+    <meta name="description" content="Open PowerPoint and PDF files on your device. Nothing is uploaded." />
+    <meta name="theme-color" content="#2563eb" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="./icon192.png" />
+    <script type="module" crossorigin src="./assets/index-DL7v6rqj.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-yy0Hh7b0.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
