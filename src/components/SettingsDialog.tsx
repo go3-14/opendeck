@@ -4,7 +4,9 @@ import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { setInvertSlides, setTheme, useTheme, type Theme } from '@/lib/theme'
-import { hasDownloadAccess, permissionsSupported, removeDownloadAccess, requestDownloadAccess } from '@/lib/permissions'
+import {
+  isFirefox, permissionsSupported, readTakeover, requestAllSites, setTakeover, type Feature, type Takeover,
+} from '@/lib/permissions'
 
 interface Props {
   open: boolean
@@ -21,24 +23,36 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
+const OPTIONS: { feature: Feature; label: string; detail: string }[] = [
+  {
+    feature: 'downloads',
+    label: 'Open downloaded presentations and PDFs',
+    detail: 'The browser’s own download still finishes as usual.',
+  },
+  {
+    feature: 'pdfLinks',
+    label: 'Open PDF links in Opendeck',
+    detail: 'Links to .pdf files open here instead of in the browser’s own PDF viewer.',
+  },
+]
+
 export function SettingsDialog({ open, onOpenChange, onClearRecent }: Props) {
-  const [granted, setGranted] = useState<boolean | null>(null)
+  const [takeover, setState] = useState<Takeover | null>(null)
   const [busy, setBusy] = useState(false)
   const themeState = useTheme()
 
   useEffect(() => {
-    if (open && permissionsSupported) void hasDownloadAccess().then(setGranted)
+    if (open && permissionsSupported) void readTakeover().then(setState)
   }, [open])
 
-  const toggle = async () => {
+  // Called with the change already started, so a permission prompt is still tied to the click.
+  const apply = (change: Promise<unknown>) => {
     setBusy(true)
-    try {
-      if (granted) await removeDownloadAccess()
-      else await requestDownloadAccess()
-      setGranted(await hasDownloadAccess())
-    } finally {
-      setBusy(false)
-    }
+    void change
+      .catch((err) => console.error('[Opendeck] Could not change the setting:', err))
+      .then(readTakeover)
+      .then(setState)
+      .finally(() => setBusy(false))
   }
 
   return (
@@ -69,25 +83,45 @@ export function SettingsDialog({ open, onOpenChange, onClearRecent }: Props) {
             </label>
           </Section>
 
-          <Section title="Open downloads and links here">
+          <Section title="Open in Opendeck">
             <p className="text-muted-foreground">
-              To show a presentation or PDF you download or right-click, the extension has to read that file once. Turn
-              this on to allow it; you can turn it off at any time. Without it, you can still open files with the button
-              or by dropping them on this page.
-            </p>
-            <p className="text-muted-foreground">
-              While this is on, links to .pdf files also open here instead of in the browser’s own PDF viewer. Turn it off
-              to get the browser’s viewer back.
+              To show a presentation or PDF you download or follow a link to, the extension has to read that file once.
+              Turning on either option asks your browser for access to websites. Without it, you can still open files
+              with the button or by dropping them on this page.
             </p>
             {permissionsSupported ? (
-              <div className="flex items-center gap-3 pt-1">
-                <Button size="sm" variant={granted ? 'outline' : 'default'} disabled={busy || granted === null} onClick={() => void toggle()}>
-                  {granted ? 'Turn off' : 'Turn on'}
-                </Button>
-                <span className="text-muted-foreground" role="status">
-                  {granted === null ? '' : granted ? 'On: downloads and PDF links open in the viewer' : 'Off'}
-                </span>
-              </div>
+              <>
+                {OPTIONS.map(({ feature, label, detail }) => (
+                  <label key={feature} className="flex items-start gap-2 pt-1.5">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={takeover?.[feature] ?? false}
+                      disabled={busy || !takeover}
+                      onChange={(e) => {
+                        if (!takeover) return
+                        const on = e.target.checked
+                        apply(setTakeover(takeover, feature, on))
+                        setState({ ...takeover, [feature]: on }) // shown at once; read again when done
+                      }}
+                    />
+                    <span>
+                      {label}
+                      <span className="block text-muted-foreground">{detail}</span>
+                    </span>
+                  </label>
+                ))}
+                {takeover?.access === 'some' && (
+                  <div className="flex items-center gap-3 pt-1">
+                    <span className="text-muted-foreground" role="status">
+                      Your browser allows this on some sites only.
+                    </span>
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => apply(requestAllSites())}>
+                      Allow all sites
+                    </Button>
+                  </div>
+                )}
+              </>
             ) : (
               <p className="pt-1 text-muted-foreground">Available when installed as an extension.</p>
             )}
@@ -100,10 +134,12 @@ export function SettingsDialog({ open, onOpenChange, onClearRecent }: Props) {
               the browser (drag it onto a browser tab, or for a PDF use Open with, Edge or Chrome, or make the browser
               your PDF app).
             </p>
-            <p className="text-muted-foreground">
-              For files opened in the browser, also turn on “Allow access to file URLs” for this extension on the
-              chrome://extensions page, and keep the setting above on.
-            </p>
+            {!isFirefox && (
+              <p className="text-muted-foreground">
+                For files opened in the browser, also turn on “Allow access to file URLs” for this extension on the
+                chrome://extensions page, and keep the matching option above on.
+              </p>
+            )}
           </Section>
 
           <Section title="Recent files">

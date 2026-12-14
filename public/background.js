@@ -23,8 +23,44 @@ const MIME_EXTENSIONS = {
 const PRESENTATION_MIMES = new Set(Object.keys(MIME_EXTENSIONS));
 const STALE_HANDOFF_MS = 60 * 60 * 1000; // 1 hour
 
-// Access to websites is optional: the user turns it on in the viewer's settings.
-const hasHostAccess = () => chrome.permissions.contains({ origins: ['<all_urls>'] });
+// Access to websites is optional: the user turns it on in the viewer's settings, and the
+// browser may limit it to some sites.
+const hasSomeAccess = async () => ((await chrome.permissions.getAll()).origins || []).length > 0;
+
+/** The match pattern that covers an address. It has no port, which Firefox does not allow. */
+function originPattern(url) {
+  const { protocol, hostname } = new URL(url);
+  return protocol === 'file:' ? 'file:///*' : `${protocol}//${hostname}/*`;
+}
+
+/** Whether the address may be fetched. */
+async function canFetch(url) {
+  // Local files also need "Allow access to file URLs"; the fetch itself says whether that is on.
+  if (/^file:/i.test(url)) return hasSomeAccess();
+  return chrome.permissions.contains({ origins: [originPattern(url)] });
+}
+
+/**
+ * True for a Firefox container. A container has its own cookies, but a fetch from here
+ * sends the default ones, so it could get another account's file.
+ */
+const inContainer = (cookieStoreId) => !!cookieStoreId && cookieStoreId !== 'firefox-default';
+
+// ─── Settings ─────────────────────────────────────────────────────────────────
+// Set on the settings page (src/lib/permissions.ts). Each takes effect only with access.
+const DOWNLOADS_KEY = 'openDownloads'; // open downloaded presentations and PDFs
+const PDF_LINKS_KEY = 'openPdfLinks'; // open links to .pdf files here (off unless chosen)
+const setting = async (key) => (await chrome.storage.local.get(key))[key];
+
+// Versions before these settings had one switch: whoever had it on keeps their downloads
+// opening here. PDF links stay off until chosen.
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason !== 'update') return;
+  if ((await setting(DOWNLOADS_KEY)) === undefined && (await hasSomeAccess())) {
+    await chrome.storage.local.set({ [DOWNLOADS_KEY]: true });
+  }
+});
+
 const SETTINGS_URL = `${VIEWER_URL}?mode=manual&settings=1`;
 
 // ─── State that outlives the worker ──────────────────────────────────────────
@@ -65,9 +101,10 @@ chrome.runtime.onInstalled.addListener((details) => {
 });
 
 // ─── Take over links to .pdf files ───────────────────────────────────────────
-// While website access is granted, opening a URL that ends in .pdf is redirected
-// to the viewer, which fetches and draws the file. The redirect rule is removed
-// again when the access is taken away, which restores the browser's own viewer.
+// With "Open PDF links" on and website access granted, opening a URL that ends in .pdf
+// is redirected to the viewer, which fetches and draws the file. The redirect rule is
+// removed again when either goes, which restores the browser's own viewer. With access
+// to some sites only, the browser applies the rule to those sites.
 const PDF_RULE_ID = 1; // web addresses
 const LOCAL_PDF_RULE_ID = 2; // files on the computer
 
@@ -86,12 +123,12 @@ function pdfRule(id, schemes, extraCondition) {
   };
 }
 
-async function syncPdfRule() {
+async function applyPdfRule() {
   try {
-    const access = await hasHostAccess();
+    const enabled = (await setting(PDF_LINKS_KEY)) === true && (await hasSomeAccess());
     await chrome.declarativeNetRequest.updateDynamicRules({
       removeRuleIds: [PDF_RULE_ID, LOCAL_PDF_RULE_ID],
-      addRules: access
+      addRules: enabled
         ? [
             // Only plain page loads: a form sent to a .pdf address goes to the site as usual.
             pdfRule(PDF_RULE_ID, 'https?', { requestMethods: ['get'] }),
@@ -106,6 +143,13 @@ async function syncPdfRule() {
   }
 }
 
+// One at a time, so a slower earlier run cannot overwrite the result of a later one.
+let syncing = Promise.resolve();
+const syncPdfRule = () => { syncing = syncing.then(applyPdfRule); };
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && PDF_LINKS_KEY in changes) syncPdfRule();
+});
 chrome.runtime.onInstalled.addListener(syncPdfRule);
 chrome.runtime.onStartup.addListener(syncPdfRule);
 chrome.permissions.onAdded.addListener(syncPdfRule);
@@ -351,8 +395,8 @@ function nameFitsKind(name, kind) {
  * then from `names` (in order; a function is called once the bytes are in), so a file found by its media type alone keeps its
  * real name and extension (a .ppsx then opens as a slideshow).
  */
-async function fetchAndStore(url, names = [], mime = '') {
-  const response = await fetch(url, { credentials: 'include' });
+async function fetchAndStore(url, names = [], mime = '', credentials = 'include') {
+  const response = await fetch(url, { credentials });
   if (!response.ok) throw new Error(`Fetch failed: ${response.status} ${response.statusText}`);
 
   const bytes = await response.arrayBuffer();
@@ -405,11 +449,16 @@ async function handlePptxDownload(item) {
       console.warn('[Opendeck] Not opening a download with an unsupported URL:', url);
       return;
     }
-    if (!(await hasHostAccess())) {
-      // No permission yet: explain how to enable this.
+    // Not opened, because a fetch from here could get another account's file.
+    if (!/^file:/i.test(url) && inContainer(item.cookieStoreId)) return;
+    const wanted = await setting(DOWNLOADS_KEY);
+    if (wanted === false) return; // turned off in the settings
+    if (wanted !== true || !(await hasSomeAccess())) {
+      // Not turned on yet: explain how to.
       notifyNeedsAccess();
       return;
     }
+    if (!(await canFetch(url))) return; // a site the user did not allow
 
     // Looked up once the bytes have arrived: by then the browser has usually chosen
     // the file name, even if it had none when the download started.
@@ -454,15 +503,30 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
-chrome.contextMenus.onClicked.addListener(async (info) => {
+chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId !== MENU_ID || !info.linkUrl) return;
   const url = info.linkUrl;
-  if (!(await hasHostAccess())) {
-    chrome.tabs.create({ url: SETTINGS_URL });
-    return;
-  }
+  // Asked before any await, while the click still counts: only then does the browser show
+  // its prompt. It answers at once when the site is already allowed.
+  const asked = chrome.permissions.request({ origins: [originPattern(url)] });
+  openLink(url, tab, asked);
+});
+
+async function openLink(url, tab, asked) {
+  const local = /^file:/i.test(url);
   try {
-    const handoffId = await fetchAndStore(url, [nameFromUrl(url)]);
+    if (!(await asked)) return; // the user said no
+  } catch (err) {
+    console.warn('[Opendeck] Could not ask for access:', err);
+    if (!local) { // a local file: let the fetch say whether it can be read
+      chrome.tabs.create({ url: SETTINGS_URL });
+      return;
+    }
+  }
+  const container = !local && inContainer(tab?.cookieStoreId);
+  try {
+    // From a container, no cookies are sent rather than another account's.
+    const handoffId = await fetchAndStore(url, [nameFromUrl(url)], '', container ? 'omit' : 'include');
     await chrome.tabs.create({
       url: `${VIEWER_URL}?mode=intercepted&handoff=${encodeURIComponent(handoffId)}`,
     });
@@ -472,12 +536,14 @@ chrome.contextMenus.onClicked.addListener(async (info) => {
       type: 'basic',
       iconUrl: chrome.runtime.getURL('icons/icon128.png'),
       title: 'Opendeck — Could not open link',
-      message: /^file:/i.test(url)
+      message: local
         ? 'Turn on "Allow access to file URLs" for this extension to open local files.'
-        : err instanceof NotADocumentError
-          ? 'The link does not lead to a presentation or PDF file.'
-          : 'The file could not be fetched.',
+        : container
+          ? 'This file may need your sign-in in this container. Download it and open it with the toolbar button.'
+          : err instanceof NotADocumentError
+            ? 'The link does not lead to a presentation or PDF file.'
+            : 'The file could not be fetched.',
       priority: 1,
     });
   }
-});
+}
