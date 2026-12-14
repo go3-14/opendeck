@@ -1,4 +1,4 @@
-import { useEffect, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { PrintPages } from '@/components/PrintPages'
 import { SearchBar } from '@/components/SearchBar'
 import { SlideCanvas } from '@/components/SlideCanvas'
@@ -42,6 +42,7 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
   const search = useSearch(doc)
   const { notice, showNotice } = useNotice()
   const exports = useExports({ ...doc, showNotice })
+  const [jumping, setJumping] = useState(false)
   useShortcuts({
     active: !doc.presenting,
     index,
@@ -52,6 +53,8 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
     setShowThumbs,
     setSearchOpen: search.setOpen,
     setPresenting: doc.setPresenting,
+    startJump: () => setJumping(true),
+    scrollArea: zoom.mainRef,
     print: () => void exports.printDeck(),
   })
 
@@ -82,6 +85,8 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
         index={index}
         count={slides.length}
         go={go}
+        jumping={jumping}
+        setJumping={setJumping}
         showThumbs={showThumbs}
         onToggleThumbs={() => setShowThumbs((v) => !v)}
         zoom={zoom}

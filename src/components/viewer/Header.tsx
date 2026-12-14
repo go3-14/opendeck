@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Tip } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
 import { MonitorIcon, MoonIcon, SunIcon } from '@/components/ui/icons'
@@ -12,6 +12,9 @@ interface Props {
   index: number
   count: number
   go: (index: number) => void
+  /** True while the slide counter is a number field (click it, or Ctrl+G). */
+  jumping: boolean
+  setJumping: (jumping: boolean) => void
   showThumbs: boolean
   onToggleThumbs: () => void
   zoom: ZoomState
@@ -23,7 +26,7 @@ interface Props {
 }
 
 /** The toolbar above the open document. */
-export function Header({ filename, notice, index, count, go, showThumbs, onToggleThumbs, zoom, searchOpen, onToggleSearch, onPresent, menu }: Props) {
+export function Header({ filename, notice, index, count, go, jumping, setJumping, showThumbs, onToggleThumbs, zoom, searchOpen, onToggleSearch, onPresent, menu }: Props) {
   const themeState = useTheme()
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
@@ -40,9 +43,7 @@ export function Header({ filename, notice, index, count, go, showThumbs, onToggl
             Prev
           </Button>
         </Tip>
-        <span className="min-w-14 text-center text-sm tabular-nums">
-          {index + 1} / {count}
-        </span>
+        <SlideNumber index={index} count={count} go={go} jumping={jumping} setJumping={setJumping} />
         <Tip label="Next slide (→)">
           <Button variant="ghost" size="sm" disabled={index === count - 1} onClick={() => go(index + 1)}>
             Next
@@ -84,5 +85,90 @@ export function Header({ filename, notice, index, count, go, showThumbs, onToggl
         {menu}
       </div>
     </header>
+  )
+}
+
+/**
+ * The "3 / 8" counter. Clicking it (or Ctrl+G) turns it into a number field:
+ * Enter jumps to that slide (clamped to the deck), Escape or leaving the field cancels.
+ */
+function SlideNumber({ index, count, go, jumping, setJumping }: Pick<Props, 'index' | 'count' | 'go' | 'jumping' | 'setJumping'>) {
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  // Focus goes back to the counter only when the field was closed from the keyboard.
+  const refocus = useRef(false)
+
+  useEffect(() => {
+    if (jumping) refocus.current = false
+    else if (refocus.current) {
+      refocus.current = false
+      buttonRef.current?.focus()
+    }
+  }, [jumping])
+
+  const close = (fromKeyboard: boolean) => {
+    // A blur that follows Enter or Escape (the field is removed) must not undo the refocus.
+    if (fromKeyboard) refocus.current = true
+    setJumping(false)
+  }
+
+  if (!jumping) {
+    return (
+      <Tip label="Go to slide (Ctrl+G)">
+        <Button
+          ref={buttonRef}
+          variant="ghost"
+          size="sm"
+          className="min-w-14 tabular-nums font-normal"
+          aria-label={`Go to slide, now ${index + 1} of ${count}`}
+          onClick={() => setJumping(true)}
+        >
+          {index + 1} / {count}
+        </Button>
+      </Tip>
+    )
+  }
+  return (
+    <SlideNumberField
+      index={index}
+      count={count}
+      onDone={(n) => {
+        if (n !== null) go(Math.max(1, Math.min(count, n)) - 1)
+        close(true)
+      }}
+      onBlur={() => close(false)}
+    />
+  )
+}
+
+/** The number field: starts with the current slide number, selected, so typing replaces it. */
+function SlideNumberField({ index, count, onDone, onBlur }: { index: number; count: number; onDone: (n: number | null) => void; onBlur: () => void }) {
+  const [value, setValue] = useState(String(index + 1))
+  return (
+    <span className="flex items-center gap-1 text-sm tabular-nums">
+      <input
+        type="text"
+        inputMode="numeric"
+        autoComplete="off"
+        autoFocus
+        aria-label={`Slide number, 1 to ${count}`}
+        className="h-7 w-12 rounded-md border border-input bg-transparent px-1.5 text-center outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+        value={value}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setValue(e.target.value.replace(/[^0-9]/g, ''))}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            const n = parseInt(value, 10)
+            onDone(Number.isFinite(n) ? n : null)
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            onDone(null)
+          }
+        }}
+        onBlur={onBlur}
+      />
+      <span aria-hidden="true">/ {count}</span>
+    </span>
   )
 }
