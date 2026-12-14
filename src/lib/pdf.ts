@@ -17,10 +17,19 @@ export interface PdfPage {
   transition: null
   /** PDF pages are never hidden (PowerPoint slides can be). */
   hidden: false
-  /** Visible text in reading order, one entry per line (for search and copy). */
-  lines: string[]
-  /** The pdf.js page proxy used by the renderer. */
+  /**
+   * Visible text in reading order, one entry per line (for search and copy). Null until
+   * read: opening a PDF reads no text, readPdfText() does when it is first needed.
+   */
+  lines: string[] | null
+  /** The pdf.js page proxy used by the renderer. Unusable once the document is disposed. */
   page: any
+}
+
+/** An open PDF: its pages as slides, and dispose(), which frees the document and its worker. */
+export interface PdfDocument {
+  slides: Slide[]
+  dispose: () => void
 }
 
 export const isPdfPage = (slide: unknown): slide is PdfPage => (slide as PdfPage | undefined)?.kind === 'pdf'
@@ -41,6 +50,27 @@ export class PdfCancelled extends Error {
 }
 
 const dataUrl = (name: string) => new URL(`./pdfjs/${name}/`, window.location.href).href
+
+let wasmAllowed: boolean | undefined
+/**
+ * True when this page may compile WebAssembly. An extension page whose CSP lacks
+ * 'wasm-unsafe-eval' may not; pdf.js's worker runs under the same policy. pdf.js then
+ * decodes JPEG 2000, JBIG2 and CCITT images with the JavaScript copies of its decoders
+ * (public/pdfjs/wasm/*_nowasm_fallback.js). Telling it up front skips a fetch and a
+ * failed compile per decoder, and the console warnings they cause.
+ */
+function canCompileWasm(): boolean {
+  if (wasmAllowed === undefined) {
+    try {
+      // The smallest valid module: the magic number and version 1.
+      new WebAssembly.Module(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]))
+      wasmAllowed = true
+    } catch {
+      wasmAllowed = false
+    }
+  }
+  return wasmAllowed
+}
 
 async function loadLibrary() {
   const pdfjs = await import('pdfjs-dist')
@@ -68,6 +98,39 @@ async function pageLines(page: any): Promise<string[]> {
   return lines
 }
 
+// Pages whose text is being read, so concurrent callers share one request per page.
+const reading = new WeakMap<PdfPage, Promise<void>>()
+
+/** Pages read at the same time; pdf.js answers them from one worker anyway. */
+const READ_AHEAD = 4
+
+/**
+ * Reads the text of the given pages, once per page; afterwards their `lines` are set.
+ * A page whose text cannot be read gets no lines rather than failing the rest.
+ * `onProgress(done, total)` follows the pages still to read.
+ */
+export async function readPdfText(pages: PdfPage[], onProgress?: (done: number, total: number) => void): Promise<void> {
+  const todo = pages.filter((p) => !p.lines)
+  let done = 0
+  const readOne = (p: PdfPage) => {
+    let promise = reading.get(p)
+    if (!promise) {
+      promise = pageLines(p.page).then(
+        (lines) => { p.lines = lines },
+        (err) => {
+          console.warn('[Opendeck] Could not read the text of a PDF page:', err)
+          p.lines = []
+        },
+      )
+      reading.set(p, promise)
+    }
+    return promise.then(() => onProgress?.(++done, todo.length))
+  }
+  for (let i = 0; i < todo.length; i += READ_AHEAD) {
+    await Promise.all(todo.slice(i, i + READ_AHEAD).map(readOne))
+  }
+}
+
 /**
  * Opens a PDF and returns one slide-like object per page.
  * `askPassword(wrong)` is called for protected files; return null to cancel.
@@ -76,7 +139,7 @@ export async function loadPdf(
   bytes: ArrayBuffer,
   onProgress?: (message: string) => void,
   askPassword: (wrong: boolean) => Promise<string | null> = async () => null,
-): Promise<Slide[]> {
+): Promise<PdfDocument> {
   onProgress?.('Loading the PDF reader…')
   const pdfjs = await loadLibrary()
 
@@ -88,6 +151,7 @@ export async function loadPdf(
     cMapPacked: true,
     standardFontDataUrl: dataUrl('standard_fonts'),
     wasmUrl: dataUrl('wasm'),
+    useWasm: canCompileWasm(),
     iccUrl: dataUrl('iccs'),
   })
   let cancelled = false
@@ -109,26 +173,41 @@ export async function loadPdf(
     throw err
   }
 
-  const pages: PdfPage[] = []
-  for (let n = 1; n <= doc.numPages; n++) {
-    onProgress?.(`Reading page ${n} of ${doc.numPages}…`)
-    const page = await doc.getPage(n)
-    const view = page.getViewport({ scale: 1 })
-    pages.push({
-      kind: 'pdf',
-      width: view.width,
-      height: view.height,
-      shapes: [],
-      notes: '',
-      animation: null,
-      transition: null,
-      hidden: false,
-      lines: await pageLines(page),
-      page,
-    })
+  let disposed = false
+  const dispose = () => {
+    if (disposed) return
+    disposed = true
+    // Ends the document's worker; pending pdf.js requests reject, and their callers
+    // (renders, text layers, text reading) are expected to be finished or aborted.
+    void task.destroy().catch(() => undefined)
   }
-  if (!pages.length) throw new Error('This PDF has no pages.')
-  return pages as unknown as Slide[]
+
+  try {
+    // Only the page sizes are read here; text is read when search, copy or export needs it.
+    const pages: PdfPage[] = []
+    for (let n = 1; n <= doc.numPages; n++) {
+      onProgress?.(`Reading page ${n} of ${doc.numPages}…`)
+      const page = await doc.getPage(n)
+      const view = page.getViewport({ scale: 1 })
+      pages.push({
+        kind: 'pdf',
+        width: view.width,
+        height: view.height,
+        shapes: [],
+        notes: '',
+        animation: null,
+        transition: null,
+        hidden: false,
+        lines: null,
+        page,
+      })
+    }
+    if (!pages.length) throw new Error('This PDF has no pages.')
+    return { slides: pages as unknown as Slide[], dispose }
+  } catch (err) {
+    dispose()
+    throw err
+  }
 }
 
 /**
@@ -142,11 +221,16 @@ export async function renderPdfTextLayer(page: any, container: HTMLElement, scal
   container.style.setProperty('--total-scale-factor', String(scale))
   container.style.setProperty('--scale-round-x', '1px')
   container.style.setProperty('--scale-round-y', '1px')
-  const layer = new pdfjs.TextLayer({
-    textContentSource: page.streamTextContent(),
-    container,
-    viewport: page.getViewport({ scale }),
-  })
+  let layer: any
+  try {
+    layer = new pdfjs.TextLayer({
+      textContentSource: page.streamTextContent(),
+      container,
+      viewport: page.getViewport({ scale }),
+    })
+  } catch {
+    return () => undefined // the document was disposed while the library loaded
+  }
   await layer.render().catch(() => undefined) // a cancelled layer rejects; nothing to show then
   return () => layer.cancel()
 }

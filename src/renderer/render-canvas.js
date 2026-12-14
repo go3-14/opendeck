@@ -10,7 +10,7 @@
 import { drawFallbackBadge } from './fallback-notice.js';
 import { drawChart } from './render-chart.js';
 import { wrapContext } from './dark.js';
-import { drawPdfOffscreen } from './render-pdf.js';
+import { drawPdfOffscreen, fitDpr } from './render-pdf.js';
 
 const LINE_HEIGHT = 1.2; // line box = font size × 1.2 (typical for Calibri/Arial)
 const DESCENT = 0.25; // baseline sits this many em above the line box bottom
@@ -42,32 +42,110 @@ function fillStyleFor(ctx, fill, x, y, w, h) {
   return grd;
 }
 
+const naturalSize = (img) => [img.naturalWidth ?? img.width, img.naturalHeight ?? img.height];
+
 // ─── Images ───────────────────────────────────────────────────────────────────
 //
 // Images are decoded *before* a slide is drawn (see preloadSlideImages), so the
 // draw phase is fully synchronous and a slide can be painted in one step.
 
-const IMAGE_CACHE_LIMIT = 128; // decoded images kept; oldest are dropped (and re-decoded on demand)
-const IMAGE_TIMEOUT_MS = 30000; // never hang a render on a broken image
+// Memory budgets. Decoded pictures cost 4 bytes per pixel, so the image cache is limited
+// by bytes rather than by count (a deck of large photos would otherwise hold gigabytes),
+// and finished slides by pixels. A picture or slide that is being drawn is never dropped,
+// so a single slide may exceed the budget while it is drawn.
+const limits = {
+  imageBytes: 512 * 1024 * 1024, // decoded pictures kept; the least recently used go first
+  imagePixels: 100e6, // a bigger picture is decoded at a reduced size
+  imageTimeoutMs: 30000, // never hang a render on a broken image
+  renderPixels: 72e6, // finished slides kept (about eight full-screen slides on a 2× display)
+};
 
-// loadBlob function → { promise, img } ; insertion order doubles as LRU order
+// loadBlob function → { key, promise, img, retry, bytes, pins }; insertion order doubles as LRU order
 const imageCache = new Map();
+let imageBytes = 0;
+
+/** Frees a decoded picture once nothing needs it any more. */
+function release(entry) {
+  if (entry.pins > 0 || imageCache.get(entry.key) === entry) return;
+  entry.img?.close?.(); // ImageBitmap: free the pixels now rather than at garbage collection
+  entry.img = null;
+}
+
+function dropImage(entry) {
+  if (imageCache.get(entry.key) !== entry) return;
+  imageCache.delete(entry.key);
+  imageBytes -= entry.bytes;
+  release(entry);
+}
+
+/** Drops the least recently used pictures, other than those being drawn, until under budget. */
+function trimImages() {
+  for (const entry of [...imageCache.values()]) {
+    if (imageBytes <= limits.imageBytes) break;
+    if (entry.pins === 0 && entry.bytes > 0) dropImage(entry);
+  }
+}
 
 function touch(loadBlob, entry) {
   imageCache.delete(loadBlob);
   imageCache.set(loadBlob, entry);
-  while (imageCache.size > IMAGE_CACHE_LIMIT) {
-    imageCache.delete(imageCache.keys().next().value);
-  }
 }
 
-/** Decodes a Blob, preferring createImageBitmap (off the main thread). */
+/** Pixel size from an image file's header, or null if the format is not recognised. */
+async function imageDimensions(blob) {
+  const b = new Uint8Array(await blob.slice(0, 512 * 1024).arrayBuffer());
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const ascii = (at, n) => String.fromCharCode(...b.subarray(at, at + n));
+  if (b.length >= 24 && b[0] === 0x89 && ascii(1, 3) === 'PNG') return [v.getUint32(16), v.getUint32(20)];
+  if (b.length >= 10 && ascii(0, 3) === 'GIF') return [v.getUint16(6, true), v.getUint16(8, true)];
+  if (b.length >= 26 && ascii(0, 2) === 'BM') return [Math.abs(v.getInt32(18, true)), Math.abs(v.getInt32(22, true))];
+  if (b.length >= 30 && ascii(0, 4) === 'RIFF' && ascii(8, 4) === 'WEBP') {
+    const chunk = ascii(12, 4);
+    if (chunk === 'VP8 ') return [v.getUint16(26, true) & 0x3fff, v.getUint16(28, true) & 0x3fff];
+    if (chunk === 'VP8L') return [1 + (((b[22] & 0x3f) << 8) | b[21]), 1 + (((b[24] & 0xf) << 10) | (b[23] << 2) | ((b[22] & 0xc0) >> 6))];
+    if (chunk === 'VP8X') return [1 + (b[24] | (b[25] << 8) | (b[26] << 16)), 1 + (b[27] | (b[28] << 8) | (b[29] << 16))];
+    return null;
+  }
+  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
+    // JPEG: walk the segments to the start-of-frame marker.
+    let at = 2;
+    while (at + 9 < b.length) {
+      if (b[at] !== 0xff) return null;
+      const marker = b[at + 1];
+      if (marker === 0xff) { at++; continue; }
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        return [v.getUint16(at + 7), v.getUint16(at + 5)];
+      }
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { at += 2; continue; }
+      at += 2 + v.getUint16(at + 2);
+    }
+  }
+  return null;
+}
+
+/** Size [w, h] that keeps a w×h picture's aspect ratio within `limits.imagePixels`, or null if it fits. */
+function reducedSize(w, h) {
+  if (!(w > 0 && h > 0) || w * h <= limits.imagePixels) return null;
+  const k = Math.sqrt(limits.imagePixels / (w * h));
+  return [Math.max(1, Math.floor(w * k)), Math.max(1, Math.floor(h * k))];
+}
+
+/**
+ * Decodes a Blob, preferring createImageBitmap (off the main thread). A picture larger
+ * than `limits.imagePixels` (size read from its header) is decoded straight to a reduced
+ * size with the same aspect ratio; crops are fractions, so they still draw correctly.
+ */
 async function decodeBlob(blob) {
+  const size = await imageDimensions(blob).catch(() => null);
+  const reduced = size && reducedSize(size[0], size[1]);
   if (typeof createImageBitmap === 'function' && blob.type !== 'image/svg+xml') {
     try {
-      return await createImageBitmap(blob);
-    } catch {
-      // fall through to <img>, which handles more formats
+      if (!reduced) return await createImageBitmap(blob);
+      return await createImageBitmap(blob, { resizeWidth: reduced[0], resizeHeight: reduced[1], resizeQuality: 'high' });
+    } catch (err) {
+      // An <img> would decode an oversized picture at full size: give up instead.
+      if (reduced) throw new Error(`picture too large to decode (${size[0]}×${size[1]} pixels): ${err}`);
+      // otherwise fall through to <img>, which handles more formats
     }
   }
   const url = URL.createObjectURL(blob);
@@ -75,40 +153,79 @@ async function decodeBlob(blob) {
     const img = new Image();
     img.src = url;
     await img.decode();
+    // Size unknown until decoded (no recognised header): reduce it now if it is too large.
+    const late = typeof createImageBitmap === 'function' && reducedSize(img.naturalWidth, img.naturalHeight);
+    if (late) return await createImageBitmap(img, { resizeWidth: late[0], resizeHeight: late[1], resizeQuality: 'high' });
     return img;
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-/** Decodes the image behind a lazy media loader. Resolves to null on failure. */
-export function loadImage(loadBlob) {
-  if (!loadBlob) return Promise.resolve(null);
+/**
+ * The cache entry for a lazy media loader, starting the decode if needed.
+ * `entry.promise` resolves to the image, or to null on failure; `entry.retry` is then
+ * true if the failure may be temporary (it timed out), and such entries are dropped so
+ * the next render tries again. Any other failure is kept: unzip.js keeps a failed read's
+ * rejected promise, and undecodable bytes stay undecodable, so retrying cannot help.
+ */
+function imageEntry(loadBlob) {
   const cached = imageCache.get(loadBlob);
   if (cached) {
     touch(loadBlob, cached);
-    return cached.promise;
+    return cached;
   }
 
-  const entry = { img: null, promise: null };
-  const timeout = new Promise((_, reject) =>
-    setTimeout(() => reject(new Error(`timed out after ${IMAGE_TIMEOUT_MS / 1000}s`)), IMAGE_TIMEOUT_MS));
-  entry.promise = Promise.race([loadBlob().then(decodeBlob), timeout])
+  const entry = { key: loadBlob, img: null, retry: false, promise: null, bytes: 0, pins: 0 };
+  let timer;
+  let timedOut = false;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      reject(new Error(`timed out after ${limits.imageTimeoutMs / 1000}s`));
+    }, limits.imageTimeoutMs);
+  });
+  const decode = Promise.resolve().then(loadBlob).then(decodeBlob);
+  decode.then((img) => { if (timedOut) img?.close?.(); }, () => {}); // a late picture nobody will draw
+  entry.promise = Promise.race([decode, timeout])
     .then((img) => {
       entry.img = img;
-      return img;
+      if (imageCache.get(loadBlob) === entry) {
+        const [w, h] = naturalSize(img);
+        entry.bytes = Math.max(1, w * h * 4);
+        imageBytes += entry.bytes;
+        trimImages();
+      } else {
+        release(entry); // dropped (cleared) while it was decoding
+      }
+      return entry.img;
     })
     .catch((err) => {
       console.warn('[Opendeck] Image failed to load:', err);
+      entry.retry = timedOut;
+      if (entry.retry) dropImage(entry);
       return null;
-    });
+    })
+    .finally(() => clearTimeout(timer));
   touch(loadBlob, entry);
-  return entry.promise;
+  return entry;
 }
 
-/** The already-decoded image for a loader, or null (not loaded or failed). */
+/** Decodes the image behind a lazy media loader. Resolves to null on failure. */
+export function loadImage(loadBlob) {
+  return loadBlob ? imageEntry(loadBlob).promise : Promise.resolve(null);
+}
+
+// The images of the slide being drawn, decoded for that draw (loader → image or null).
+// Set only for the duration of one (synchronous) slide draw, so a picture that another
+// render evicted from the cache meanwhile is still drawn.
+let imagesNow = null;
+
+/** The decoded image for a loader, or null (not loaded or failed). */
 function loadedImage(loadBlob) {
-  return (loadBlob && imageCache.get(loadBlob)?.img) || null;
+  if (!loadBlob) return null;
+  if (imagesNow?.has(loadBlob)) return imagesNow.get(loadBlob);
+  return imageCache.get(loadBlob)?.img || null;
 }
 
 /** Every image loader a slide needs: background, shapes, fills, group children. */
@@ -130,7 +247,34 @@ export async function preloadSlideImages(slide) {
   await Promise.all(collectImageLoaders(slide).map(loadImage));
 }
 
-const naturalSize = (img) => [img.naturalWidth ?? img.width, img.naturalHeight ?? img.height];
+/**
+ * Decodes every image of a slide for one draw and keeps them from being evicted until
+ * `done()` is called. `final` is false if a failure may be temporary, in which case the
+ * drawn slide must not be cached.
+ */
+async function slideImages(slide) {
+  const entries = collectImageLoaders(slide).map(imageEntry);
+  for (const e of entries) e.pins++;
+  const done = () => {
+    for (const e of entries) {
+      e.pins--;
+      release(e);
+    }
+    trimImages();
+  };
+  try {
+    await Promise.all(entries.map((e) => e.promise));
+  } catch (err) {
+    done();
+    throw err;
+  }
+  return {
+    images: new Map(entries.map((e) => [e.key, e.img])),
+    final: entries.every((e) => e.img || !e.retry),
+    done,
+  };
+}
+
 
 /** Draws an image into (x, y, w, h), optionally cropping with fractions {l,t,r,b}. */
 function blit(ctx, img, crop, x, y, w, h) {
@@ -432,6 +576,43 @@ function formatAutoNumber(n, type) {
   return `${body}.`;
 }
 
+// Chinese and Japanese text: ideographs, kana and full-width punctuation.
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\u30fc\uff00-\uffef]/u;
+// Line-breaking rules (kinsoku): characters that may not start a line…
+const NO_START = /^[)\]}>,.:;!?%、。，．：；！？）］｝〉》」』】〕〗〙〟’”｣､・ーゝゞヽヾ々〻ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶㇰ-ㇿ‐゠–〜～…‥]/u;
+// …and characters that may not end one.
+const NO_END = /[([{<（［｛〈《「『【〔〖〘〝‘“｢]$/u;
+
+const segmenter = (granularity) => (typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('ja', { granularity }) : null);
+const wordSegmenter = segmenter('word');
+const graphemeSegmenter = segmenter('grapheme');
+
+function graphemes(str) {
+  return graphemeSegmenter ? Array.from(graphemeSegmenter.segment(str), (s) => s.segment) : Array.from(str);
+}
+
+/**
+ * Offsets in a Chinese/Japanese paragraph's text where a line may break without a space:
+ * word boundaries next to a CJK character, unless the next character is closing punctuation
+ * (or the previous one opening punctuation). Latin words inside the paragraph stay whole.
+ */
+function cjkBreaks(str) {
+  const bounds = wordSegmenter
+    ? Array.from(wordSegmenter.segment(str), (s) => s.index)
+    : Array.from(str).reduce((acc, ch) => (acc.push(acc[acc.length - 1] + ch.length), acc), [0]);
+  const breaks = new Set();
+  for (const i of bounds) {
+    if (i <= 0 || i >= str.length) continue;
+    const before = graphemes(str.slice(Math.max(0, i - 2), i)).pop();
+    const after = String.fromCodePoint(str.codePointAt(i));
+    if (/\s/.test(before) || /\s/.test(after)) continue;
+    if (!CJK.test(before) && !CJK.test(after)) continue;
+    if (NO_START.test(after) || NO_END.test(before)) continue;
+    breaks.add(i);
+  }
+  return breaks;
+}
+
 /**
  * Lays out the paragraphs of a text block.
  * Returns lines positioned relative to the top of the text area.
@@ -467,23 +648,51 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
     }
 
     // Tokenize runs into words / spaces / forced breaks.
+    // Chinese and Japanese have no spaces: such paragraphs also break between words
+    // (Intl.Segmenter), and `glue` marks a token that may not start a line.
+    const cjk = p.runs.some((r) => CJK.test(r.text));
+    const breaks = cjk ? cjkBreaks(p.runs.map((r) => r.text).join('')) : null;
     const tokens = [];
+    let offset = 0; // position of the current run in the paragraph text
     for (const run of p.runs) {
       const scripted = run.baseline !== 0;
       const sizePx = run.size * fontScale * K * (scripted ? SCRIPT_SCALE : 1);
       const font = fontString(sizePx, run.bold, run.italic, run.font);
       ctx.font = font;
+      const push = (str, space, glue) => tokens.push({
+        str, space, w: ctx.measureText(str).width, glue,
+        font, size: sizePx, color: run.color, underline: run.underline, strike: run.strike, link: run.link,
+        dy: scripted ? -run.baseline * run.size * fontScale * K : 0,
+      });
+      let at = offset;
       run.text.split('\n').forEach((part, i) => {
-        if (i > 0) tokens.push({ br: true, size: sizePx });
+        if (i > 0) {
+          tokens.push({ br: true, size: sizePx });
+          at += 1;
+        }
         for (const piece of part.split(/(\s+)/)) {
           if (!piece) continue;
-          tokens.push({
-            str: piece, space: /^\s+$/.test(piece), w: ctx.measureText(piece).width,
-            font, size: sizePx, color: run.color, underline: run.underline, strike: run.strike,
-            dy: scripted ? -run.baseline * run.size * fontScale * K : 0,
-          });
+          const space = /^\s+$/.test(piece);
+          if (!breaks || space) {
+            // A word continued from the previous run (formatting changed mid-word) is glued
+            // to it, so the line never breaks inside the word.
+            const prev = tokens[tokens.length - 1];
+            push(piece, space, !space && !!prev && !prev.br && !prev.space);
+          } else {
+            // Split the word at break opportunities; the first piece is glued to a
+            // preceding non-space token unless a break is allowed there.
+            let from = 0;
+            for (let k = 1; k <= piece.length; k++) {
+              if (k < piece.length && !breaks.has(at + k)) continue;
+              const start = at + from;
+              push(piece.slice(from, k), false, start > 0 && !breaks.has(start));
+              from = k;
+            }
+          }
+          at += piece.length;
         }
       });
+      offset += run.text.length;
     }
 
     const firstSize = (tokens.find((t) => !t.br) || { size: p.endSize * fontScale * K }).size;
@@ -497,7 +706,20 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
     const newLine = () => ({ tokens: [], w: 0, size: 0, hasWord: false });
     let cur = newLine();
     const availFor = (isFirst) => Math.max(1, innerW - (isFirst ? textStartFirst : marL));
-    for (const tok of tokens) {
+    const wraps = text.bodyPr.wrap !== false;
+    const breakLine = () => {
+      while (cur.tokens.length && cur.tokens[cur.tokens.length - 1].space) cur.w -= cur.tokens.pop().w;
+      paraLines.push(cur);
+      cur = newLine();
+    };
+    const add = (tok) => {
+      cur.tokens.push(tok);
+      cur.w += tok.w;
+      cur.hasWord = true;
+      cur.size = Math.max(cur.size, tok.size);
+    };
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
       if (tok.br) {
         cur.size = Math.max(cur.size, tok.size);
         paraLines.push(cur);
@@ -511,16 +733,70 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
         }
         continue;
       }
-      const wraps = text.bodyPr.wrap !== false;
-      if (wraps && cur.hasWord && cur.w + tok.w > availFor(paraLines.length === 0)) {
-        while (cur.tokens.length && cur.tokens[cur.tokens.length - 1].space) cur.w -= cur.tokens.pop().w;
-        paraLines.push(cur);
-        cur = newLine();
+      // A word and the tokens glued to it (the rest of a word split across runs, or in
+      // Chinese/Japanese text the pieces that may not start a line) move as one.
+      let end = i + 1;
+      let clusterW = tok.w;
+      while (end < tokens.length && tokens[end].glue && !tokens[end].br && !tokens[end].space) clusterW += tokens[end++].w;
+      if (wraps && cur.hasWord && cur.w + clusterW > availFor(paraLines.length === 0)) breakLine();
+      const cluster = tokens.slice(i, end);
+      i = end - 1;
+      if (!(cjk && wraps && clusterW > availFor(paraLines.length === 0))) {
+        cluster.forEach(add);
+        continue;
       }
-      cur.tokens.push(tok);
-      cur.w += tok.w;
-      cur.hasWord = true;
-      cur.size = Math.max(cur.size, tok.size);
+      // Wider than a whole line: split between characters. Closing punctuation that
+      // does not fit takes the character before it to the next line; if there is none,
+      // it hangs past the edge rather than start a line.
+      for (const t of cluster) {
+        ctx.font = t.font;
+        const emit = (gs) => {
+          if (!gs.length) return;
+          const str = gs.join('');
+          add({ ...t, str, w: ctx.measureText(str).width });
+        };
+        // The piece's width and where its trailing run of line-start punctuation begins are
+        // kept up to date as characters are added, so a long run of such punctuation (which
+        // can never be broken) costs linear, not quadratic, time. Adding a character adds
+        // its width plus the kerning with the previous one.
+        const width = (s) => ctx.measureText(s).width;
+        let piece = [];
+        let pieceW = 0;
+        let tail = 0; // piece[tail..] are all characters that may not start a line
+        const append = (g) => {
+          const prev = piece[piece.length - 1];
+          pieceW += prev === undefined ? width(g) : width(prev + g) - width(prev);
+          if (!NO_START.test(g)) tail = piece.length + 1;
+          piece.push(g);
+        };
+        const reset = (gs) => {
+          piece = [];
+          pieceW = 0;
+          tail = 0;
+          gs.forEach(append);
+        };
+        for (const g of graphemes(t.str)) {
+          const prev = piece[piece.length - 1];
+          const nextW = pieceW + (prev === undefined ? width(g) : width(prev + g) - width(prev));
+          const fits = cur.w + nextW <= availFor(paraLines.length === 0);
+          if (fits || (!piece.length && !cur.hasWord)) {
+            append(g);
+            continue;
+          }
+          // Break before g, or, if g may not start a line, before the character that
+          // precedes the run of such characters ending the piece.
+          let k = piece.length;
+          if (NO_START.test(g)) k = piece.length ? Math.max(0, tail - 1) : -1;
+          if (k > 0 || (k === 0 && cur.hasWord && !NO_START.test(piece[0] ?? g))) {
+            emit(piece.slice(0, k));
+            breakLine();
+            reset([...piece.slice(k), g]);
+          } else {
+            append(g);
+          }
+        }
+        emit(piece);
+      }
     }
     paraLines.push(cur);
 
@@ -537,6 +813,7 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
         avail: availFor(isFirst),
         align: p.align,
         last: li === paraLines.length - 1,
+        para: pi,
         bullet: isFirst && bulletLabel ? { label: bulletLabel, x: bulletX, def: p.bullet, run: p.runs[0], size: firstSize } : null,
       });
       y += box;
@@ -554,8 +831,20 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
 let textSink = null;
 let textLineId = 0;
 
-/** Draws a text block inside the box (x, y, w, h) in current-transform pixels. */
-function drawTextBlock(ctx, text, x, y, w, h, K) {
+/** Height (current-transform pixels) a text block needs in a box `w` wide, insets included. */
+function textBlockHeight(ctx, text, w, K) {
+  if (!text?.paragraphs?.length || w <= 0) return 0;
+  const { l, t, r, b } = text.bodyPr;
+  const innerW = Math.max(1, w - (l + r) * K);
+  return layoutText(ctx, text, innerW, K, 1, 0).height + (t + b) * K;
+}
+
+/**
+ * Draws a text block inside the box (x, y, w, h) in current-transform pixels.
+ * Paragraphs whose index is in `hiddenParas` (a build step not yet played) keep their
+ * place in the layout but are not painted, so revealing them never moves the others.
+ */
+function drawTextBlock(ctx, text, x, y, w, h, K, hiddenParas = null) {
   if (!text?.paragraphs?.length || w <= 0) return;
   const { l, t, r, b, anchor, autofit, fontScale: given, lnSpcReduction } = text.bodyPr;
   const innerW = Math.max(1, w - (l + r) * K);
@@ -581,8 +870,18 @@ function drawTextBlock(ctx, text, x, y, w, h, K) {
   ctx.save();
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
+  // Inside a flipped group the transform is a mirror image: flip the text back around the
+  // middle of its box, so it stays readable (a vertical flip then shows it upside down,
+  // as PowerPoint does).
+  const m = ctx.getTransform();
+  if (m.a * m.d - m.b * m.c < 0) {
+    ctx.translate(x + w / 2, 0);
+    ctx.scale(-1, 1);
+    ctx.translate(-(x + w / 2), 0);
+  }
 
   for (const line of layout.lines) {
+    if (hiddenParas?.has(line.para)) continue;
     const base = top + line.baseline;
     const lineId = textLineId++;
 
@@ -613,10 +912,12 @@ function drawTextBlock(ctx, text, x, y, w, h, K) {
         ctx.fillText(tok.str, cx, base + tok.dy);
         if (textSink) {
           const m = ctx.getTransform();
-          textSink.push({
+          const box = {
             str: tok.str, x: cx, y: base + tok.dy, w: tok.w, size: tok.size, font: tok.font,
             m: [m.a, m.b, m.c, m.d, m.e, m.f], line: lineId, sp: false,
-          });
+          };
+          if (tok.link) box.link = tok.link; // a safe URL (parse-slide.js), made clickable by the text layer
+          textSink.push(box);
         }
         if (tok.underline || tok.strike) {
           ctx.strokeStyle = tok.color;
@@ -678,7 +979,7 @@ function drawShape(ctx, s, K) {
   if (s.line) strokeLine(ctx, s.line, path.points, K);
   ctx.restore();
 
-  if (s.text) drawTextBlock(ctx, s.text, -w / 2, -h / 2, w, h, K);
+  if (s.text) drawTextBlock(ctx, s.text, -w / 2, -h / 2, w, h, K, s.id != null ? hiddenNow?.paras.get(s.id) : null);
   ctx.restore();
 }
 
@@ -716,6 +1017,23 @@ function drawTable(ctx, s, K) {
   const colW = colWidths.map((cw) => cw * colScale * K);
   const rowH = rows.map((r) => r.h * K);
   const sum = (arr, from, count) => arr.slice(from, from + count).reduce((a, b) => a + b, 0);
+
+  // Like PowerPoint, a row grows to fit its text (the stored height is a minimum), which
+  // pushes the rows below it down. Cells spanning several rows grow the last row they cover.
+  const spans = [];
+  rows.forEach((row, ri) => {
+    row.cells.forEach((cell, ci) => {
+      if (cell.hMerge || cell.vMerge) return;
+      const need = textBlockHeight(ctx, cell.text, sum(colW, ci, cell.gridSpan), K);
+      const span = Math.max(1, Math.min(cell.rowSpan || 1, rows.length - ri));
+      if (span === 1) rowH[ri] = Math.max(rowH[ri], need);
+      else spans.push({ ri, span, need });
+    });
+  });
+  for (const { ri, span, need } of spans) {
+    const have = sum(rowH, ri, span);
+    if (need > have) rowH[ri + span - 1] += need - have;
+  }
 
   let rowY = s.y * K;
   rows.forEach((row, ri) => {
@@ -770,13 +1088,13 @@ function drawGroup(ctx, s, K) {
   ctx.restore();
 }
 
-// Ids of animated shapes that are hidden in the build step being drawn.
-// Set only for the duration of one (synchronous) slide draw.
+// What the build step being drawn hides (see hiddenFor). Set only for the duration of
+// one (synchronous) slide draw.
 let hiddenNow = null;
 
 function drawShapeDispatch(ctx, s, K) {
   if (!s) return;
-  if (s.id != null && hiddenNow?.has(s.id)) return;
+  if (s.id != null && hiddenNow?.shapes.has(s.id)) return;
   try {
     switch (s.type) {
       case 'shape': drawShape(ctx, s, K); break;
@@ -795,6 +1113,35 @@ function drawShapeDispatch(ctx, s, K) {
   }
 }
 
+/**
+ * Drawn instead of a slide the loader could not read (`slide.error`, set by
+ * lib/pptx.ts), so one broken slide shows as such while the rest of the deck works.
+ */
+function drawErrorPlaceholder(ctx, w, h, message) {
+  const m = Math.min(w, h);
+  const inset = m * 0.05;
+  ctx.save();
+  ctx.fillStyle = '#f4f4f5';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = '#a1a1aa';
+  ctx.lineWidth = Math.max(1, m * 0.004);
+  ctx.setLineDash([m * 0.02, m * 0.012]);
+  ctx.strokeRect(inset, inset, w - 2 * inset, h - 2 * inset);
+  ctx.setLineDash([]);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#52525b';
+  ctx.font = `600 ${m * 0.065}px Inter, system-ui, sans-serif`;
+  ctx.fillText('This slide could not be displayed', w / 2, h / 2 - m * 0.04, w - 4 * inset);
+  if (message) {
+    const detail = message.length > 120 ? `${message.slice(0, 117)}…` : message;
+    ctx.fillStyle = '#71717a';
+    ctx.font = `${m * 0.035}px Inter, system-ui, sans-serif`;
+    ctx.fillText(detail, w / 2, h / 2 + m * 0.05, w - 4 * inset);
+  }
+  ctx.restore();
+}
+
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 /** Number of clicks needed to play all of a slide's builds (0 = not animated). */
@@ -803,44 +1150,99 @@ export function animationStepCount(slide) {
 }
 
 /**
- * Ids of the shapes hidden after `step` clicks (0 = slide just appeared).
- * `step` undefined means "no animation": everything is shown, like a static view.
+ * What is hidden after `step` clicks (0 = slide just appeared): `shapes`, the ids of
+ * hidden shapes, and `paras`, shape id → indexes of its hidden paragraphs (builds by
+ * paragraph). `step` undefined means "no animation": everything is shown, as in a
+ * static view, print, export and thumbnails.
  */
-function hiddenIdsFor(slide, step) {
+function hiddenFor(slide, step) {
   const anim = slide.animation;
   if (!anim || step === undefined) return null;
-  const hidden = new Set(anim.initialHidden);
-  for (const effects of anim.clickSteps.slice(0, step)) {
-    for (const { id, show } of effects) {
-      if (show) hidden.delete(id);
-      else hidden.add(id);
+  const shapes = new Set();
+  const paras = new Map();
+  const set = ({ id, para }, hide) => {
+    if (para === undefined) {
+      if (hide) shapes.add(id);
+      else shapes.delete(id);
+      return;
     }
+    let ofShape = paras.get(id);
+    if (!ofShape) paras.set(id, (ofShape = new Set()));
+    if (hide) ofShape.add(para);
+    else ofShape.delete(para);
+  };
+  for (const target of anim.initialHidden) set(target, true);
+  for (const effects of anim.clickSteps.slice(0, step)) {
+    for (const effect of effects) set(effect, !effect.show);
   }
-  return hidden;
+  return { shapes, paras };
 }
 
-const RENDER_CACHE_LIMIT = 8;
 const renderCache = new Map(); // key → finished off-screen canvas (insertion order = LRU)
+let renderPixels = 0;
 const slideIds = new WeakMap();
 let nextSlideId = 1;
+
+const canvasPixels = (c) => c.width * c.height;
+
+function dropRender(key) {
+  const off = renderCache.get(key);
+  renderCache.delete(key);
+  renderPixels -= canvasPixels(off);
+  off.width = 0; // free the backing store now
+  off.height = 0;
+}
+
+/** Keeps a finished slide, dropping the least recently used others to stay within budget. */
+function keepRender(key, off) {
+  if (renderCache.has(key)) dropRender(key);
+  renderCache.set(key, off);
+  renderPixels += canvasPixels(off);
+  for (const k of [...renderCache.keys()]) {
+    if (renderPixels <= limits.renderPixels || k === key) break;
+    dropRender(k);
+  }
+}
+
+/**
+ * Empties the image and render caches and frees their pictures (pictures a render in
+ * progress still needs are freed when it finishes). Call when another file is opened.
+ */
+export function clearCaches() {
+  for (const entry of [...imageCache.values()]) dropImage(entry);
+  for (const key of [...renderCache.keys()]) dropRender(key);
+}
+
+/**
+ * Changes the limits: `imageBytes` (decoded pictures), `imagePixels` (largest picture
+ * decoded at full size), `renderPixels` (finished slides) and `imageTimeoutMs` (how long
+ * a picture may take to load). Applies from now on.
+ */
+export function configureCaches(next) {
+  for (const k of Object.keys(limits)) if (Number.isFinite(next?.[k]) && next[k] > 0) limits[k] = next[k];
+  trimImages();
+}
+
+/** What the caches hold now: decoded picture bytes and count, finished slide pixels and count. */
+export function cacheStats() {
+  return { imageBytes, images: imageCache.size, renderPixels, renders: renderCache.size };
+}
 
 function cacheKey(slide, scale, dpr, step, invert) {
   if (!slideIds.has(slide)) slideIds.set(slide, nextSlideId++);
   return `${slideIds.get(slide)}|${scale}|${dpr}|${step ?? 'all'}|${invert ? 'dark' : 'light'}`;
 }
 
-/** Draws a whole slide into a new off-screen canvas. Synchronous: images must be preloaded. */
-function drawSlideOffscreen(slide, scale, dpr, step, invert) {
-  const { width, height, background, shapes } = slide;
+/** Draws a whole slide into a new off-screen canvas. Synchronous: `images` holds its decoded pictures. */
+function drawSlideOffscreen(slide, scale, dpr, step, invert, images) {
+  const { width, height } = slide;
   const cssW = width * scale;
   const cssH = height * scale;
-  if (cssW > 32767 || cssH > 32767 || cssW * dpr > 268000000 || cssH * dpr > 268000000) {
-    throw new Error(`Slide canvas is too large: ${Math.round(cssW)}×${Math.round(cssH)}px`);
-  }
+  dpr = fitDpr(cssW, cssH, dpr); // an oversized slide is drawn at a lower resolution
 
   const off = document.createElement('canvas');
-  off.width = Math.round(cssW * dpr);
-  off.height = Math.round(cssH * dpr);
+  off.width = Math.max(1, Math.round(cssW * dpr));
+  off.height = Math.max(1, Math.round(cssH * dpr));
   const raw = off.getContext('2d');
   if (!raw) throw new Error('2D canvas context is unavailable');
   raw.scale(dpr, dpr); // all drawing below is in CSS pixels
@@ -848,23 +1250,30 @@ function drawSlideOffscreen(slide, scale, dpr, step, invert) {
 
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, cssW, cssH);
-  const bgStyle = fillStyleFor(ctx, background, 0, 0, cssW, cssH);
-  if (bgStyle) {
-    ctx.fillStyle = bgStyle;
-    ctx.fillRect(0, 0, cssW, cssH);
-  } else if (background?.type === 'image') {
-    const img = loadedImage(background.loadBlob);
-    if (img) blit(ctx, img, background.crop, 0, 0, cssW, cssH);
+  if (slide.error != null) {
+    drawErrorPlaceholder(ctx, cssW, cssH, slide.error);
+    off.textBoxes = [];
+    return off;
   }
-
-  hiddenNow = hiddenIdsFor(slide, step);
+  imagesNow = images;
+  hiddenNow = hiddenFor(slide, step);
   textSink = [];
   textLineId = 0;
   try {
+    const { background, shapes } = slide;
+    const bgStyle = fillStyleFor(ctx, background, 0, 0, cssW, cssH);
+    if (bgStyle) {
+      ctx.fillStyle = bgStyle;
+      ctx.fillRect(0, 0, cssW, cssH);
+    } else if (background?.type === 'image') {
+      const img = loadedImage(background.loadBlob);
+      if (img) blit(ctx, img, background.crop, 0, 0, cssW, cssH);
+    }
     for (const shape of shapes || []) drawShapeDispatch(ctx, shape, scale); // z-order = array order
     // The canvas was scaled by dpr: express the transforms in CSS pixels at this render scale.
     off.textBoxes = textSink.map((b) => ({ ...b, m: b.m.map((v) => v / dpr) }));
   } finally {
+    imagesNow = null;
     hiddenNow = null;
     textSink = null;
   }
@@ -918,18 +1327,21 @@ export async function renderSlide(
 
   if (!off) {
     if (signal?.aborted) return false;
+    let final = true;
     if (slideModel.kind === 'pdf') {
       off = await drawPdfOffscreen(slideModel, scale, dpr, invert, signal);
       if (!off) return false;
     } else {
-      await preloadSlideImages(slideModel);
-      if (signal?.aborted) return false;
-      off = drawSlideOffscreen(slideModel, scale, dpr, step, invert);
+      const decoded = await slideImages(slideModel);
+      try {
+        if (signal?.aborted) return false;
+        off = drawSlideOffscreen(slideModel, scale, dpr, step, invert, decoded.images);
+      } finally {
+        decoded.done();
+      }
+      final = decoded.final; // a picture that may load next time: do not keep this drawing
     }
-    if (key) {
-      renderCache.set(key, off);
-      while (renderCache.size > RENDER_CACHE_LIMIT) renderCache.delete(renderCache.keys().next().value);
-    }
+    if (key && final) keepRender(key, off);
   } else if (key) {
     renderCache.delete(key); // refresh LRU position
     renderCache.set(key, off);

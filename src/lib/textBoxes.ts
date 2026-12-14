@@ -15,4 +15,6 @@ export interface TextBox {
   line: number
   /** A space follows this word. */
   sp: boolean
+  /** The word is part of a hyperlink to this URL (only http, https and mailto; see parse-slide.js). */
+  link?: string
 }

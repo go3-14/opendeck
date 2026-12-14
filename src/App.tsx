@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react'
+import { PasswordDialog } from '@/components/PasswordDialog'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { DocumentView } from '@/components/viewer/DocumentView'
 import { FileInput } from '@/components/viewer/FileInput'
 import { StartScreen } from '@/components/viewer/StartScreen'
 import { useDocument } from '@/hooks/useDocument'
 import { useDragDrop } from '@/hooks/useDragDrop'
+import { useLaunchQueue } from '@/hooks/useLaunchQueue'
 import { useOpenFromUrl } from '@/hooks/useOpenFromUrl'
 import { useRecent } from '@/hooks/useRecent'
 
@@ -24,12 +26,14 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(() => new URLSearchParams(location.search).has('settings'))
   const fileInput = useRef<HTMLInputElement>(null)
   const dragging = useDragDrop(doc.openFile)
+  useLaunchQueue(doc.openFile)
 
   const chooseFile = () => fileInput.current?.click()
   const openSettings = () => setSettingsOpen(true)
   const shared = (
     <>
       <FileInput inputRef={fileInput} onFile={(file) => void doc.openFile(file)} />
+      <PasswordDialog request={doc.passwordRequest} />
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onClearRecent={recent.clear} />
     </>
   )
@@ -40,6 +44,7 @@ export default function App() {
         status={doc.status}
         message={doc.message}
         error={doc.error}
+        onDismissError={() => doc.setError(null)}
         dragging={dragging}
         recent={recent}
         onOpenRecent={(entry) => void doc.openRecent(entry)}

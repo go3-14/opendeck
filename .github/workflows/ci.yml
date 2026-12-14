@@ -18,6 +18,13 @@ jobs:
       - name: Install
         run: npm ci --no-audit --no-fund
 
+      # The runner image has no Chinese or Japanese fonts, so the CJK visual baseline
+      # (cjk-01) would show empty boxes instead of glyphs.
+      - name: Install CJK fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+
       - name: Build the extension (type-check + bundle)
         run: npm run build
 
@@ -41,8 +48,20 @@ jobs:
           path: tests/output
           if-no-files-found: ignore
 
+      # Branded Chrome cannot load unpacked extensions, so this test runs in the Chromium
+      # build that matches playwright-core. It runs headless, so no display is needed.
+      - name: Extension test in Chromium
+        run: |
+          npx playwright-core install chromium
+          CHROME_PATH="$(node -p "require('playwright-core').chromium.executablePath()")" npm run test:extension
+
       - name: Build the website
         run: npm run site:build
+
+      - name: Web app test in Chrome
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: npm run test:webapp
 
       - name: Package for the stores
         run: |

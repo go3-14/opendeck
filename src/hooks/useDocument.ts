@@ -3,7 +3,8 @@ import { isPdfFile, isPresentationFile, isSlideshowFile } from '@/lib/files'
 import { PdfCancelled, loadPdf, looksLikePdf } from '@/lib/pdf'
 import { prefetchAround } from '@/lib/prefetch'
 import { loadPptx, type Slide } from '@/lib/pptx'
-import { addRecent, loadRecent, type RecentEntry } from '@/lib/recent'
+import { addRecent, loadRecent, setRecentIndex, type RecentEntry } from '@/lib/recent'
+import { clearCaches } from '@/renderer/render-canvas.js'
 
 export type Status = 'empty' | 'loading' | 'ready'
 
@@ -12,10 +13,29 @@ export interface OpenOptions {
   ticket?: number
   /** Save the file to Recents (default true). */
   remember?: boolean
+  /** The slide to show first (0-based; default the first). */
+  startIndex?: number
 }
 
-const askPdfPassword = async (wrong: boolean) =>
-  window.prompt(wrong ? 'That password was not correct. Enter the password for this PDF:' : 'This PDF is protected. Enter its password:')
+/** How long the slide must stay put before it is saved as the place to resume from. */
+const SAVE_INDEX_DELAY = 500
+
+/**
+ * Points the page's URL at what is open, so a reload reopens it: the Recents entry,
+ * or, for a file too large to keep, a note that explains why it cannot be reopened.
+ */
+function replaceUrl(recentId: string | null) {
+  const query = recentId ? `?mode=recent&id=${encodeURIComponent(recentId)}` : '?mode=recent&reason=too-large'
+  history.replaceState(history.state, '', `${location.pathname}${query}`)
+}
+
+/** A protected PDF waiting for its password; PasswordDialog shows it. */
+export interface PasswordRequest {
+  /** True when the password given before was not correct. */
+  wrong: boolean
+  /** Gives the password, or null to cancel the open. */
+  answer: (password: string | null) => void
+}
 
 /**
  * The open document: loading it from bytes, a File or a recent entry, its slides,
@@ -33,11 +53,43 @@ export function useDocument(refreshRecent: () => void) {
   const [presenting, setPresenting] = useState(false)
   // Changes with every document shown; DocumentView is keyed by it, so per-document state starts fresh.
   const [docId, setDocId] = useState(0)
+  // The Recents entry of the open file, where the slide being viewed is saved (null if not kept).
+  const [recentId, setRecentId] = useState<string | null>(null)
+  // Frees the shown document's resources (a PDF's pdf.js document and worker); null if it has none.
+  const [release, setRelease] = useState<{ dispose: () => void } | null>(null)
+  // The release of the document being shown, as of the latest render.
+  const shownRelease = useRef(release)
+  shownRelease.current = release
+  // The password being asked for, while a protected PDF opens.
+  const [passwordRequest, setPasswordRequest] = useState<PasswordRequest | null>(null)
+  // The same request, set as soon as it is made (not at the next render), so a newer open can cancel it.
+  const askingPassword = useRef<PasswordRequest | null>(null)
+  /** Hides `request` if it is still the one shown (a newer open may have replaced it). */
+  const dropPasswordRequest = useCallback((request: PasswordRequest | null) => {
+    if (!request) return
+    if (askingPassword.current === request) askingPassword.current = null
+    setPasswordRequest((shown) => (shown === request ? null : shown))
+  }, [])
+
+  // The previous document is freed once a new one has replaced it on screen: by then
+  // everything that drew from it (main slide, thumbnails, slideshow, text layer) has
+  // been unmounted and its renders aborted. A failed or cancelled open keeps it.
+  // (The check also keeps StrictMode's trial unmount from freeing the shown document.)
+  useEffect(() => {
+    if (!release) return
+    return () => {
+      if (shownRelease.current !== release) release.dispose()
+    }
+  }, [release])
 
   // Every open takes a ticket; only the newest one may change what is shown, so an open
   // that started earlier and finishes later is dropped.
   const generation = useRef(0)
-  const begin = useCallback(() => ++generation.current, [])
+  const begin = useCallback(() => {
+    // A newer open replaces one still asking for its password: cancel that open.
+    askingPassword.current?.answer(null)
+    return ++generation.current
+  }, [])
   const isCurrent = useCallback((ticket: number) => ticket === generation.current, [])
   // Read in callbacks that outlive a render (a load that is still running).
   const slideCount = useRef(0)
@@ -55,37 +107,72 @@ export function useDocument(refreshRecent: () => void) {
     setError(text)
   }, [])
 
-  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true }: OpenOptions = {}) => {
+  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true, startIndex = 0 }: OpenOptions = {}) => {
     if (!isCurrent(ticket)) return
     setError(null)
     setStatus('loading')
     setMessage('Opening…')
     const progress = (text: string) => { if (isCurrent(ticket)) setMessage(text) }
+    // The dialog stays open while a password is checked; a wrong one asks again in it.
+    let asking: PasswordRequest | null = null // this open's latest request
+    const askPassword = (wrong: boolean) => new Promise<string | null>((resolve) => {
+      if (!isCurrent(ticket)) return resolve(null)
+      let answered = false
+      const request: PasswordRequest = {
+        wrong,
+        answer: (password) => {
+          if (answered) return
+          answered = true
+          if (password === null) dropPasswordRequest(request)
+          resolve(password)
+        },
+      }
+      asking = request
+      askingPassword.current = request
+      setPasswordRequest(request)
+    })
     try {
-      const loaded = isPdfFile(name) || looksLikePdf(bytes)
-        ? await loadPdf(bytes, progress, askPdfPassword)
-        : await loadPptx(bytes, progress)
-      if (!isCurrent(ticket)) return
+      const { slides: loaded, dispose } = isPdfFile(name) || looksLikePdf(bytes)
+        ? await loadPdf(bytes, progress, askPassword).finally(() => dropPasswordRequest(asking))
+        : { slides: await loadPptx(bytes, progress), dispose: null }
+      if (!isCurrent(ticket)) {
+        dispose?.() // a newer open replaced this one before it was shown
+        return
+      }
+      // The new file replaces the old one: free the old one's decoded pictures and
+      // finished slides now (only here, so a failed open keeps the shown file fast).
+      clearCaches()
       setSlides(loaded)
+      setRelease(dispose ? { dispose } : null)
       setOriginal({ bytes, name })
       setFilename(name)
-      setIndex(0)
+      setIndex(Math.max(0, Math.min(loaded.length - 1, Math.floor(startIndex) || 0)))
+      setRecentId(null)
       setDocId((id) => id + 1)
       setStatus('ready')
       // PowerPoint Show files (.ppsx) are meant to open straight into the slideshow.
       setPresenting(isSlideshowFile(name))
-      if (remember) void addRecent(name, bytes).then(refreshRecent).catch(() => undefined)
+      if (remember) {
+        void addRecent(name, bytes)
+          .then((id) => {
+            refreshRecent()
+            if (!isCurrent(ticket)) return
+            setRecentId(id)
+            replaceUrl(id)
+          })
+          .catch(() => undefined)
+      }
     } catch (err) {
       if (!isCurrent(ticket)) return
-      console.error('[Opendeck] Failed to open presentation:', err)
-      if (err instanceof PdfCancelled) {
+      if (err instanceof PdfCancelled) { // the password dialog was cancelled: not an error
         setStatus(slideCount.current ? 'ready' : 'empty')
         return
       }
+      console.error('[Opendeck] Failed to open presentation:', err)
       setError(`Could not open the file: ${err instanceof Error ? err.message : err}`)
       setStatus(slideCount.current ? 'ready' : 'empty')
     }
-  }, [begin, isCurrent, refreshRecent])
+  }, [begin, isCurrent, refreshRecent, dropPasswordRequest])
 
   const openFile = useCallback(
     async (file: File | undefined) => {
@@ -103,14 +190,14 @@ export function useDocument(refreshRecent: () => void) {
   const openRecent = useCallback(
     async (entry: RecentEntry) => {
       const ticket = begin()
-      const bytes = await loadRecent(entry.id)
+      const stored = await loadRecent(entry.id)
       if (!isCurrent(ticket)) return
-      if (!bytes) {
+      if (!stored) {
         setError(`"${entry.name}" is no longer stored. Please choose the file again.`)
         refreshRecent()
         return
       }
-      await openBytes(bytes, entry.name, { ticket })
+      await openBytes(stored.bytes, entry.name, { ticket, startIndex: stored.entry.lastIndex })
     },
     [begin, isCurrent, openBytes, refreshRecent],
   )
@@ -120,6 +207,14 @@ export function useDocument(refreshRecent: () => void) {
     [slides.length],
   )
 
+  // Remember the slide being viewed, once it has stayed put for a moment, so reopening
+  // the file (from Recents, or by reloading the page) returns to it.
+  useEffect(() => {
+    if (!recentId) return
+    const timer = setTimeout(() => void setRecentIndex(recentId, index).catch(() => undefined), SAVE_INDEX_DELAY)
+    return () => clearTimeout(timer)
+  }, [recentId, index])
+
   // Keep the neighbouring slides' images decoded so paging is instant.
   useEffect(() => {
     if (status === 'ready') prefetchAround(slides, index)
@@ -127,7 +222,7 @@ export function useDocument(refreshRecent: () => void) {
 
   return {
     status, message, error, setError, filename, slides, index, setIndex, go, original,
-    presenting, setPresenting, docId,
+    presenting, setPresenting, docId, passwordRequest,
     begin, isCurrent, startLoading, fail, openBytes, openFile, openRecent,
   }
 }

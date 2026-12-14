@@ -8,6 +8,9 @@ export function saveBlob(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 5000)
 }
 
+/** The file name without its extension, for naming exported files ("talk.pptx" → "talk"). */
+export const baseName = (filename: string): string => filename.replace(/\.[^.]+$/, '') || 'presentation'
+
 const OOXML = 'application/vnd.openxmlformats-officedocument.presentationml'
 const MIME: Record<string, string> = {
   pdf: 'application/pdf',

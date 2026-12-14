@@ -1,8 +1,10 @@
 // Plain-text views of slides: for search, copying text, and the outline.
 // Works on the slide model produced by the parser (shapes, tables, groups, charts).
+// A PDF page's text is read only when first needed: await loadText() before using
+// slideLines() and the functions built on it on a PDF.
 
 import type { Slide } from './pptx'
-import { isPdfPage } from './pdf'
+import { isPdfPage, readPdfText, type PdfPage } from './pdf'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Piece = { y: number; x: number; lines: string[] }
@@ -42,11 +44,28 @@ function collect(shapes: any[], out: Piece[]) {
 
 const cache = new WeakMap<Slide, string[]>()
 
-/** The visible text of a slide in reading order (top to bottom, then left to right). */
+/** True when the text of every slide is available (PowerPoint text always is; PDF text once loaded). */
+export const isTextLoaded = (slides: Slide[]): boolean => slides.every((s) => !isPdfPage(s) || s.lines !== null)
+
+/**
+ * Makes the text of every slide available to slideLines() and the functions built on it,
+ * reading PDF pages that have not been read yet. `onProgress(done, total)` counts those pages.
+ */
+export async function loadText(slides: Slide[], onProgress?: (done: number, total: number) => void): Promise<void> {
+  await readPdfText((slides as unknown[]).filter(isPdfPage) as PdfPage[], onProgress)
+}
+
+/**
+ * The visible text of a slide in reading order (top to bottom, then left to right).
+ * Throws for a PDF page whose text has not been loaded (see loadText).
+ */
 export function slideLines(slide: Slide): string[] {
   const cached = cache.get(slide)
   if (cached) return cached
-  if (isPdfPage(slide)) return slide.lines
+  if (isPdfPage(slide)) {
+    if (!slide.lines) throw new Error('The text of this PDF page has not been read yet')
+    return slide.lines
+  }
   const pieces: Piece[] = []
   collect(slide.shapes as any[], pieces)
   pieces.sort((a, b) => Math.round(a.y / 10) - Math.round(b.y / 10) || a.x - b.x)
@@ -67,6 +86,42 @@ export function outline(slides: Slide[], includeNotes = true): string {
       return parts.join('\n')
     })
     .join('\n\n')
+}
+
+/**
+ * Escapes text so Markdown shows it as written: inline markup characters, and
+ * a line start that would otherwise begin a heading, quote, list or rule.
+ */
+function mdEscape(line: string): string {
+  return line
+    .replace(/[\\`*_[\]<>|]/g, '\\$&')
+    .replace(/^(\s*)([#>+=~-])/, '$1\\$2')
+    .replace(/^(\s*\d+)([.)])/, '$1\\$2')
+}
+
+/**
+ * The document as Markdown: a `## Slide N: <title>` heading per visible slide (or
+ * `## Page N` for a PDF), its text, then its speaker notes under a "Notes" heading.
+ * Hidden slides are left out; the others keep their own numbers. The title is the
+ * first line in reading order, since the slide model does not mark title placeholders.
+ */
+export function toMarkdown(slides: Slide[], title: string): string {
+  const out = [`# ${mdEscape(title)}`]
+  slides.forEach((slide, i) => {
+    if (slide.hidden) return
+    const lines = slideLines(slide).map((l) => mdEscape(l.trim()).replace(/\t+/g, ' · '))
+    if (isPdfPage(slide)) {
+      out.push(`## Page ${i + 1}`)
+      if (lines.length) out.push(lines.join('\n\n'))
+      return
+    }
+    const [head, ...body] = lines
+    out.push(head ? `## Slide ${i + 1}: ${head}` : `## Slide ${i + 1}`)
+    if (body.length) out.push(body.map((l) => `- ${l}`).join('\n'))
+    const notes = (slide.notes || '').split('\n').map((l) => l.trim()).filter(Boolean)
+    if (notes.length) out.push('### Notes', notes.map(mdEscape).join('\n\n'))
+  })
+  return `${out.join('\n\n')}\n`
 }
 
 export interface SearchHit {

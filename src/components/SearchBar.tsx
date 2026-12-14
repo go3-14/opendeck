@@ -11,16 +11,25 @@ interface Props {
   /** Which hit is current (index into `hits`). */
   cursor: number
   onCursor: (i: number) => void
+  /**
+   * Moves to the next (1) or previous (-1) match (Enter, Shift+Enter, Prev, Next). Without
+   * it, those move a whole matching slide at a time.
+   */
+  onStep?: (delta: 1 | -1) => void
   onClose: () => void
+  /** The document's text is still being read, so there are no results yet. */
+  searching?: boolean
 }
 
 /** Find-in-presentation bar with a short list of matching slides. */
-export function SearchBar({ query, onQueryChange, hits, cursor, onCursor, onClose }: Props) {
+export function SearchBar({ query, onQueryChange, hits, cursor, onCursor, onStep, onClose, searching = false }: Props) {
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => input.current?.select(), [])
 
-  const step = (delta: number) => {
-    if (hits.length) onCursor((cursor + delta + hits.length) % hits.length)
+  const step = (delta: 1 | -1) => {
+    if (!hits.length) return
+    if (onStep) onStep(delta)
+    else onCursor((cursor + delta + hits.length) % hits.length)
   }
   const total = hits.reduce((n, h) => n + h.count, 0)
 
@@ -40,7 +49,7 @@ export function SearchBar({ query, onQueryChange, hits, cursor, onCursor, onClos
           }}
         />
         <span className="min-w-28 text-sm text-muted-foreground" aria-live="polite">
-          {query.trim() ? (hits.length ? `${cursor + 1} of ${hits.length} slides · ${total} matches` : 'No matches') : ''}
+          {!query.trim() ? '' : searching ? 'Searching…' : hits.length ? `${cursor + 1} of ${hits.length} slides · ${total} matches` : 'No matches'}
         </span>
         <Button variant="ghost" size="sm" disabled={!hits.length} onClick={() => step(-1)}>Prev</Button>
         <Button variant="ghost" size="sm" disabled={!hits.length} onClick={() => step(1)}>Next</Button>

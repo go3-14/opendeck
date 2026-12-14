@@ -5,12 +5,13 @@
 // Inheritance handled here:
 //   - placeholder geometry, fill, line, body properties and list styles flow
 //     master → layout → slide
-//   - master text styles (title / body / other) provide default text formatting
+//   - master text styles (title / body / other) and the presentation's
+//     defaultTextStyle provide default text formatting
 //   - non-placeholder master and layout shapes are drawn behind the slide
 //   - theme <p:style> references supply default fills, lines and text colour
 //
 // SlideModel = { width, height, background: Fill, shapes: Shape[], animation }
-// animation = null | { initialHidden: id[], clickSteps: [[{id, show}]] }  (see parseAnimations)
+// animation = null | { initialHidden: [{id, para?}], clickSteps: [[{id, para?, show}]] }  (see parseAnimations)
 // transition = null | { type, dir, ms }; notes = speaker notes text
 // hidden = true when the slide is hidden in PowerPoint (show="0" on <p:sld>)
 // Fill  = {type:'none'} | {type:'solid', color} |
@@ -286,6 +287,38 @@ function readRPr(el, pc) {
   return out;
 }
 
+// Link schemes a deck may open. Deck content is untrusted: anything else
+// (javascript:, data:, file:, links to other slides …) is drawn but not clickable.
+const LINK_SCHEMES = new Set(['http:', 'https:', 'mailto:']);
+
+/** A link target from the deck → a URL that is safe to open, or null. */
+export function safeLink(target) {
+  if (typeof target !== 'string' || !target.trim()) return null;
+  let url;
+  try {
+    url = new URL(target.trim());
+  } catch {
+    return null; // relative or malformed
+  }
+  return LINK_SCHEMES.has(url.protocol) ? url.href : null;
+}
+
+/**
+ * <a:hlinkClick> of a run → { href, keepColor }, or null when the run is not a link.
+ * href is null for a link that must not be opened (unsafe scheme, other slide, missing target).
+ * keepColor: the run keeps its own colour instead of the theme's hyperlink colour.
+ */
+function readRunLink(rPrEl, pc) {
+  const h = child(rPrEl, 'hlinkClick');
+  if (!h) return null;
+  const rId = h.getAttribute('r:id') ||
+    h.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+  const target = rId ? pc.links?.get(rId) : null;
+  // PowerPoint 2019+ can keep the text colour (<ahyp:hlinkClr val="tx"/> in an extension).
+  const keepColor = [...h.getElementsByTagName('*')].some((e) => e.localName === 'hlinkClr' && e.getAttribute('val') === 'tx');
+  return { href: safeLink(target), keepColor };
+}
+
 /** <a:lvlNpPr> / <a:pPr> → partial paragraph properties. */
 function readPProps(el, pc) {
   const p = {};
@@ -318,9 +351,18 @@ function mergeProps(base, over) {
   return { ...base, ...over, rPr: { ...base.rPr, ...over.rPr } };
 }
 
-/** Merged properties for one list level across all style sources (low → high). */
+/**
+ * Merged properties for one list level across all style sources (low → high).
+ * A source's defPPr (its default for every level) is only a fallback: every
+ * source's level-specific properties win over every defPPr, so a layout's defPPr
+ * does not undo, say, the bullets of the master's lvl1pPr.
+ */
 function levelProps(sources, level, pc) {
   let props = {};
+  for (const src of sources) {
+    const def = child(src, 'defPPr');
+    if (def) props = mergeProps(props, readPProps(def, pc));
+  }
   for (const src of sources) {
     const lvl = child(src, `lvl${level + 1}pPr`);
     if (lvl) props = mergeProps(props, readPProps(lvl, pc));
@@ -365,10 +407,12 @@ function readBodyPr(elements, defaults) {
  * Builds { bodyPr, paragraphs } from a <p:txBody>/<a:txBody>.
  *
  * @param bodyPrEls  <a:bodyPr> elements, low → high priority
+ * @param defaultEls the deck's default text styles (presentation defaultTextStyle, master
+ *                   otherStyle), low → high; below lstEls, and their colour yields to defaultColor
  * @param lstEls     list-style sources (txStyles entry, <a:lstStyle>s), low → high
  * @param defaultColor  text colour used when nothing in the chain sets one
  */
-function buildText(txBodyEl, pc, { bodyPrEls = [], lstEls = [], defaultColor, defaultBold, insets }) {
+function buildText(txBodyEl, pc, { bodyPrEls = [], defaultEls = [], lstEls = [], defaultColor, defaultBold, insets }) {
   const bodyPr = readBodyPr(bodyPrEls, insets);
   const baseColor = defaultColor || pc.theme.resolveColor('tx1');
   const paragraphs = [];
@@ -376,7 +420,10 @@ function buildText(txBodyEl, pc, { bodyPrEls = [], lstEls = [], defaultColor, de
   for (const pEl of children(txBodyEl, 'p')) {
     const pPr = child(pEl, 'pPr');
     const level = Math.max(0, Math.min(8, intAttr(pPr, 'lvl', 0)));
-    let props = levelProps(lstEls, level, pc);
+    let props = levelProps(defaultEls, level, pc);
+    // A shape's theme font colour (<p:style> fontRef) beats the deck-wide default colour.
+    if (defaultColor && props.rPr) delete props.rPr.color;
+    props = mergeProps(props, levelProps(lstEls, level, pc));
     if (pPr) props = mergeProps(props, readPProps(pPr, pc));
 
     const base = {
@@ -387,11 +434,19 @@ function buildText(txBodyEl, pc, { bodyPrEls = [], lstEls = [], defaultColor, de
     const runs = [];
     const pushRun = (text, rPrEl) => {
       const r = { ...base, ...readRPr(rPrEl, pc) };
-      runs.push({
+      const run = {
         text: r.cap === 'all' ? text.toUpperCase() : text,
         bold: r.b, italic: r.i, underline: r.u, strike: r.strike,
         size: r.sz, color: r.color, font: r.font, baseline: r.baseline,
-      });
+      };
+      // Hyperlinks are drawn as PowerPoint does: theme hyperlink colour, underlined.
+      const link = text === '\n' ? null : readRunLink(rPrEl, pc);
+      if (link) {
+        run.underline = true;
+        if (!link.keepColor) run.color = pc.theme.resolveColor('hlink');
+        if (link.href) run.link = link.href;
+      }
+      runs.push(run);
     };
 
     for (const c of pEl.children) {
@@ -445,12 +500,23 @@ function parseShadow(spPrs, pc) {
   return null;
 }
 
-/** <a:custGeom> → list of paths in their own coordinate space, or null if unusable. */
+// Points each path command takes (<a:pt> children). A command with any other count is malformed.
+const PATH_POINTS = { moveTo: 1, lnTo: 1, cubicBezTo: 3, quadBezTo: 2 };
+const PATH_LETTER = { moveTo: 'M', lnTo: 'L', cubicBezTo: 'C', quadBezTo: 'Q' };
+
+/**
+ * <a:custGeom> → { paths, malformed }. paths: the usable paths in their own coordinate
+ * space. A path that uses guide-name formulas (not supported) is left out; one with a
+ * malformed command (a wrong number of points) is left out and sets
+ * `malformed`, so that freeform is dropped instead of failing the whole slide.
+ */
 function parseCustGeom(custGeom) {
   const paths = [];
+  let malformed = false;
   for (const p of children(child(custGeom, 'pathLst'), 'path')) {
     const cmds = [];
     let valid = true;
+    let broken = false;
     const pt = (el) => {
       const x = parseInt(el?.getAttribute('x'), 10);
       const y = parseInt(el?.getAttribute('y'), 10);
@@ -458,33 +524,34 @@ function parseCustGeom(custGeom) {
       return [x || 0, y || 0];
     };
     for (const c of p.children) {
-      switch (c.localName) {
-        case 'moveTo': cmds.push(['M', ...pt(child(c, 'pt'))]); break;
-        case 'lnTo': cmds.push(['L', ...pt(child(c, 'pt'))]); break;
-        case 'cubicBezTo': { const [a, b, d] = children(c, 'pt').map(pt); cmds.push(['C', ...a, ...b, ...d]); break; }
-        case 'quadBezTo': { const [a, b] = children(c, 'pt').map(pt); cmds.push(['Q', ...a, ...b]); break; }
-        case 'arcTo':
-          cmds.push(['A', intAttr(c, 'wR'), intAttr(c, 'hR'), intAttr(c, 'stAng') / 60000, intAttr(c, 'swAng') / 60000]);
-          break;
-        case 'close': cmds.push(['Z']); break;
-        default: break;
-      }
+      const name = c.localName;
+      if (Object.hasOwn(PATH_POINTS, name)) {
+        const pts = children(c, 'pt');
+        if (pts.length !== PATH_POINTS[name]) { broken = true; break; }
+        cmds.push([PATH_LETTER[name], ...pts.flatMap(pt)]);
+      } else if (name === 'arcTo') {
+        cmds.push(['A', intAttr(c, 'wR'), intAttr(c, 'hR'), intAttr(c, 'stAng') / 60000, intAttr(c, 'swAng') / 60000]);
+      } else if (name === 'close') cmds.push(['Z']);
     }
-    if (valid && cmds.length) {
+    if (broken) malformed = true;
+    else if (valid && cmds.length) {
       paths.push({
         w: intAttr(p, 'w', 0), h: intAttr(p, 'h', 0),
         fill: p.getAttribute('fill') !== 'none', cmds,
       });
     }
   }
-  return paths.length ? paths : null;
+  return { paths, malformed };
 }
 
 function parseGeometry(spPrEl) {
   const cust = child(spPrEl, 'custGeom');
   if (cust) {
-    const custom = parseCustGeom(cust);
-    if (custom) return { geometry: 'custom', adj: undefined, custom };
+    const { paths, malformed } = parseCustGeom(cust);
+    if (paths.length || malformed) {
+      // A malformed freeform with nothing usable left draws no outline (its text still shows).
+      return { geometry: 'custom', adj: undefined, custom: paths };
+    }
   }
   const prst = child(spPrEl, 'prstGeom');
   if (!prst) return { geometry: 'rect', adj: undefined, custom: null };
@@ -525,18 +592,35 @@ function parseSp(el, pc) {
   const txBody = child(el, 'txBody');
   if (txBody) {
     const kindEl = ph ? child(pc.placeholders.txStyles, txStyleKind(ph)) : null;
+    // Placeholders take their master text style (kindEl); other shapes and text boxes
+    // take the master's otherStyle. Both sit on the presentation's defaultTextStyle.
+    const defaults = pc.textDefaults || {};
     text = buildText(txBody, pc, {
       bodyPrEls: chain.map((e) => path(e, 'txBody', 'bodyPr')).filter(Boolean),
+      defaultEls: [defaults.presentation, ph ? null : defaults.other].filter(Boolean),
       lstEls: [kindEl, ...chain.map((e) => path(e, 'txBody', 'lstStyle'))].filter(Boolean),
       defaultColor: style?.fontColor,
     });
   }
 
-  return {
+  const shape = {
     type: 'shape',
     x: xf.x, y: xf.y, w: xf.w, h: xf.h, rot: xf.rot, flipH: xf.flipH, flipV: xf.flipV,
     geometry, adj, custom: customPaths, fill, line: finishLine(linePartial), text,
     shadow: parseShadow(spPrs, pc),
+  };
+  // SmartArt drawings give a shape's text its own box (<dsp:txXfrm>), often not the
+  // shape's (beside an icon, inside a ring). The text is drawn as a second, empty shape there.
+  const txXf = text ? parseXfrm(child(el, 'txXfrm')) : null;
+  if (!txXf) return shape;
+  const textBox = {
+    type: 'shape',
+    x: txXf.x, y: txXf.y, w: txXf.w, h: txXf.h, rot: txXf.rot, flipH: false, flipV: false,
+    geometry: 'rect', adj: undefined, custom: null, fill: NONE, line: null, text, shadow: null,
+  };
+  return {
+    type: 'group', x: xf.x, y: xf.y, w: xf.w, h: xf.h, rot: 0, flipH: false, flipV: false,
+    shapes: [{ ...shape, text: null }, textBox],
   };
 }
 
@@ -579,8 +663,8 @@ function parseGraphicFrame(el, pc) {
   }
   if (uri.includes('diagram')) {
     const dataModelId = findFirst(graphicData, 'relIds')?.getAttribute('r:dm');
-    const drawingXml = dataModelId ? pc.diagrams?.get(dataModelId) : null;
-    if (drawingXml) return parseDiagramDrawing(drawingXml, pc, box);
+    const drawing = dataModelId ? pc.diagrams?.get(dataModelId) : null;
+    if (drawing) return parseDiagramDrawing(drawing, pc, box);
   }
 
   const label = uri.includes('chart') ? 'Chart' : uri.includes('diagram') ? 'SmartArt' : 'Embedded object';
@@ -591,10 +675,11 @@ function parseGraphicFrame(el, pc) {
  * SmartArt: PowerPoint stores a pre-drawn copy of each diagram as ordinary
  * shapes (positions relative to the frame). We draw that copy.
  */
-function parseDiagramDrawing(drawingXml, pc, box) {
-  const tree = findFirst(parseXml(drawingXml), 'spTree');
+function parseDiagramDrawing(drawing, pc, box) {
+  const tree = findFirst(parseXml(drawing.xml), 'spTree');
   // Not a slide context: no placeholder lookup and no ids (they would clash with the slide's).
-  const diagramPc = { ...pc, placeholders: null };
+  // Its relationship ids (pictures, links) belong to the drawing part, not to the slide.
+  const diagramPc = { ...pc, placeholders: null, rels: drawing.images || new Map(), links: drawing.links || null };
   const shapes = [];
   for (const el of tree?.children || []) shapes.push(...parseShapeList(el, diagramPc));
   const shift = (list) => {
@@ -842,23 +927,65 @@ function parseBackground(doc, pc) {
 
 // ─── Animations ───────────────────────────────────────────────────────────────
 
+// Paragraph targets a slide may list in all its effects together. Past this, a paragraph
+// range counts as its whole shape, so a malformed or hostile timing list stays cheap.
+const MAX_PARAGRAPH_TARGETS = 10000;
+
+/** Shape id → number of paragraphs of its text, for the slide's own shapes (groups included). */
+function paragraphCounts(shapes, out = new Map()) {
+  for (const s of shapes) {
+    if (s.id != null && s.text?.paragraphs) out.set(s.id, s.text.paragraphs.length);
+    if (s.shapes) paragraphCounts(s.shapes, out);
+  }
+  return out;
+}
+
 /**
  * Reads the main animation sequence (<p:timing>) into build steps.
  *
- * Only what decides whether a shape is visible is modelled: entrance effects
- * show a shape, exit effects hide it, everything else (emphasis, motion,
- * timing, easing) is ignored. Each click starts a new step; effects that play
- * automatically are folded into the step before them.
+ * Only what decides whether something is visible is modelled: entrance effects
+ * show it, exit effects hide it, everything else (emphasis, motion, timing,
+ * easing) is ignored. A target is a whole shape, or one paragraph of a shape's
+ * text (<p:txEl><p:pRg>, a build by paragraph). Each click starts a new step;
+ * effects that play automatically are folded into the step before them, and a
+ * click that changes the visibility of nothing is dropped.
  *
- * @returns {{ initialHidden: number[], clickSteps: Array<Array<{id:number, show:boolean}>> } | null}
- *   initialHidden: shape ids hidden when the slide first appears.
+ * @param paraCounts  shape id → its number of paragraphs (paragraphCounts); a range is
+ *                    cut to the paragraphs the shape has, and a range on a shape without
+ *                    text counts as the whole shape.
+ * @returns {{ initialHidden: Array<{id:number, para?:number}>,
+ *             clickSteps: Array<Array<{id:number, para?:number, show:boolean}>> } | null}
+ *   initialHidden: what is hidden when the slide first appears (`para` set: only that
+ *   paragraph of shape `id`, counted from 0 among the shape's <a:p>).
  *   clickSteps[k]: visibility changes caused by the (k+1)-th click.
  */
-function parseAnimations(slideDoc) {
+function parseAnimations(slideDoc, paraCounts = new Map()) {
   const timing = findFirst(slideDoc, 'timing');
   const mainSeq = timing && Array.from(timing.getElementsByTagName('*'))
     .find((el) => el.localName === 'cTn' && el.getAttribute('nodeType') === 'mainSeq');
   if (!mainSeq) return null;
+
+  const keyOf = ({ id, para }) => (para === undefined ? `${id}` : `${id}:${para}`);
+
+  // What one <p:spTgt> points at: the whole shape, or some of its paragraphs.
+  // Other sub-targets (the shape's background, character ranges, chart parts) count
+  // as the whole shape.
+  const targetsOf = (spTgt) => {
+    const id = parseInt(spTgt.getAttribute('spid'), 10);
+    if (Number.isNaN(id)) return [];
+    const range = path(spTgt, 'txEl', 'pRg');
+    const count = paraCounts.get(id) ?? 0;
+    if (!range || count === 0) return [{ id }];
+    const st = Math.max(0, intAttr(range, 'st', 0));
+    const end = Math.min(intAttr(range, 'end', st), count - 1);
+    if (end < st) return [];
+    if (paraTargets + (end - st + 1) > MAX_PARAGRAPH_TARGETS) return [{ id }];
+    paraTargets += end - st + 1;
+    const out = [];
+    for (let para = st; para <= end; para++) out.push({ id, para });
+    return out;
+  };
+  let paraTargets = 0;
 
   // Effects of one step element, in document order.
   const effectsOf = (stepEl) => {
@@ -866,11 +993,12 @@ function parseAnimations(slideDoc) {
     for (const cTn of stepEl.getElementsByTagName('*')) {
       const cls = cTn.localName === 'cTn' ? cTn.getAttribute('presetClass') : null;
       if (cls !== 'entr' && cls !== 'exit') continue;
-      const ids = new Set();
+      const targets = new Map();
       for (const t of cTn.getElementsByTagName('*')) {
-        if (t.localName === 'spTgt') ids.add(parseInt(t.getAttribute('spid'), 10));
+        if (t.localName !== 'spTgt') continue;
+        for (const target of targetsOf(t)) targets.set(keyOf(target), target);
       }
-      for (const id of ids) if (!Number.isNaN(id)) out.push({ id, show: cls === 'entr' });
+      for (const target of targets.values()) out.push({ ...target, show: cls === 'entr' });
     }
     return out;
   };
@@ -883,27 +1011,56 @@ function parseAnimations(slideDoc) {
   const all = [];
   for (const stepEl of children(child(mainSeq, 'childTnLst'), 'par')) {
     const effects = effectsOf(stepEl);
-    all.push(...effects);
+    // Loops, not push(...effects): spreading a long list overflows the call stack.
+    for (const e of effects) all.push(e);
     if (isClick(stepEl)) clickSteps.push(effects);
-    else if (clickSteps.length) clickSteps[clickSteps.length - 1].push(...effects);
-    else leadingAuto.push(...effects);
+    else {
+      const into = clickSteps.length ? clickSteps[clickSteps.length - 1] : leadingAuto;
+      for (const e of effects) into.push(e);
+    }
   }
 
-  // A shape whose first effect is an entrance starts hidden.
-  const hidden = new Set();
-  const seen = new Set();
-  for (const { id, show } of all) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    if (show) hidden.add(id);
+  // A target whose first effect is an entrance starts hidden.
+  const targets = new Map(); // key → target
+  const hidden = new Set(); // keys
+  for (const effect of all) {
+    const key = keyOf(effect);
+    if (targets.has(key)) continue;
+    targets.set(key, effect.para === undefined ? { id: effect.id } : { id: effect.id, para: effect.para });
+    if (effect.show) hidden.add(key);
   }
-  for (const { id, show } of leadingAuto) {
-    if (show) hidden.delete(id);
-    else hidden.add(id);
+  for (const effect of leadingAuto) {
+    if (effect.show) hidden.delete(keyOf(effect));
+    else hidden.add(keyOf(effect));
   }
 
-  if (!clickSteps.length && !hidden.size) return null;
-  return { initialHidden: [...hidden], clickSteps };
+  // A click that changes nothing (say, an emphasis effect, or a chart built by series,
+  // which is shown and hidden whole) is left out, so no click shows nothing.
+  const visible = new Set([...targets.keys()].filter((key) => !hidden.has(key)));
+  const steps = clickSteps.filter((effects) => {
+    let changed = false;
+    for (const effect of effects) {
+      const key = keyOf(effect);
+      if (visible.has(key) === effect.show) continue;
+      changed = true;
+      if (effect.show) visible.add(key);
+      else visible.delete(key);
+    }
+    return changed;
+  });
+
+  if (!steps.length && !hidden.size) return null;
+  return { initialHidden: [...hidden].map((key) => targets.get(key)), clickSteps: steps };
+}
+
+/** parseAnimations, but a timing list it cannot read only costs the builds, never the slide. */
+function safeAnimations(slideDoc, shapes) {
+  try {
+    return parseAnimations(slideDoc, paragraphCounts(shapes));
+  } catch (err) {
+    console.warn('[Opendeck] Animations could not be read; the slide is shown without builds:', err);
+    return null;
+  }
 }
 
 // ─── Transitions ──────────────────────────────────────────────────────────────
@@ -957,10 +1114,15 @@ export function parseSlideSize(presentationXml) {
  * @param {Map<string,string>} [inherit.layoutImageRels]
  * @param {Map<string,string>} [inherit.masterImageRels]
  * @param {number} [inherit.slideNumber]    1-based, for slide-number fields
- * @param {Map<string,string>} [inherit.diagrams]  SmartArt data-model rId → fallback drawing XML
+ * @param {Map<string,{xml:string, images:Map<string,string>, links:Map<string,string>}>} [inherit.diagrams]
+ *        SmartArt data-model rId → fallback drawing (from unzip.js)
  * @param {string} [inherit.notes]        speaker notes (plain text)
  * @param {Map<string,string>} [inherit.charts]    chart relationship rId → chart part XML
  * @param {string|null} [inherit.tableStylesXml]   ppt/tableStyles.xml
+ * @param {Map<string,string>} [inherit.links]        slide hyperlink rId → target as written (untrusted)
+ * @param {Map<string,string>} [inherit.layoutLinks]
+ * @param {Map<string,string>} [inherit.masterLinks]
+ * @param {string|null} [inherit.presentationXml]  ppt/presentation.xml (its defaultTextStyle)
  */
 export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels = new Map(), inherit = {}) {
   const width = slideSize?.width ?? DEFAULT_WIDTH_PT;
@@ -975,12 +1137,16 @@ export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels 
   }
 
   const slideNumber = inherit.slideNumber ?? 1;
-  const layoutPc = {
-    theme: themeCtx, media, rels: inherit.layoutImageRels || new Map(), slideNumber, placeholders: null,
+  const textDefaults = {
+    presentation: findFirst(parseXml(inherit.presentationXml), 'defaultTextStyle'),
+    other: child(findFirst(masterDoc, 'txStyles'), 'otherStyle'),
   };
-  const masterPc = { ...layoutPc, rels: inherit.masterImageRels || new Map() };
+  const layoutPc = {
+    theme: themeCtx, media, rels: inherit.layoutImageRels || new Map(), links: inherit.layoutLinks, slideNumber, placeholders: null, textDefaults,
+  };
+  const masterPc = { ...layoutPc, rels: inherit.masterImageRels || new Map(), links: inherit.masterLinks };
   const slidePc = {
-    theme: themeCtx, media, rels: slideImageRels, slideNumber,
+    theme: themeCtx, media, rels: slideImageRels, links: inherit.links, slideNumber, textDefaults,
     diagrams: inherit.diagrams, charts: inherit.charts, tableStylesXml: inherit.tableStylesXml,
     placeholders: {
       layoutList: indexPlaceholders(layoutDoc),
@@ -1010,7 +1176,7 @@ export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels 
 
   return {
     width, height, background, shapes,
-    animation: parseAnimations(slideDoc),
+    animation: safeAnimations(slideDoc, shapes),
     transition: parseTransition(slideDoc),
     notes: inherit.notes || '',
     // A hidden slide is still parsed and drawn; the viewer decides where to skip it.

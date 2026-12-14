@@ -1,9 +1,9 @@
-import { useEffect, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { PrintPages } from '@/components/PrintPages'
 import { SearchBar } from '@/components/SearchBar'
 import { SlideCanvas } from '@/components/SlideCanvas'
 import Presenter from '@/components/slideshow/Presenter'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { ErrorAlert } from '@/components/viewer/ErrorAlert'
 import { Header } from '@/components/viewer/Header'
 import { MoreMenu } from '@/components/viewer/MoreMenu'
 import { SlideList } from '@/components/viewer/SlideList'
@@ -38,10 +38,11 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
   const { slides, index, go } = doc
 
   const zoom = useZoom(slides[index], [showThumbs])
-  useWheelNavigation(zoom.mainRef, { active: true, index, go, changeZoom: zoom.changeZoom, layout: [showThumbs] })
+  useWheelNavigation(zoom.mainRef, { active: true, index, count: slides.length, go, changeZoom: zoom.changeZoom, layout: [showThumbs] })
   const search = useSearch(doc)
   const { notice, showNotice } = useNotice()
   const exports = useExports({ ...doc, showNotice })
+  const [jumping, setJumping] = useState(false)
   useShortcuts({
     active: !doc.presenting,
     index,
@@ -52,6 +53,8 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
     setShowThumbs,
     setSearchOpen: search.setOpen,
     setPresenting: doc.setPresenting,
+    startJump: () => setJumping(true),
+    scrollArea: zoom.mainRef,
     print: () => void exports.printDeck(),
   })
 
@@ -82,6 +85,8 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
         index={index}
         count={slides.length}
         go={go}
+        jumping={jumping}
+        setJumping={setJumping}
         showThumbs={showThumbs}
         onToggleThumbs={() => setShowThumbs((v) => !v)}
         zoom={zoom}
@@ -107,13 +112,13 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
           cursor={search.cursor}
           onCursor={search.goToHit}
           onClose={() => search.setOpen(false)}
+          onStep={search.step}
+          searching={search.searching}
         />
       )}
 
       {doc.error && (
-        <Alert variant="destructive" className="rounded-none border-x-0 border-t-0">
-          <AlertDescription>{doc.error}</AlertDescription>
-        </Alert>
+        <ErrorAlert error={doc.error} onDismiss={() => doc.setError(null)} className="rounded-none border-x-0 border-t-0" />
       )}
 
       <div className="flex min-h-0 flex-1">
@@ -125,7 +130,7 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
           className="flex min-w-0 flex-1 overflow-auto bg-muted p-6"
         >
           <div className="m-auto">
-            <SlideCanvas slide={slides[index]} zoom={zoom.effectiveZoom} />
+            <SlideCanvas slide={slides[index]} zoom={zoom.effectiveZoom} highlight={search.highlight} onMarks={search.onMarks} />
           </div>
         </main>
       </div>

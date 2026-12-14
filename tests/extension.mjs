@@ -1,5 +1,8 @@
-// Loads the built extension in a real browser and checks the service worker's PDF take-over:
-// a .pdf URL (with a query string) is redirected to the viewer, which draws both pages.
+// Loads the built extension in a real browser and checks the service worker: a .pdf URL (with a
+// query string) is redirected to the viewer, which draws both pages, and PDF and PowerPoint
+// downloads open a copy in one new viewer tab (a .ppsx straight into the slideshow) while the
+// browser's own download completes. Also: late file names, the handoff sweep, state across a
+// worker restart, and the one-time notice without website access.
 // Host access is forced on in a copy of the manifest, because the optional permission needs a click.
 // Needs a browser that still allows --load-extension (Microsoft Edge, or Chromium via CHROME_PATH);
 // branded Chrome 137+ does not. Without CHROME_PATH the test is skipped when no such browser is
@@ -14,7 +17,9 @@ import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 
 const root = path.resolve(import.meta.dirname, '..')
-const { chromium } = createRequire(path.join(root, 'package.json'))('playwright-core')
+const require = createRequire(path.join(root, 'package.json'))
+const { chromium } = require('playwright-core')
+const JSZip = require('jszip')
 
 // CHROME_PATH is a request to test with that browser, so it must work; the others are best effort.
 const explicit = process.env.CHROME_PATH
@@ -42,10 +47,18 @@ execFileSync(process.execPath, [path.join(root, 'tests', 'make-pdf.mjs'), pdf])
 
 const sample = path.join(root, 'store', 'sample', 'Quarterly Business Review.pptx')
 const deck = fs.readFileSync(sample)
+// A PowerPoint Show (.ppsx): the sample deck with the slideshow content type, as PowerPoint saves it.
+const ppsx = await JSZip.loadAsync(deck).then(async (zip) => {
+  const types = await zip.file('[Content_Types].xml').async('string')
+  zip.file('[Content_Types].xml', types.replace('presentationml.presentation.main+xml', 'presentationml.slideshow.main+xml'))
+  return zip.generateAsync({ type: 'nodebuffer' })
+})
 
 const SLIDESHOW_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.slideshow'
 // The viewer's full-screen slideshow, which .ppsx files open straight into.
 const SHOW = '.fixed.inset-0.z-50 canvas[aria-label^="Slide"]'
+// A slide button in the normal view's slide list.
+const SLIDE = 'aside button[aria-label^=Slide]'
 
 const server = http.createServer((req, res) => {
   if (req.url.startsWith('/files/test.pdf') && req.method === 'POST') {
@@ -77,11 +90,15 @@ const server = http.createServer((req, res) => {
   } else if (req.url.startsWith('/show/named')) {
     // A slideshow named only by Content-Disposition and its media type: no extension in the address.
     res.writeHead(200, { 'content-type': SLIDESHOW_MIME, 'content-disposition': 'attachment; filename="Show deck.ppsx"' })
-    res.end(deck)
+    res.end(ppsx)
   } else if (req.url.startsWith('/show/bare')) {
     // A slideshow named by nothing but its media type.
     res.writeHead(200, { 'content-type': SLIDESHOW_MIME })
-    res.end(deck)
+    res.end(ppsx)
+  } else if (req.url.startsWith('/files/show.ppsx')) {
+    // A slideshow at an address that ends in .ppsx.
+    res.writeHead(200, { 'content-type': SLIDESHOW_MIME })
+    res.end(ppsx)
   } else if (req.url === '/start') {
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end('<!doctype html><title>start</title>')
@@ -215,17 +232,28 @@ async function launch(extDir, name) {
     }
     return null
   }
-  // Waits for a viewer tab opened from a caught download. Tabs that were already open do not
-  // count, so a check cannot pass on the tab an earlier check opened.
-  async function newViewerTab(before) {
-    for (let i = 0; i < 60; i++) {
-      const tab = ctx.pages().find((p) => !before.has(p) && p.url().includes('mode=intercepted'))
-      if (tab) return tab
-      await sleep(250)
+  // Viewer tabs opened since `before` was taken. Tabs that were already open do not count, so a
+  // check cannot pass on the tab an earlier check opened.
+  const viewerPrefix = `chrome-extension://${extId}/viewer.html`
+  const newViewers = (before) => ctx.pages().filter((p) => !before.has(p) && p.url().startsWith(viewerPrefix))
+  // Waits for the viewer tab a caught download opens, and for it to finish opening the file. Once
+  // the file is open the viewer rewrites its address to ?mode=recent&id=… (so a reload reopens
+  // it), so the address the tab was opened with is read from its navigation entry, which
+  // history.replaceState does not change.
+  // Returns null, or { tab, opened: the address it was opened with, count: new viewer tabs }.
+  async function newViewerTab(before, ready = SLIDE) {
+    let tab = null
+    for (let i = 0; i < 60 && !tab; i++) {
+      tab = newViewers(before)[0] ?? null
+      if (!tab) await sleep(250)
     }
-    return null
+    if (!tab) return null
+    await tab.waitForSelector(ready, { timeout: 20000 }).catch(() => undefined)
+    await tab.waitForURL(/[?&]mode=recent/, { timeout: 5000 }).catch(() => undefined)
+    const opened = await tab.evaluate(() => performance.getEntriesByType('navigation')[0]?.name ?? '').catch(() => '')
+    return { tab, opened, count: newViewers(before).length }
   }
-  return { ctx, sw, api, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff, downloadsFor, finishedDownload, newViewerTab }
+  return { ctx, sw, api, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff, downloadsFor, finishedDownload, newViewers, newViewerTab }
 }
 
 const main = await launch(ext, 'profile')
@@ -239,7 +267,12 @@ if (!main) {
   console.log('SKIP  this browser did not load the extension: ' + browserPath)
   process.exit(0)
 }
-const { ctx, sw, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff, downloadsFor, finishedDownload, newViewerTab } = main
+const { ctx, sw, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff, downloadsFor, finishedDownload, newViewers, newViewerTab } = main
+/** True if the tab was opened by the service worker with a stored download. */
+const fromHandoff = (v) => !!v && /[?&]mode=intercepted&handoff=[^&]+/.test(v.opened)
+const describe = (v) => (v ? `opened ${v.opened}, now ${v.tab.url()}, ${v.count} new viewer tab(s)` : 'no viewer tab')
+/** True when the viewer tab opened from a download shows the file in one new tab. */
+const opensOnce = async (v, selector = SLIDE) => fromHandoff(v) && v.count === 1 && (await v.tab.locator(selector).count()) > 0
 {
   await new Promise((r) => setTimeout(r, 1500))
   const rules = await sw.evaluate(() => chrome.declarativeNetRequest.getDynamicRules())
@@ -272,8 +305,10 @@ const { ctx, sw, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff,
   const beforeDl = new Set(ctx.pages())
   await startDownload(dlUrl)
   const dlViewer = await newViewerTab(beforeDl)
-  await dlViewer?.waitForSelector('aside button[aria-label^=Slide]', { timeout: 20000 }).catch(() => undefined)
-  check('a PDF sent as a download opens in the viewer', !!dlViewer && (await dlViewer.locator('aside button[aria-label^=Slide]').count()) === 2, dlViewer ? dlViewer.url() : 'no viewer tab')
+  check('a PDF sent as a download opens in the viewer', (await opensOnce(dlViewer)) && (await dlViewer.tab.locator(SLIDE).count()) === 2, describe(dlViewer))
+  // The address has no file name; the server's Content-Disposition gives it.
+  const dlTitle = dlViewer ? await dlViewer.tab.title() : ''
+  check('a PDF sent as a download keeps the name from Content-Disposition', dlTitle.includes('report.pdf'), dlTitle)
   const dlDone = await finishedDownload(dlUrl)
   check('a PDF sent as a download also completes as a normal download', !!dlDone && dlDone.exists, JSON.stringify(await downloadsFor(dlUrl)))
 
@@ -284,28 +319,39 @@ const { ctx, sw, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff,
   await startDownload(pageUrl)
   const pageDone = await finishedDownload(pageUrl)
   await sleep(2000)
-  const pageViewer = ctx.pages().find((p) => !beforePage.has(p) && p.url().includes('mode=intercepted'))
+  const pageViewers = newViewers(beforePage)
   check('an HTML file at a .pdf address leaves a completed download', !!pageDone && pageDone.exists, JSON.stringify(await downloadsFor(pageUrl)))
-  check('an HTML file at a .pdf address opens no viewer tab', !pageViewer, pageViewer?.url())
+  check('an HTML file at a .pdf address opens no viewer tab', pageViewers.length === 0, pageViewers.map((p) => p.url()).join(', '))
 
   // A presentation sent as application/octet-stream: undecided until the browser knows its name.
   const beforeOctet = new Set(ctx.pages())
   await startDownload('http://127.0.0.1:' + port + '/octet?id=3')
   const octetViewer = await newViewerTab(beforeOctet)
-  await octetViewer?.waitForSelector('aside button[aria-label^=Slide]', { timeout: 20000 }).catch(() => undefined)
-  check('a download with a generic media type is rechecked once its name is known', !!octetViewer && (await octetViewer.locator('aside button[aria-label^=Slide]').count()) > 0, octetViewer ? octetViewer.url() : 'no viewer tab')
+  check('a download with a generic media type is rechecked once its name is known', fromHandoff(octetViewer) && (await octetViewer.tab.locator(SLIDE).count()) > 0, describe(octetViewer))
   // Its name and media type change in separate events; only one viewer tab may open.
   await sleep(1500)
-  const octetTabs = ctx.pages().filter((p) => !beforeOctet.has(p) && p.url().includes('mode=intercepted'))
+  const octetTabs = newViewers(beforeOctet)
   check('a download rechecked by several events opens one viewer tab', octetTabs.length === 1, String(octetTabs.length))
 
-  // A .ppsx whose address has no extension keeps its real name, so it opens as a slideshow.
-  for (const [label, route] of [['named by Content-Disposition', 'named'], ['named only by its media type', 'bare']]) {
+  // A .ppsx opens straight into the slideshow, on its first slide. One whose address has no
+  // extension keeps its real name, so it opens as a slideshow too.
+  for (const [label, url, navigate] of [
+    ['at a .ppsx address', 'http://127.0.0.1:' + port + '/files/show.ppsx', true],
+    ['named by Content-Disposition', 'http://127.0.0.1:' + port + '/show/named?id=4', false],
+    ['named only by its media type', 'http://127.0.0.1:' + port + '/show/bare?id=4', false],
+  ]) {
     const before = new Set(ctx.pages())
-    await startDownload('http://127.0.0.1:' + port + '/show/' + route + '?id=4')
-    const viewer = await newViewerTab(before)
-    const shown = await viewer?.waitForSelector(SHOW, { timeout: 20000 }).then(() => true, () => false)
-    check(`a .ppsx ${label} opens as a slideshow`, !!shown, viewer ? viewer.url() : 'no viewer tab')
+    if (navigate) await (await ctx.newPage()).goto(url).catch(() => undefined)
+    else await startDownload(url)
+    const show = await newViewerTab(before, SHOW)
+    const painted = show && await show.tab.locator(SHOW).evaluate((c) => {
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
+      for (let i = 0; i < d.length; i += 4) if (d[i] < 240 || d[i + 1] < 240 || d[i + 2] < 240) return true
+      return false
+    }).catch(() => false)
+    check(`a .ppsx ${label} opens as a slideshow showing its first slide`, (await opensOnce(show, SHOW)) && !!painted && (await show.tab.locator(SHOW).getAttribute('aria-label')) === 'Slide 1', describe(show))
+    const done = await finishedDownload(url)
+    check(`a .ppsx ${label} also completes as a normal download`, !!done && done.exists, JSON.stringify(await downloadsFor(url)))
   }
 
   // A PDF opened from the computer (a file:// address): redirected too.
@@ -320,8 +366,8 @@ const { ctx, sw, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff,
     const beforeNav = new Set(ctx.pages())
     await nav.goto(pathToFileURL(sample).href).catch(() => undefined)
     const viewer = await newViewerTab(beforeNav)
-    await viewer?.waitForSelector('aside button[aria-label^=Slide]', { timeout: 20000 }).catch(() => undefined)
-    check('a local .pptx (file://) opens in the viewer', !!viewer && viewer.url().includes('mode=intercepted') && (await viewer.locator('aside button[aria-label^=Slide]').count()) > 0, viewer ? viewer.url() : 'no viewer tab')
+    check('a local .pptx (file://) opens in the viewer', await opensOnce(viewer), describe(viewer))
+    check('a .pptx opens in the normal view, not the slideshow', !!viewer && (await viewer.tab.locator(SHOW).count()) === 0)
     // The file is already on the computer, so the browser's copy of it is cancelled. A small file
     // is often copied before the viewer has read it; that finished copy must then stay, so the
     // check accepts either outcome but no cancelled entry left behind and no erased copy.
@@ -345,12 +391,11 @@ const { ctx, sw, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff,
   await sleep(500)
   const heldStopped = await stopWorker()
   const heldViewer = await newViewerTab(beforeHeld)
-  await heldViewer?.waitForSelector('aside button[aria-label^=Slide]', { timeout: 20000 }).catch(() => undefined)
   check('the worker stopped while a download waited for its name', heldStopped)
   await sleep(1500)
-  const heldTabs = ctx.pages().filter((p) => !beforeHeld.has(p) && p.url().includes('mode=intercepted'))
+  const heldTabs = newViewers(beforeHeld)
   check('a download pending across a worker restart opens one viewer tab', heldTabs.length === 1, String(heldTabs.length))
-  check('a download pending when the worker stopped still opens in the viewer', !!heldViewer && (await heldViewer.locator('aside button[aria-label^=Slide]').count()) > 0, heldViewer ? heldViewer.url() : JSON.stringify(await downloadsFor(heldUrl)))
+  check('a download pending when the worker stopped still opens in the viewer', fromHandoff(heldViewer) && (await heldViewer.tab.locator(SLIDE).count()) > 0, heldViewer ? describe(heldViewer) : JSON.stringify(await downloadsFor(heldUrl)))
 
   // A copy the viewer never read is removed whenever the worker starts, not only when the
   // browser does, so none outlives the hour the privacy policy promises.

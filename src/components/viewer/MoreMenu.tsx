@@ -7,6 +7,13 @@ import { RecentMenuGroup } from '@/components/viewer/RecentFiles'
 import type { ExportsState } from '@/hooks/useExports'
 import type { RecentEntry } from '@/lib/recent'
 import { setInvertSlides, useTheme } from '@/lib/theme'
+import { version } from '../../../public/manifest.json'
+
+/**
+ * The bug-report form (.github/ISSUE_TEMPLATE/bug.yml) with its `version` field filled in.
+ * Nothing else goes into the URL: no file name, no slide content, no settings.
+ */
+export const REPORT_URL = `https://github.com/go3-14/opendeck/issues/new?${new URLSearchParams({ template: 'bug.yml', version })}`
 
 interface Props {
   recent: RecentEntry[]
@@ -32,6 +39,9 @@ export function MoreMenu({ recent, onOpenRecent, onChooseFile, onOpenSettings, e
           Invert slides in dark mode
         </DropdownMenuCheckboxItem>
         <DropdownMenuItem onClick={onOpenSettings}>Settings…</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => window.open(REPORT_URL, '_blank', 'noopener,noreferrer')}>
+          Report a problem
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

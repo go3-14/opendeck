@@ -23,7 +23,7 @@ body:
     id: version
     attributes:
       label: Extension version
-      description: Shown on the extensions page, for example 1.0.0.
+      description: Filled in when you use "Report a problem" in the viewer's More menu. Otherwise shown on the extensions page, for example 1.0.0.
     validations:
       required: true
   - type: textarea
