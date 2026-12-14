@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PrintPage } from '@/components/PrintPages'
-import { mimeFor, saveBlob } from '@/lib/download'
+import { baseName, mimeFor, saveBlob } from '@/lib/download'
 import { isPdfPage } from '@/lib/pdf'
 import { exportPdf } from '@/lib/pdfExport'
 import { exportSlidesAsZip, type Slide } from '@/lib/pptx'
 import { slideToJpeg, slideToPng } from '@/lib/slideImage'
-import { outline, slideText } from '@/lib/slideText'
+import { outline, slideText, toMarkdown } from '@/lib/slideText'
 
 interface Options {
   slides: Slide[]
@@ -145,11 +145,17 @@ export function useExports({ slides, index, filename, original, setError, showNo
     }
   }
 
+  // Slide text and notes as a Markdown file, hidden slides left out.
+  const exportMarkdown = () => {
+    const title = baseName(filename)
+    saveBlob(new Blob([toMarkdown(slides, title)], { type: 'text/markdown;charset=utf-8' }), `${title}.md`)
+  }
+
   const isPdfDocument = slides.length > 0 && isPdfPage(slides[0])
 
   return {
     copyImage, copyText, printDeck, printPages,
-    exportAll, exporting, exportPdfFile, exportingPdf,
+    exportAll, exporting, exportPdfFile, exportingPdf, exportMarkdown,
     downloadOriginal, canDownloadOriginal: !!original, isPdfDocument,
   }
 }

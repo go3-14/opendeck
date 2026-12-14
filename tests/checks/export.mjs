@@ -1,4 +1,4 @@
-// Exports: Download original, Export as PDF, and Print (orientation,
+// Exports: Download original, Export as PDF, Export as Markdown, and Print (orientation,
 // one print call, Blob URLs revoked, hidden slides left out, notes under each slide).
 import fs from 'node:fs'
 import path from 'node:path'
@@ -42,8 +42,9 @@ async function printOnce(page, trigger) {
   return started
 }
 
-/** Hidden slides, print with notes, Blob URLs. */
+/** Hidden slides, print with notes, Blob URLs, Markdown export. */
 async function notesAndHiddenChecks() {
+  const md = (text) => [...text.matchAll(/^## (?:Slide|Page) (\d+)/gm)].map((m) => Number(m[1]))
   const download = async (page, label) => {
     await openMenu(page)
     return Promise.all([page.waitForEvent('download', { timeout: 120000 }), menuItem(page, label).click()]).then(([d]) => d)
@@ -68,6 +69,21 @@ async function notesAndHiddenChecks() {
     const pdf = fs.readFileSync(await (await download(deck, 'Export as PDF')).path()).toString('latin1')
     const pdfPages = (pdf.match(/\/Type \/Page /g) || []).length
     check('hidden slides: PDF export has one page fewer (7 of 8)', pdfPages === 7, `${pdfPages} pages`)
+  })
+
+  // Markdown export: one heading per visible slide, in order, notes under their slide.
+  await step('markdown', async () => {
+    const mdFile = await download(deck, 'Export as Markdown')
+    check('markdown: named after the file (.md)', mdFile.suggestedFilename() === 'hidden.md', mdFile.suggestedFilename())
+    const text = fs.readFileSync(await mdFile.path(), 'utf8')
+    check('markdown: one "## Slide N" heading per visible slide, in order, hidden slide 2 left out',
+      JSON.stringify(md(text)) === JSON.stringify([1, 3, 4, 5, 6, 7, 8]), JSON.stringify(md(text)))
+    const section = (n) => text.split(/^(?=## )/m).find((s) => s.startsWith(`## Slide ${n}`)) ?? ''
+    check('markdown: slide 6 has its notes under a "Notes" heading',
+      /^### Notes\n\nFirst note line\n\nSecond note line/m.test(section(6)), JSON.stringify(section(6)))
+    check('markdown: notes appear only under their own slide (not under hidden slide 2)',
+      text.split('First note line').length === 2, `${text.split('First note line').length - 1} times`)
+    check('markdown: a slide heading carries the slide title', /^## Slide 8: Charts$/m.test(text), JSON.stringify(section(8).slice(0, 60)))
   })
 
   // Print (slides only): hidden slide left out; images are Blob URLs, revoked after printing.
@@ -134,13 +150,18 @@ async function notesAndHiddenChecks() {
   check('hidden slides and notes exports: no console errors', problems.length === 0, problems.join(' | '))
   await deck.close()
 
-  // A PDF document has no notes, so no "Print with notes".
+  // A PDF document: each page becomes a section with its text. No "Print with notes".
   const doc = await browser.newPage({ viewport: { width: 1400, height: 900 }, acceptDownloads: true })
   await openDeck(doc, pdfIn)
   await settle(doc)
   await openMenu(doc)
   check('PDF document: no "Print with notes" item', (await menuItem(doc, 'Print with notes').count()) === 0)
   await closeMenu(doc)
+  const pdfMd = await download(doc, 'Export as Markdown')
+  const pdfText = fs.readFileSync(await pdfMd.path(), 'utf8')
+  check('markdown (PDF): one "## Page N" section per page', JSON.stringify(md(pdfText)) === '[1,2]' && /^## Page 1$/m.test(pdfText), JSON.stringify(md(pdfText)))
+  const pageTwo = pdfText.split(/^(?=## )/m).find((s) => s.startsWith('## Page 2')) ?? ''
+  check('markdown (PDF): each page section has its text', pdfText.includes('Opendeck PDF test page one') && pageTwo.includes('Second page with the word zebra'), JSON.stringify(pdfText.slice(0, 200)))
   await doc.close()
 }
 
@@ -148,7 +169,7 @@ export default async function exportChecks() {
   try {
     await notesAndHiddenChecks()
   } catch (err) {
-    check('hidden slides and notes checks ran', false, String(err))
+    check('hidden slides, notes and Markdown checks ran', false, String(err))
   }
   try {
     const same = (a, b) => Buffer.compare(fs.readFileSync(a), fs.readFileSync(b)) === 0

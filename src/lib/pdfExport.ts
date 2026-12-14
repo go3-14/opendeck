@@ -3,7 +3,7 @@
 // file looks the same in any PDF viewer. No print dialog and no libraries.
 
 import { renderSlide } from '@/renderer/render-canvas.js'
-import { saveBlob } from './download'
+import { baseName, saveBlob } from './download'
 import type { Slide } from './pptx'
 
 const encoder = new TextEncoder()
@@ -97,6 +97,6 @@ export async function exportPdf(
   filename: string,
   onProgress?: (done: number, total: number) => void,
 ): Promise<void> {
-  const base = filename.replace(/\.[^.]+$/, '') || 'presentation'
+  const base = baseName(filename)
   saveBlob(await slidesToPdf(slides, base, onProgress), `${base}.pdf`)
 }
