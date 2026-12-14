@@ -10,9 +10,15 @@
 //   palette: string[] (accent colours, for pie slices),
 //   title: string|null, legend: 'r'|'b'|'t'|'l'|null, fontPt: number,
 //   valueMin: number|null, valueMax: number|null, showValueAxis, showCategoryAxis,
+//   valueFormat: { code: string|null, linked: boolean } (the value axis's number format),
 //   groups: [{ kind, barDir, grouping, gapWidth, overlap, holeSize, firstAngle,
-//              series: [{ name, color, pointColors, categories, values, labels, marker }] }]
+//              series: [{ name, color, pointColors, categories, values, formatCode,
+//                         labels: { value, percent, category, format }|null, marker }] }]
 // }
+//
+// formatCode is an Excel number format ("0%", "#,##0.00", "$#,##0"); null means General.
+// A label's or axis's own format is used unless it is linked to the source data,
+// in which case the series' cached format (formatCode) applies.
 
 import { resolveColorEl } from './color.js';
 import { child, children, findFirst, intAttr, parseXml } from './xml.js';
@@ -40,6 +46,31 @@ function textOf(el) {
 // Points per series that are read. Excel's own limit for 2-D charts was 32,000;
 // a part claiming more (ptCount="1000000000") would otherwise allocate that many.
 const MAX_POINTS = 32000;
+// Excel's own limit for a number format code.
+const MAX_FORMAT = 255;
+
+/** A format code as stored (null when absent, empty, "General" or too long to be real). */
+function formatCode(raw) {
+  if (raw == null) return null;
+  const code = String(raw).trim();
+  if (!code || code.length > MAX_FORMAT || /^general$/i.test(code)) return null;
+  return code;
+}
+
+/**
+ * A <c:numFmt> as { code, linked }: linked when it is absent or follows the
+ * source data (sourceLinked="1"), so the series' cached format applies.
+ */
+function numFmt(el) {
+  if (!el || ['1', 'true'].includes(el.getAttribute('sourceLinked') ?? '0')) return { code: null, linked: true };
+  return { code: formatCode(el.getAttribute('formatCode')), linked: false };
+}
+
+/** The cached format of a <c:val> (<c:numCache><c:formatCode>). */
+function cachedFormat(refEl) {
+  const cache = findFirst(refEl, 'numCache') || findFirst(refEl, 'numLit');
+  return formatCode(child(cache, 'formatCode')?.textContent);
+}
 
 /** Cached points of a <c:cat> / <c:val> as an array (null for missing points). */
 function cachedPoints(refEl, numeric) {
@@ -72,7 +103,9 @@ function labelFlags(dLbls) {
     percent: isOn(child(dLbls, 'showPercent')),
     category: isOn(child(dLbls, 'showCatName')),
   };
-  return flags.value || flags.percent || flags.category ? flags : null;
+  if (!(flags.value || flags.percent || flags.category)) return null;
+  flags.format = numFmt(child(dLbls, 'numFmt'));
+  return flags;
 }
 
 function parseGroup(el, kind, theme, firstSeriesIndex) {
@@ -107,6 +140,7 @@ function parseGroup(el, kind, theme, firstSeriesIndex) {
       pointColors,
       categories: cachedPoints(child(ser, 'cat'), false),
       values: cachedPoints(child(ser, 'val'), true),
+      formatCode: cachedFormat(child(ser, 'val')),
       labels: labelFlags(child(ser, 'dLbls')) || groupLabels,
       marker,
     });
@@ -159,6 +193,7 @@ export function parseChart(chartXml, theme) {
     fontPt: defRPr?.hasAttribute('sz') ? intAttr(defRPr, 'sz', 1000) / 100 : 10,
     valueMin: num(child(scaling, 'min')),
     valueMax: num(child(scaling, 'max')),
+    valueFormat: numFmt(child(valAx, 'numFmt')),
     showValueAxis: !isOn(child(valAx, 'delete')),
     showCategoryAxis: !isOn(child(child(plot, 'catAx'), 'delete')),
     palette: [1, 2, 3, 4, 5, 6].map((i) => theme.resolveColor(`accent${i}`)),

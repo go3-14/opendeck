@@ -46,21 +46,24 @@ function relsPathFor(partPath) {
 
 /**
  * Reads a part's relationships as [{ id, type, target }] with resolved targets.
+ * External relationships are left out unless `external` is a list: they are
+ * added to it instead, as [{ id, type, target }] with the target as written.
  * Returns [] when the part has no .rels file.
  */
-async function readRels(zip, partPath) {
+async function readRels(zip, partPath, external = null) {
   const entry = zip.file(relsPathFor(partPath));
   if (!entry) return [];
   const doc = parseXml(await readText(entry));
   const out = [];
   for (const rel of doc.getElementsByTagName('*')) {
     if (rel.localName !== 'Relationship') continue;
-    if (rel.getAttribute('TargetMode') === 'External') continue;
-    out.push({
-      id: rel.getAttribute('Id'),
-      type: rel.getAttribute('Type') || '',
-      target: resolveTarget(partPath, rel.getAttribute('Target') || ''),
-    });
+    const id = rel.getAttribute('Id');
+    const type = rel.getAttribute('Type') || '';
+    if (rel.getAttribute('TargetMode') === 'External') {
+      external?.push({ id, type, target: rel.getAttribute('Target') || '' });
+      continue;
+    }
+    out.push({ id, type, target: resolveTarget(partPath, rel.getAttribute('Target') || '') });
   }
   return out;
 }
@@ -101,6 +104,7 @@ async function orderedSlidePaths(zip, existingSlidePaths) {
  *   imageRels: Map<string, Map<string, string>>,
  *   diagrams: Map<string, Map<string, string>>,
  *   charts: Map<string, Map<string, string>>,
+ *   links: Map<string, Map<string, string>>,
  *   notes: Map<string, string>,
  *   tableStylesXml: string|null,
  *   presentationXml: string|null,
@@ -115,6 +119,8 @@ async function orderedSlidePaths(zip, existingSlidePaths) {
  *     drawing XML PowerPoint stores next to it (what we render instead of the badge)
  *   - notes: slide path → speaker notes as plain text (paragraphs separated by newlines)
  *   - charts: per slide, chart relationship rId → chart part XML
+ *   - links: per slide, layout and master, external hyperlink rId → target URL as
+ *     written in the file (untrusted: parse-slide.js decides which ones are safe)
  *   - tableStylesXml: ppt/tableStyles.xml, if present
  */
 export async function unzipPptx(arrayBuffer) {
@@ -139,9 +145,13 @@ export async function unzipPptx(arrayBuffer) {
 
   // ── Relationships ─────────────────────────────────────────────────────────
   const relsByPart = new Map();
+  const links = new Map();
   await Promise.all(
     [...slidePaths, ...layoutPaths, ...masterPaths].map(async (p) => {
-      relsByPart.set(p, await readRels(zip, p));
+      const external = [];
+      relsByPart.set(p, await readRels(zip, p, external));
+      const hyperlinks = external.filter((r) => r.type.endsWith('/hyperlink') && r.id && r.target);
+      if (hyperlinks.length) links.set(p, new Map(hyperlinks.map((r) => [r.id, r.target])));
     }),
   );
   const firstTarget = (part, typeSuffix) =>
@@ -226,6 +236,6 @@ export async function unzipPptx(arrayBuffer) {
 
   return {
     slideXmls, layoutXmls, masterXmls, themeXml, themeXmls, media,
-    slideRels, imageRels, diagrams, charts, notes, tableStylesXml, presentationXml, slidePaths, layoutPaths, masterPaths,
+    slideRels, imageRels, diagrams, charts, links, notes, tableStylesXml, presentationXml, slidePaths, layoutPaths, masterPaths,
   };
 }
