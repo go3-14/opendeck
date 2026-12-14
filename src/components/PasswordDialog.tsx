@@ -16,9 +16,14 @@ export function PasswordDialog({ request }: Props) {
   const [password, setPassword] = useState('')
   const input = useRef<HTMLInputElement>(null)
 
-  // Every request (a second one after a wrong password too) starts with an empty field.
-  useEffect(() => {
+  // Every request (a second one after a wrong password too) starts with an empty field,
+  // emptied in the same render that shows the request, so a stale value is never sent.
+  const [shown, setShown] = useState(request)
+  if (shown !== request) {
+    setShown(request)
     setPassword('')
+  }
+  useEffect(() => {
     if (request) requestAnimationFrame(() => input.current?.focus())
   }, [request])
 
