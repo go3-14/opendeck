@@ -272,7 +272,14 @@ async function zipLimits() {
   await scenario('zip limits: the fixture still opens and draws its pictures', async () => {
     const { page, problems } = await openVariant(fixture, 'fixture')
     await within(20000, showSlide(page, 5), 'slide 5')
-    check('zip limits: the fixture still opens and draws its pictures', near(await pixel(page, 205, 187), [220, 60, 60], 45))
+    // Slide 5's pictures are large and slow to decode, and the canvas keeps the previous
+    // slide until they are ready, so settle() can return first: wait for the picture.
+    let got = await pixel(page, 205, 187)
+    for (let i = 0; i < 50 && !near(got, [220, 60, 60], 45); i++) {
+      await page.waitForTimeout(200)
+      got = await pixel(page, 205, 187)
+    }
+    check('zip limits: the fixture still opens and draws its pictures', near(got, [220, 60, 60], 45), `got ${got}`)
     check('zip limits: no console errors on the fixture', problems.length === 0, problems.slice(0, 3).join(' | '))
     await page.close()
   })
