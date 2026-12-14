@@ -45,6 +45,16 @@ async function largeDeck(extra) {
   return file
 }
 
+/**
+ * Makes a slide's XML unreadable for the parser: groups nested so deep that walking
+ * them overflows the call stack. Shared with checks/model.mjs.
+ */
+export function breakSlide(xml) {
+  const depth = 20000
+  const open = '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="999" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+  return xml.replace('</p:spTree>', `${open.repeat(depth)}${'</p:grpSp>'.repeat(depth)}</p:spTree>`)
+}
+
 /** Rejects after `ms` (a hung page never answers page.evaluate). */
 const within = (ms, promise, what) => Promise.race([
   promise,
@@ -76,14 +86,13 @@ async function scenario(name, run) {
 }
 
 async function hostileDecks() {
-  // A slide whose freeform has a cubicBezTo with one point instead of three.
-  await scenario('bad slide: deck with a malformed cubicBezTo opens', async () => {
-    const file = await variant('bad-slide', {
-      'ppt/slides/slide7.xml': (xml) => xml.replace('<a:close/>', '<a:cubicBezTo><a:pt x="10" y="10"/></a:cubicBezTo><a:close/>'),
-    })
+  // A slide the parser cannot read: groups nested so deep that parsing them overflows the stack.
+  // (A malformed freeform no longer fails a slide; tests/checks/parser.mjs covers that.)
+  await scenario('bad slide: deck with an unreadable slide opens', async () => {
+    const file = await variant('bad-slide', { 'ppt/slides/slide7.xml': breakSlide })
     const page = await openVariant(file, 'bad slide')
     await page.waitForSelector('[aria-label="Slide 8"]')
-    check('bad slide: deck with a malformed cubicBezTo opens', true)
+    check('bad slide: deck with an unreadable slide opens', true)
     check('bad slide: every slide is listed', (await page.locator('aside button[aria-label^="Slide"]').count()) === 8)
     await within(20000, showSlide(page, 8), 'slide 8')
     check('bad slide: the other slides draw (slide 8 charts)', (await countColour(page, [648, 115, 936, 375], [255, 192, 0])) > 3000)

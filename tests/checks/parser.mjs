@@ -1,0 +1,105 @@
+// Parser and package reader: variants of the fixture deck that exercise
+// src/renderer/parse-slide.js and src/renderer/unzip.js, checked on the main canvas
+// (pixels), in the parsed model, or by the error the viewer shows.
+import fs from 'node:fs'
+import path from 'node:path'
+import JSZip from 'jszip'
+import {
+  browser, check, countColour, fixture, near, openDeck, origin, pixel, showSlide, watch, work,
+} from '../harness.mjs'
+
+const A = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+const DSP = 'http://schemas.microsoft.com/office/drawing/2008/diagram'
+
+/** The fixture deck with some parts rewritten ({ part: (xml) => xml }) or added ({ part: string }). */
+async function variant(name, edits, { compression = 'DEFLATE' } = {}) {
+  const zip = await JSZip.loadAsync(fs.readFileSync(fixture))
+  for (const [part, edit] of Object.entries(edits)) {
+    if (typeof edit === 'string') {
+      zip.file(part, edit)
+      continue
+    }
+    const xml = await zip.file(part).async('string')
+    const next = edit(xml)
+    if (next === xml) throw new Error(`${name}: the edit of ${part} changed nothing`)
+    zip.file(part, next)
+  }
+  const file = path.join(work, `${name}.pptx`)
+  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer', compression }))
+  return file
+}
+
+/** Rejects after `ms` (a hung page never answers). */
+const within = (ms, promise, what) => Promise.race([
+  promise,
+  new Promise((_, reject) => setTimeout(() => reject(new Error(`${what}: no answer after ${ms / 1000} s`)), ms)),
+])
+
+/** One isolated scenario: a failure (or a hang) is recorded and the next scenario still runs. */
+async function scenario(name, run) {
+  try {
+    await run()
+  } catch (err) {
+    check(name, false, String(err?.message ?? err))
+  }
+}
+
+/** Opens a deck in a new page and waits for all 8 slides; throws if the viewer shows an error. */
+async function openVariant(file, what) {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+  const problems = watch(page)
+  try {
+    await within(60000, openDeck(page, file), what)
+    if (await page.locator('[role=alert]').count()) throw new Error(`${what}: ${await page.locator('[role=alert]').first().innerText()}`)
+    await page.waitForSelector('[aria-label="Slide 8"]')
+    return { page, problems }
+  } catch (err) {
+    page.close({ runBeforeUnload: false }).catch(() => {})
+    throw err
+  }
+}
+
+/** Vertical extent [top, bottom] in slide points of the pixels of a colour inside a box, or null. */
+function inkRows(page, box, rgb, tol = 40) {
+  return page.evaluate(([b, want, t]) => {
+    const c = document.querySelector('main canvas')
+    const k = c.width / 960
+    const [x0, y0, x1, y1] = b.map((v) => Math.round(v * k))
+    const w = x1 - x0
+    const d = c.getContext('2d').getImageData(x0, y0, w, y1 - y0).data
+    let top = null
+    let bottom = null
+    for (let i = 0; i < d.length; i += 4) {
+      if (Math.abs(d[i] - want[0]) < t && Math.abs(d[i + 1] - want[1]) < t && Math.abs(d[i + 2] - want[2]) < t) {
+        const row = Math.floor(i / 4 / w)
+        top ??= row
+        bottom = row
+      }
+    }
+    return top == null ? null : [(y0 + top) / k, (y0 + bottom) / k]
+  }, [box, rgb, tol])
+}
+
+// ─── Freeform path points ─────────────────────────────────────────────────────
+
+async function freeformPoints() {
+  // Slide 7's freeform gets a cubicBezTo with one point instead of three.
+  await scenario('freeform: a malformed cubicBezTo drops only that freeform', async () => {
+    const file = await variant('bad-freeform', {
+      'ppt/slides/slide7.xml': (xml) => xml.replace('<a:close/>', '<a:cubicBezTo><a:pt x="10" y="10"/></a:cubicBezTo><a:close/>'),
+    })
+    const { page, problems } = await openVariant(file, 'bad freeform')
+    await within(20000, showSlide(page, 7), 'slide 7')
+    const bg = await pixel(page, 20, 20)
+    check('freeform: the slide with a malformed cubicBezTo is drawn, not a placeholder', !near(bg, [244, 244, 245], 3), `got ${bg}`)
+    check('freeform: the rest of that slide draws (table header)', near(await pixel(page, 300, 320), [68, 114, 196]))
+    check('freeform: the rest of that slide draws (SmartArt)', near(await pixel(page, 275, 130), [197, 90, 17]))
+    check('freeform: the malformed freeform itself is not drawn', (await countColour(page, [580, 120, 716, 255], [0, 176, 240])) === 0)
+    check('freeform: no slide was reported unreadable', !problems.some((p) => /could not be read/.test(p)), problems.slice(0, 2).join(' | '))
+    await page.close()
+  })
+}
+
+export default async function parser() {
+  await freeformPoints()
+}

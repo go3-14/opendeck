@@ -485,12 +485,23 @@ function parseShadow(spPrs, pc) {
   return null;
 }
 
-/** <a:custGeom> → list of paths in their own coordinate space, or null if unusable. */
+// Points each path command takes (<a:pt> children). A command with any other count is malformed.
+const PATH_POINTS = { moveTo: 1, lnTo: 1, cubicBezTo: 3, quadBezTo: 2 };
+const PATH_LETTER = { moveTo: 'M', lnTo: 'L', cubicBezTo: 'C', quadBezTo: 'Q' };
+
+/**
+ * <a:custGeom> → { paths, malformed }. paths: the usable paths in their own coordinate
+ * space. A path that uses guide-name formulas (not supported) is left out; one with a
+ * malformed command (a wrong number of points) is left out and sets
+ * `malformed`, so that freeform is dropped instead of failing the whole slide.
+ */
 function parseCustGeom(custGeom) {
   const paths = [];
+  let malformed = false;
   for (const p of children(child(custGeom, 'pathLst'), 'path')) {
     const cmds = [];
     let valid = true;
+    let broken = false;
     const pt = (el) => {
       const x = parseInt(el?.getAttribute('x'), 10);
       const y = parseInt(el?.getAttribute('y'), 10);
@@ -498,33 +509,34 @@ function parseCustGeom(custGeom) {
       return [x || 0, y || 0];
     };
     for (const c of p.children) {
-      switch (c.localName) {
-        case 'moveTo': cmds.push(['M', ...pt(child(c, 'pt'))]); break;
-        case 'lnTo': cmds.push(['L', ...pt(child(c, 'pt'))]); break;
-        case 'cubicBezTo': { const [a, b, d] = children(c, 'pt').map(pt); cmds.push(['C', ...a, ...b, ...d]); break; }
-        case 'quadBezTo': { const [a, b] = children(c, 'pt').map(pt); cmds.push(['Q', ...a, ...b]); break; }
-        case 'arcTo':
-          cmds.push(['A', intAttr(c, 'wR'), intAttr(c, 'hR'), intAttr(c, 'stAng') / 60000, intAttr(c, 'swAng') / 60000]);
-          break;
-        case 'close': cmds.push(['Z']); break;
-        default: break;
-      }
+      const name = c.localName;
+      if (PATH_POINTS[name]) {
+        const pts = children(c, 'pt');
+        if (pts.length !== PATH_POINTS[name]) { broken = true; break; }
+        cmds.push([PATH_LETTER[name], ...pts.flatMap(pt)]);
+      } else if (name === 'arcTo') {
+        cmds.push(['A', intAttr(c, 'wR'), intAttr(c, 'hR'), intAttr(c, 'stAng') / 60000, intAttr(c, 'swAng') / 60000]);
+      } else if (name === 'close') cmds.push(['Z']);
     }
-    if (valid && cmds.length) {
+    if (broken) malformed = true;
+    else if (valid && cmds.length) {
       paths.push({
         w: intAttr(p, 'w', 0), h: intAttr(p, 'h', 0),
         fill: p.getAttribute('fill') !== 'none', cmds,
       });
     }
   }
-  return paths.length ? paths : null;
+  return { paths, malformed };
 }
 
 function parseGeometry(spPrEl) {
   const cust = child(spPrEl, 'custGeom');
   if (cust) {
-    const custom = parseCustGeom(cust);
-    if (custom) return { geometry: 'custom', adj: undefined, custom };
+    const { paths, malformed } = parseCustGeom(cust);
+    if (paths.length || malformed) {
+      // A malformed freeform with nothing usable left draws no outline (its text still shows).
+      return { geometry: 'custom', adj: undefined, custom: paths };
+    }
   }
   const prst = child(spPrEl, 'prstGeom');
   if (!prst) return { geometry: 'rect', adj: undefined, custom: null };
