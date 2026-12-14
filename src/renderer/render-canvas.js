@@ -56,9 +56,9 @@ const naturalSize = (img) => [img.naturalWidth ?? img.width, img.naturalHeight ?
 const limits = {
   imageBytes: 512 * 1024 * 1024, // decoded pictures kept; the least recently used go first
   imagePixels: 100e6, // a bigger picture is decoded at a reduced size
+  imageTimeoutMs: 30000, // never hang a render on a broken image
   renderPixels: 72e6, // finished slides kept (about eight full-screen slides on a 2× display)
 };
-const IMAGE_TIMEOUT_MS = 30000; // never hang a render on a broken image
 
 // loadBlob function → { key, promise, img, retry, bytes, pins }; insertion order doubles as LRU order
 const imageCache = new Map();
@@ -165,8 +165,9 @@ async function decodeBlob(blob) {
 /**
  * The cache entry for a lazy media loader, starting the decode if needed.
  * `entry.promise` resolves to the image, or to null on failure; `entry.retry` is then
- * true if the failure may be temporary (reading the file failed or timed out), and such
- * entries are dropped so the next render tries again.
+ * true if the failure may be temporary (it timed out), and such entries are dropped so
+ * the next render tries again. Any other failure is kept: unzip.js keeps a failed read's
+ * rejected promise, and undecodable bytes stay undecodable, so retrying cannot help.
  */
 function imageEntry(loadBlob) {
   const cached = imageCache.get(loadBlob);
@@ -181,11 +182,10 @@ function imageEntry(loadBlob) {
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => {
       timedOut = true;
-      reject(new Error(`timed out after ${IMAGE_TIMEOUT_MS / 1000}s`));
-    }, IMAGE_TIMEOUT_MS);
+      reject(new Error(`timed out after ${limits.imageTimeoutMs / 1000}s`));
+    }, limits.imageTimeoutMs);
   });
-  let read = false;
-  const decode = loadBlob().then((blob) => { read = true; return decodeBlob(blob); });
+  const decode = Promise.resolve().then(loadBlob).then(decodeBlob);
   decode.then((img) => { if (timedOut) img?.close?.(); }, () => {}); // a late picture nobody will draw
   entry.promise = Promise.race([decode, timeout])
     .then((img) => {
@@ -202,8 +202,7 @@ function imageEntry(loadBlob) {
     })
     .catch((err) => {
       console.warn('[Opendeck] Image failed to load:', err);
-      // Undecodable bytes stay so; a failed read or a timeout may not.
-      entry.retry = !read || timedOut;
+      entry.retry = timedOut;
       if (entry.retry) dropImage(entry);
       return null;
     })
@@ -1197,8 +1196,9 @@ export function clearCaches() {
 }
 
 /**
- * Changes the memory budgets: `imageBytes` (decoded pictures), `imagePixels` (largest
- * picture decoded at full size) and `renderPixels` (finished slides). Applies from now on.
+ * Changes the limits: `imageBytes` (decoded pictures), `imagePixels` (largest picture
+ * decoded at full size), `renderPixels` (finished slides) and `imageTimeoutMs` (how long
+ * a picture may take to load). Applies from now on.
  */
 export function configureCaches(next) {
   for (const k of Object.keys(limits)) if (Number.isFinite(next?.[k]) && next[k] > 0) limits[k] = next[k];

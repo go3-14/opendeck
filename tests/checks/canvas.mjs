@@ -158,17 +158,31 @@ async function images() {
       return got.some((v, k) => Math.abs(v - want[k]) > 6)
     }).length
 
-    // A picture whose file cannot be read once: the slide must not be cached without it.
+    // A picture that times out once: the slide must not be cached without it, and the
+    // next render retries it.
+    mod.configureCaches({ imageTimeoutMs: 300 })
     const good = await (await png(8, 8, '#00a000'))()
     let calls = 0
-    const flaky = () => { calls++; return calls === 1 ? Promise.reject(new Error('read failed')) : Promise.resolve(good) }
+    const flaky = () => { calls++; return calls === 1 ? new Promise(() => {}) : Promise.resolve(good) }
     const s = slide([box(0, 0, 10, 10, null), { type: 'image', x: 100, y: 100, w: 100, h: 100, rot: 0, loadBlob: flaky, crop: null, line: null }])
     const first = await render(s, { cache: true })
     const second = await render(s, { cache: true })
-    return { missing, N, firstPixel: rgb(first.canvas, 150, 150), secondPixel: rgb(second.canvas, 150, 150), calls }
+
+    // A picture that cannot be read (unzip.js keeps the rejected promise) or decoded is a
+    // permanent failure: it is not retried, and the slide is cached.
+    let badCalls = 0
+    const unreadable = () => { badCalls++; return Promise.reject(new Error('corrupt part')) }
+    const undecodable = () => { badCalls++; return Promise.resolve(new Blob(['not an image'], { type: 'image/png' })) }
+    const bad = slide([{ type: 'image', x: 0, y: 0, w: 50, h: 50, rot: 0, loadBlob: unreadable, crop: null, line: null },
+      { type: 'image', x: 60, y: 0, w: 50, h: 50, rot: 0, loadBlob: undecodable, crop: null, line: null }])
+    const b1 = await render(bad, { cache: true })
+    const b2 = await render(bad, { cache: true })
+    const badCached = b1.ok && b2.ok && badCalls === 2
+    return { missing, N, firstPixel: rgb(first.canvas, 150, 150), secondPixel: rgb(second.canvas, 150, 150), calls, badCached, badCalls }
   })
   check('canvas: a slide with more pictures than the old cache limit draws every picture', r.missing === 0, `${r.missing} of ${r.N} missing`)
-  check('canvas: a slide drawn while a picture failed is not cached; the next render retries it',
+  check('canvas: an unreadable or undecodable picture is a cached failure, not retried', r.badCached, JSON.stringify(r))
+  check('canvas: a slide drawn while a picture timed out is not cached; the next render retries it',
     near(r.firstPixel, [255, 255, 255], 4) && near(r.secondPixel, [0, 160, 0]) && r.calls === 2, JSON.stringify(r))
   const unexpected = problems.filter((p) => !/Image failed to load/.test(p))
   check('canvas: pictures draw without console errors', unexpected.length === 0, unexpected.join(' | '))
@@ -183,7 +197,8 @@ async function cacheLimits() {
     // Record every decode and every bitmap, to see what is decoded and what is closed.
     const bitmaps = []
     const real = window.createImageBitmap.bind(window)
-    window.createImageBitmap = async (...args) => { const b = await real(...args); bitmaps.push(b); return b }
+    const sizes = []
+    window.createImageBitmap = async (...args) => { const b = await real(...args); bitmaps.push(b); sizes.push([b.width, b.height]); return b }
 
     // A "deck" of 12 large photos (1000×1000, 4 MB decoded each), one per slide,
     // under a 10 MB image budget and a 400k-pixel render budget (a slide is 120k pixels).
