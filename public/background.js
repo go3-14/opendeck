@@ -10,26 +10,39 @@ const IDB_STORE_NAME = 'pptx_store';
 // PDFs are handled too (rendered with pdf.js in the viewer).
 const PRESENTATION_EXTENSIONS = ['pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm', 'pdf'];
 const EXTENSION_RE = new RegExp(`\\.(${PRESENTATION_EXTENSIONS.join('|')})$`, 'i');
-const PRESENTATION_MIMES = new Set([
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  'application/vnd.openxmlformats-officedocument.presentationml.slideshow',
-  'application/vnd.openxmlformats-officedocument.presentationml.template',
-  'application/vnd.ms-powerpoint.presentation.macroenabled.12',
-  'application/vnd.ms-powerpoint.slideshow.macroenabled.12',
-  'application/vnd.ms-powerpoint.template.macroenabled.12',
-  'application/pdf',
-]);
+// Media types of the same files, with the extension each one stands for.
+const MIME_EXTENSIONS = {
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+  'application/vnd.openxmlformats-officedocument.presentationml.slideshow': 'ppsx',
+  'application/vnd.openxmlformats-officedocument.presentationml.template': 'potx',
+  'application/vnd.ms-powerpoint.presentation.macroenabled.12': 'pptm',
+  'application/vnd.ms-powerpoint.slideshow.macroenabled.12': 'ppsm',
+  'application/vnd.ms-powerpoint.template.macroenabled.12': 'potm',
+  'application/pdf': 'pdf',
+};
+const PRESENTATION_MIMES = new Set(Object.keys(MIME_EXTENSIONS));
 const STALE_HANDOFF_MS = 60 * 60 * 1000; // 1 hour
 
 // Access to websites is optional: the user turns it on in the viewer's settings.
 const hasHostAccess = () => chrome.permissions.contains({ origins: ['<all_urls>'] });
 const SETTINGS_URL = `${VIEWER_URL}?mode=manual&settings=1`;
+
+// ─── State that outlives the worker ──────────────────────────────────────────
+// The browser stops an idle worker and starts a fresh one for the next event, so
+// anything that must last for the browser session is kept in storage.session
+// (memory only, cleared when the browser closes). The in-memory copies cover
+// events that arrive before a storage write has finished.
+const session = chrome.storage.session;
+const NOTIFIED_KEY = 'notifiedNoAccess';
+const undecidedKey = (id) => `undecided:${id}`;
 let notifiedNoAccess = false;
 
 /** Tells the user (once per browser session) how to allow opening downloads. */
-function notifyNeedsAccess() {
+async function notifyNeedsAccess() {
   if (notifiedNoAccess) return;
   notifiedNoAccess = true;
+  if ((await session.get(NOTIFIED_KEY))[NOTIFIED_KEY]) return;
+  await session.set({ [NOTIFIED_KEY]: true });
   chrome.notifications.create('pptx-needs-access', {
     type: 'basic',
     iconUrl: chrome.runtime.getURL('icons/icon128.png'),
@@ -55,25 +68,37 @@ chrome.runtime.onInstalled.addListener((details) => {
 // While website access is granted, opening a URL that ends in .pdf is redirected
 // to the viewer, which fetches and draws the file. The redirect rule is removed
 // again when the access is taken away, which restores the browser's own viewer.
-const PDF_RULE_ID = 1;
+const PDF_RULE_ID = 1; // web addresses
+const LOCAL_PDF_RULE_ID = 2; // files on the computer
+
+/** A rule that sends .pdf addresses matching the scheme pattern to the viewer. */
+function pdfRule(id, schemes, extraCondition) {
+  return {
+    id,
+    priority: 1,
+    action: { type: 'redirect', redirect: { regexSubstitution: VIEWER_URL + '?mode=url&src=\\1' } },
+    condition: {
+      regexFilter: `^((?:${schemes})://[^?#]*\\.pdf(?:\\?[^#]*)?)(?:#.*)?$`,
+      isUrlFilterCaseSensitive: false,
+      resourceTypes: ['main_frame'],
+      ...extraCondition,
+    },
+  };
+}
 
 async function syncPdfRule() {
   try {
     const access = await hasHostAccess();
     await chrome.declarativeNetRequest.updateDynamicRules({
-      removeRuleIds: [PDF_RULE_ID],
+      removeRuleIds: [PDF_RULE_ID, LOCAL_PDF_RULE_ID],
       addRules: access
-        ? [{
-            id: PDF_RULE_ID,
-            priority: 1,
-            action: { type: 'redirect', redirect: { regexSubstitution: VIEWER_URL + '?mode=url&src=\\1' } },
-            condition: {
-              // Web addresses and (with "Allow access to file URLs" on) PDFs opened from the computer.
-              regexFilter: '^((?:https?|file)://[^?#]*\\.pdf(?:\\?[^#]*)?)(?:#.*)?$',
-              isUrlFilterCaseSensitive: false,
-              resourceTypes: ['main_frame'],
-            },
-          }]
+        ? [
+            // Only plain page loads: a form sent to a .pdf address goes to the site as usual.
+            pdfRule(PDF_RULE_ID, 'https?', { requestMethods: ['get'] }),
+            // PDFs opened from the computer (with "Allow access to file URLs" on). These
+            // requests have no HTTP method, so they get a rule of their own.
+            pdfRule(LOCAL_PDF_RULE_ID, 'file'),
+          ]
         : [],
     });
   } catch (err) {
@@ -86,10 +111,41 @@ chrome.runtime.onStartup.addListener(syncPdfRule);
 chrome.permissions.onAdded.addListener(syncPdfRule);
 chrome.permissions.onRemoved.addListener(syncPdfRule);
 
-// Deduplication: prevent processing the same download twice
-const processingIds = new Set();
-// Downloads whose filename/MIME were not known yet at onCreated time.
+// Each download is handled at most once. Two events for the same download can
+// arrive close together (a name and a media type, say), and the worker may have
+// restarted in between, so the claim is kept both in memory, taken before any
+// await, and in storage.session.
+const claimedIds = new Set();
+const claimedKey = (id) => `claimed:${id}`;
+
+/** Resolves to true for the first caller only, in this worker and across restarts. */
+function claimDownload(id) {
+  if (claimedIds.has(id)) return Promise.resolve(false);
+  claimedIds.add(id); // synchronous: a second caller in this worker stops above
+  const key = claimedKey(id);
+  return session.get(key).then(async (stored) => {
+    if (stored[key]) return false;
+    await session.set({ [key]: true });
+    return true;
+  }).catch(() => true); // storage failed: the claim in memory still holds
+}
+// Downloads that had no file name yet at onCreated time.
 const undecidedIds = new Set();
+
+async function markUndecided(id) {
+  undecidedIds.add(id);
+  await session.set({ [undecidedKey(id)]: true });
+}
+
+async function isMarkedUndecided(id) {
+  if (undecidedIds.has(id)) return true;
+  return !!(await session.get(undecidedKey(id)))[undecidedKey(id)];
+}
+
+async function forgetUndecided(id) {
+  undecidedIds.delete(id);
+  await session.remove(undecidedKey(id));
+}
 
 // ─── Toolbar icon click → manual mode ────────────────────────────────────────
 chrome.action.onClicked.addListener(() => {
@@ -113,9 +169,13 @@ function isSupportedDocument(item) {
   return byName || byMime || byUrl;
 }
 
-/** True when we have no signal either way yet (Chrome fills these in later). */
+/**
+ * True while the browser has not chosen a file name yet. A media type alone does
+ * not settle it: files are often sent as application/octet-stream, and then only
+ * the name (from Content-Disposition, filled in later) says what they are.
+ */
 function isUndecided(item) {
-  return !item.filename && !item.mime;
+  return !item.filename;
 }
 
 /**
@@ -127,46 +187,87 @@ function isFetchable(url) {
   return /^(https?|file):\/\//i.test(url || '');
 }
 
+/** The last part of a path, without folders. */
+const baseName = (path) => (path || '').split(/[\\/]/).pop().trim();
+
 function nameFromUrl(url) {
   try {
-    return decodeURIComponent(new URL(url).pathname.split('/').pop()) || 'document';
+    return baseName(decodeURIComponent(new URL(url).pathname));
   } catch {
-    return 'presentation.pptx';
+    return '';
   }
 }
 
-function displayName(item) {
-  const fromPath = (item.filename || '').split(/[\\/]/).pop();
-  if (fromPath) return fromPath;
-  try {
-    return decodeURIComponent(new URL(item.finalUrl || item.url).pathname.split('/').pop()) || 'document';
-  } catch {
-    return 'presentation.pptx';
+/** The file name a server gave in its Content-Disposition header, or ''. */
+function nameFromDisposition(header) {
+  if (!header) return '';
+  // RFC 6266: filename*=charset'lang'percent-encoded takes precedence over filename=.
+  const extended = /filename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(header);
+  if (extended) {
+    try {
+      return baseName(decodeURIComponent(extended[1].trim().replace(/^"(.*)"$/, '$1')));
+    } catch {
+      // Malformed encoding: fall back to the plain parameter.
+    }
   }
+  const plain = /filename\s*=\s*(?:"((?:\\.|[^"\\])*)"|([^;]+))/i.exec(header);
+  if (!plain) return '';
+  return baseName(plain[1] !== undefined ? plain[1].replace(/\\(.)/g, '$1') : plain[2]);
+}
+
+/**
+ * Picks the file name to show, from the candidates in order of trust. The first
+ * one with a known extension wins (null if it promises a different kind of file
+ * than the bytes are). Without any, the first name gets an extension from the
+ * media type, or from the bytes.
+ */
+function chooseName(candidates, mime, kind) {
+  const names = candidates.filter(Boolean);
+  const named = names.find((n) => EXTENSION_RE.test(n));
+  if (named) return nameFitsKind(named, kind) ? named : null;
+  const fromMime = MIME_EXTENSIONS[(mime || '').split(';')[0].trim().toLowerCase()];
+  const ext = fromMime && (fromMime === 'pdf') === (kind === 'pdf') ? fromMime : kind === 'pdf' ? 'pdf' : 'pptx';
+  return `${names[0] || 'document'}.${ext}`;
 }
 
 // ─── Download interception ────────────────────────────────────────────────────
-// The native download is left alone until the bytes are safely stored. If
-// anything fails, the user still gets their normal download.
+// The browser's own download is never cancelled for a web address, so the user
+// keeps the file whatever happens in the viewer.
 chrome.downloads.onCreated.addListener((item) => {
+  // Downloads in private windows are left to the browser. The manifest already keeps
+  // the extension out of them; this guards against a browser that still reports them.
+  if (item.incognito) return;
   if (isSupportedDocument(item)) {
     handlePptxDownload(item);
   } else if (isUndecided(item)) {
-    undecidedIds.add(item.id);
+    markUndecided(item.id).catch((err) => console.warn('[Opendeck] Could not remember a download:', err));
   }
 });
 
-// filename / mime are often populated only after onCreated.
+// The name and media type are often filled in only after onCreated. A download
+// stays undecided until it has a name, or until it ends without one.
 chrome.downloads.onChanged.addListener(async (delta) => {
-  if (!undecidedIds.has(delta.id)) return;
-  if (!delta.filename && !delta.mime) return;
-  undecidedIds.delete(delta.id);
+  if (!delta.filename && !delta.mime && !delta.state) return;
   try {
+    if (!(await isMarkedUndecided(delta.id))) return;
     const [item] = await chrome.downloads.search({ id: delta.id });
-    if (item && isSupportedDocument(item)) handlePptxDownload(item);
+    if (!item || item.incognito) {
+      await forgetUndecided(delta.id);
+    } else if (isSupportedDocument(item)) {
+      await forgetUndecided(delta.id);
+      handlePptxDownload(item);
+    } else if (!isUndecided(item) || item.state !== 'in_progress') {
+      await forgetUndecided(delta.id);
+    }
   } catch (err) {
     console.error('[Opendeck] Could not look up download:', err);
   }
+});
+
+chrome.downloads.onErased.addListener((id) => {
+  forgetUndecided(id).catch(() => {});
+  claimedIds.delete(id);
+  session.remove(claimedKey(id)).catch(() => {});
 });
 
 // ─── IndexedDB helpers ────────────────────────────────────────────────────────
@@ -212,17 +313,57 @@ async function sweepStaleHandoffs() {
   }
 }
 
-chrome.runtime.onStartup.addListener(sweepStaleHandoffs);
-chrome.runtime.onInstalled.addListener(sweepStaleHandoffs);
+// Every time the worker starts (the browser stops it when idle), not only at
+// browser start-up, so no copy outlives the hour by much.
+sweepStaleHandoffs();
 
 // ─── Fetch + store ────────────────────────────────────────────────────────────
-async function fetchAndStore(url, filename) {
+/** Thrown when the fetched bytes are not a presentation or PDF (a web page, say). */
+class NotADocumentError extends Error {}
+
+const startsWith = (bytes, at, signature) => signature.every((b, i) => bytes[at + i] === b);
+const ZIP_SIGNATURE = [0x50, 0x4b, 0x03, 0x04]; // "PK\3\4": presentations are ZIP packages
+const PDF_SIGNATURE = [0x25, 0x50, 0x44, 0x46, 0x2d]; // "%PDF-"
+
+/** 'zip' or 'pdf' when the bytes start like one, otherwise null. */
+function documentKind(buffer) {
+  const bytes = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 1024));
+  if (startsWith(bytes, 0, ZIP_SIGNATURE)) return 'zip';
+  // PDF readers accept a header that follows a few stray bytes, so look a little further in.
+  for (let i = 0; i + PDF_SIGNATURE.length <= bytes.length; i++) {
+    if (startsWith(bytes, i, PDF_SIGNATURE)) return 'pdf';
+  }
+  return null;
+}
+
+/** True when the name's extension promises the kind of file the bytes are. */
+function nameFitsKind(name, kind) {
+  const ext = (name.match(EXTENSION_RE) || [])[1];
+  return !ext || (ext.toLowerCase() === 'pdf') === (kind === 'pdf');
+}
+
+/**
+ * Fetches the file and keeps it in IndexedDB for the viewer, which gets only an
+ * opaque key in its address. Throws NotADocumentError, and stores nothing, when
+ * the bytes are not a presentation or PDF.
+ *
+ * The name comes from the server's Content-Disposition header when it sends one,
+ * then from `names` (in order; a function is called once the bytes are in), so a file found by its media type alone keeps its
+ * real name and extension (a .ppsx then opens as a slideshow).
+ */
+async function fetchAndStore(url, names = [], mime = '') {
   const response = await fetch(url, { credentials: 'include' });
   if (!response.ok) throw new Error(`Fetch failed: ${response.status} ${response.statusText}`);
 
   const bytes = await response.arrayBuffer();
-  // Keep the bytes in IndexedDB. chrome.storage is intended for JSON-like
-  // values; pass only an opaque key in the tab URL.
+  const kind = documentKind(bytes);
+  const filename = kind && chooseName(
+    [nameFromDisposition(response.headers.get('content-disposition')), ...(typeof names === 'function' ? await names() : names)],
+    response.headers.get('content-type') || mime,
+    kind,
+  );
+  if (!filename) throw new NotADocumentError(`Not a presentation or PDF: ${url}`);
+
   const handoffId = crypto.randomUUID();
   const db = await openIdb();
   try {
@@ -233,54 +374,69 @@ async function fetchAndStore(url, filename) {
   return handoffId;
 }
 
-// ─── Main handler ─────────────────────────────────────────────────────────────
-async function handlePptxDownload(item) {
-  if (processingIds.has(item.id)) return;
-
-  const url = item.finalUrl || item.url;
-  if (!isFetchable(url)) {
-    // blob:/data: URLs can't be re-fetched from the service worker.
-    // Leave the native download untouched.
-    console.warn('[Opendeck] Not intercepting download with an unsupported URL:', url);
-    return;
-  }
-
-  if (!(await hasHostAccess())) {
-    // No permission yet: leave the native download alone and explain how to enable this.
-    notifyNeedsAccess();
-    return;
-  }
-
-  processingIds.add(item.id);
+/**
+ * Opening a file from the computer makes the browser copy it into Downloads. The
+ * original stays where it was, so that copy is cancelled. A copy that already
+ * finished is left alone; only the cancelled entry is removed from the list.
+ */
+async function dropLocalCopy(id) {
   try {
-    const name = displayName(item);
-    const handoffId = await fetchAndStore(url, name);
+    await chrome.downloads.cancel(id);
+    const [after] = await chrome.downloads.search({ id });
+    if (after && after.state === 'interrupted') await chrome.downloads.erase({ id });
+  } catch (err) {
+    console.warn('[Opendeck] Could not cancel the copy of a local file:', err);
+  }
+}
 
-    // Bytes are safely stored: now stop the native download and clean up.
-    try {
-      await chrome.downloads.cancel(item.id);
-      await chrome.downloads.erase({ id: item.id });
-    } catch (err) {
-      console.warn('[Opendeck] Could not cancel native download:', err);
+// ─── Main handler ─────────────────────────────────────────────────────────────
+// The browser's own download always carries on: the viewer opens a copy of the
+// file, so nothing is lost if the viewer fails or the file turns out not to be
+// a presentation. Only downloads of files already on the computer are cancelled.
+async function handlePptxDownload(item) {
+  if (item.incognito) return;
+  // Claimed before the first await, so a second event for this download stops here.
+  const claimed = claimDownload(item.id);
+  const url = item.finalUrl || item.url;
+  try {
+    if (!(await claimed)) return;
+    if (!isFetchable(url)) {
+      // blob:/data: URLs can't be re-fetched from the service worker.
+      console.warn('[Opendeck] Not opening a download with an unsupported URL:', url);
+      return;
+    }
+    if (!(await hasHostAccess())) {
+      // No permission yet: explain how to enable this.
+      notifyNeedsAccess();
+      return;
     }
 
+    // Looked up once the bytes have arrived: by then the browser has usually chosen
+    // the file name, even if it had none when the download started.
+    const names = () => chrome.downloads.search({ id: item.id })
+      .then(([now]) => [baseName(now?.filename), baseName(item.filename), nameFromUrl(url)])
+      .catch(() => [baseName(item.filename), nameFromUrl(url)]);
+    const handoffId = await fetchAndStore(url, names, item.mime);
+    if (/^file:/i.test(url)) await dropLocalCopy(item.id);
     await chrome.tabs.create({
       url: `${VIEWER_URL}?mode=intercepted&handoff=${encodeURIComponent(handoffId)}`,
     });
   } catch (err) {
-    // Native download keeps going, so the user is never left without the file.
-    console.error('[Opendeck] Failed to intercept download:', err);
+    if (err instanceof NotADocumentError) {
+      // Not something the viewer can show: the download is all the user needs.
+      console.warn('[Opendeck]', err.message);
+      return;
+    }
+    console.error('[Opendeck] Could not open download:', err);
     chrome.notifications.create(`pptx-error-${item.id}`, {
       type: 'basic',
       iconUrl: chrome.runtime.getURL('icons/icon128.png'),
       title: 'Opendeck — Could not open file',
       message: /^file:/i.test(url)
         ? 'To open local files directly, turn on "Allow access to file URLs" for this extension. The file will download normally.'
-        : 'The file will download normally. Open it later via the toolbar button.',
+        : 'The file is still in your downloads. You can open it later with the toolbar button.',
       priority: 1,
     });
-  } finally {
-    processingIds.delete(item.id);
   }
 }
 
@@ -306,7 +462,7 @@ chrome.contextMenus.onClicked.addListener(async (info) => {
     return;
   }
   try {
-    const handoffId = await fetchAndStore(url, nameFromUrl(url));
+    const handoffId = await fetchAndStore(url, [nameFromUrl(url)]);
     await chrome.tabs.create({
       url: `${VIEWER_URL}?mode=intercepted&handoff=${encodeURIComponent(handoffId)}`,
     });
@@ -318,7 +474,9 @@ chrome.contextMenus.onClicked.addListener(async (info) => {
       title: 'Opendeck — Could not open link',
       message: /^file:/i.test(url)
         ? 'Turn on "Allow access to file URLs" for this extension to open local files.'
-        : 'The file could not be fetched.',
+        : err instanceof NotADocumentError
+          ? 'The link does not lead to a presentation or PDF file.'
+          : 'The file could not be fetched.',
       priority: 1,
     });
   }

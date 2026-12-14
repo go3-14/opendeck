@@ -39,7 +39,7 @@ const releases = [
 ]
 
 const features = [
-  ['Several ways to open files', 'Toolbar icon, drag and drop, recent files, or links you right-click. Optionally, downloads open straight in the viewer. Install the web app to open files from your file manager.'],
+  ['Several ways to open files', 'Toolbar icon, drag and drop, recent files, or links you right-click. Optionally, downloads also open in the viewer, and the file still downloads as usual. Install the web app to open files from your file manager.'],
   ['Dark mode', 'Auto, light or dark, with slide colours inverted and pictures left alone. Slides fit your window, or zoom in.'],
   ['Draws what is in the file', 'Master and layout styles, shapes, pictures, tables, charts and SmartArt. Content it cannot draw is clearly marked.'],
   ['Presenter tools', 'Laser pointer, pen, slide grid, black and white screens, jump to any slide, and mouse-wheel paging.'],
@@ -58,7 +58,7 @@ const steps = [
 
 const faq = [
   ['A slide looks different from PowerPoint.', 'Opendeck draws slides itself from the file, so very unusual effects can differ. Open an issue with a small example and what you expected. Content it cannot draw is marked on the slide instead of silently dropped.'],
-  ['Why did downloads not open in the viewer?', "That feature is optional. Open the extension's Settings and turn on Open downloads and links here. Your browser then asks for access to websites, which is only used to read the file you just downloaded."],
+  ['Why did downloads not open in the viewer?', "That feature is optional. Open the extension's Settings and turn on Open downloads and links here. Your browser then asks for access to websites, which is only used to fetch the file you just downloaded, right-clicked or opened as a .pdf address. The download itself still finishes as usual. The extension does not run in private windows."],
   ['Does it edit presentations?', 'No. Opendeck is a viewer: open, search, present, copy, print and export. Your files are never changed.'],
   ['Can I double-click a file to open it in Opendeck?', 'Yes, with the web app. Open it from this site in Chrome or Edge and choose Install in the address bar. The installed app works offline and can open .pptx, .ppsx and .pdf files from your file manager: choose Open with, Opendeck, or make it the default app for that type. Like the extension, it reads files on your device and never uploads them. An extension cannot register for double-clicks itself; with the extension, use the toolbar button, drag the file onto the viewer or a browser tab, or for PDFs choose Open with, Edge or Chrome, and turn on Allow access to file URLs for Opendeck on the extensions page of your browser.'],
   ['Can it open PDFs?', 'Yes. PDFs open in the same viewer, with search, slideshow, printing and dark mode. With "Open downloads and links here" on, links to .pdf files open in Opendeck instead of the browser\'s PDF viewer; turn it off to get that viewer back.'],
@@ -67,7 +67,7 @@ const faq = [
 
 const privacy = [
   'Presentations are read and drawn on your device. No uploads, no analytics, no tracking.',
-  'Access to websites is optional and off until you turn it on in Settings. It is used only to fetch the file you just downloaded or right-clicked, and you can remove it at any time.',
+  'Access to websites is optional and off until you turn it on in Settings. It is used only to fetch the file you download, right-click or open as a .pdf address, with the cookies your browser holds for that site, and you can remove it at any time. Downloads still finish as usual, and the extension does not run in private windows.',
   'Recent files are kept in your browser only, and Settings can clear them. The web app keeps its own list, apart from the extension.',
   'The web app runs the same viewer from this site. After the first visit it works offline, and opening a file makes no network request at all.',
   'This site loads no third-party scripts, fonts or trackers.',

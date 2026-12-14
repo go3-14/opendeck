@@ -12,7 +12,7 @@
 - Some areas need no fixture deck: `canvas.mjs`, `charts.mjs`, `cjk.mjs` and `color.mjs` import the renderer from `/__renderer/` and draw hand-built slide models or chart XML; `parser.mjs`, `renderer.mjs`, `model.mjs`, `export.mjs` and `builds.mjs` build variants of the fixture deck (hidden slides, by-paragraph builds, broken or hostile parts).
 - Files by area: `renderer`, `model`, `parser`, `canvas`, `color`, `charts`, `cjk`, `builds` (rendering and parsing); `viewer`, `viewer-input`, `navigation`, `search`, `highlight`, `links`, `text`, `dark`, `recent`, `export` (the normal view); `slideshow`, `slideshow-input`, `presenter-window` (the slideshow); `pdf`, `pdf-images` (PDF); `decks` (your own decks, from `npm test -- path/to/decks`).
 
-The other scripts here: `visual.mjs` (pixel comparison with `baseline/<platform>/`), `extension.mjs` (the built extension's PDF-link redirect and download take-over, in Edge or Chromium), `webapp.mjs` (the web app in `docs/app/`, after `npm run site:build`), `bench.mjs` (load times; it generates a 300-slide deck with `make-stress-deck.mjs` and a 500-page PDF).
+The other scripts here: `visual.mjs` (pixel comparison with `baseline/<platform>/`), `extension.mjs` (the built extension's PDF-link redirect and download handling, in Edge or Chromium), `webapp.mjs` (the web app in `docs/app/`, after `npm run site:build`), `bench.mjs` (load times; it generates a 300-slide deck with `make-stress-deck.mjs` and a 500-page PDF).
 
 ```bash
 npm run build
