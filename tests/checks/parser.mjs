@@ -283,6 +283,57 @@ async function zipLimits() {
     check('zip limits: no console errors on the fixture', problems.length === 0, problems.slice(0, 3).join(' | '))
     await page.close()
   })
+
+  // ZIP64: the end record says "see the ZIP64 record" (0xffff entries). With bytes in front
+  // of the archive the record's offset is off by that much; such a file must still open.
+  await scenario('zip limits: a ZIP64 deck with bytes in front of it opens', async () => {
+    const file = zip64Fixture('zip64-prefixed', { prefix: 1000 })
+    const { page } = await openVariant(file, 'ZIP64 with a prefix')
+    check('zip limits: a ZIP64 deck with bytes in front of it opens', (await page.locator('aside button[aria-label^="Slide"]').count()) === 8)
+    await page.close()
+  })
+  await scenario('zip limits: a ZIP64 record declaring 1,000,000 parts is refused', async () => {
+    const error = await openError(zip64Fixture('zip64-many', { entries: 1000000 }), 'ZIP64 many parts')
+    check('zip limits: a ZIP64 record declaring 1,000,000 parts is refused with a clear error',
+      /too large to open safely/.test(error ?? ''), error ?? 'the deck opened')
+  })
+}
+
+/**
+ * The fixture rewritten as ZIP64: a ZIP64 end record and locator, and an end record whose
+ * counts and offsets say "see ZIP64". `prefix` bytes are put in front of the archive
+ * (offsets stay relative to the archive, as in a self-extracting file); `entries`
+ * overrides the count the ZIP64 record declares.
+ */
+function zip64Fixture(name, { prefix = 0, entries } = {}) {
+  const zip = fs.readFileSync(fixture)
+  const eocd = zip.length - 22
+  if (zip.readUInt32LE(eocd) !== 0x06054b50) throw new Error('fixture: no end record at the end')
+  const count = zip.readUInt16LE(eocd + 10)
+  const cdSize = zip.readUInt32LE(eocd + 12)
+  const cdOffset = zip.readUInt32LE(eocd + 16)
+  const z64 = Buffer.alloc(56)
+  z64.writeUInt32LE(0x06064b50, 0)
+  z64.writeBigUInt64LE(44n, 4) // size of the rest of the record
+  z64.writeUInt16LE(45, 12) // version made by
+  z64.writeUInt16LE(45, 14) // version needed
+  z64.writeBigUInt64LE(BigInt(entries ?? count), 24) // entries on this disk
+  z64.writeBigUInt64LE(BigInt(entries ?? count), 32) // entries in total
+  z64.writeBigUInt64LE(BigInt(cdSize), 40)
+  z64.writeBigUInt64LE(BigInt(cdOffset), 48)
+  const locator = Buffer.alloc(20)
+  locator.writeUInt32LE(0x07064b50, 0)
+  locator.writeBigUInt64LE(BigInt(eocd), 8) // where the ZIP64 record starts, within the archive
+  locator.writeUInt32LE(1, 16) // number of disks
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(0xffff, 8)
+  end.writeUInt16LE(0xffff, 10)
+  end.writeUInt32LE(0xffffffff, 12)
+  end.writeUInt32LE(0xffffffff, 16)
+  const file = path.join(work, `${name}.pptx`)
+  fs.writeFileSync(file, Buffer.concat([Buffer.alloc(prefix, 0x20), zip.subarray(0, eocd), z64, locator, end]))
+  return file
 }
 
 export default async function parser() {

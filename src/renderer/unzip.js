@@ -43,7 +43,8 @@ const tooLarge = (what) => new Error(`The file is too large to open safely: ${wh
 
 /**
  * Number of entries the archive's end-of-central-directory record declares (ZIP64
- * included), or null if it cannot be found. Read before JSZip lists them all.
+ * included), or null if it cannot be read here (then the count JSZip lists decides).
+ * Read before JSZip lists them all.
  */
 function declaredEntries(arrayBuffer) {
   if (!(arrayBuffer instanceof ArrayBuffer)) return null;
@@ -52,9 +53,12 @@ function declaredEntries(arrayBuffer) {
   for (let i = len - 22; i >= Math.max(0, len - 22 - 0xffff); i--) {
     if (view.getUint32(i, true) !== 0x06054b50) continue;
     const count = view.getUint16(i + 10, true);
-    if (count !== 0xffff || i < 20 || view.getUint32(i - 20, true) !== 0x07064b50) return count;
-    const at = Number(view.getBigUint64(i - 12, true)); // ZIP64 end-of-central-directory record
-    if (at + 56 > len || view.getUint32(at, true) !== 0x06064b50) return count;
+    if (count !== 0xffff) return count;
+    // 0xffff means "see the ZIP64 record". Its offset counts from the start of the archive,
+    // which is not the start of the file when bytes come before it: then leave it to JSZip.
+    if (i < 20 || view.getUint32(i - 20, true) !== 0x07064b50) return null;
+    const at = Number(view.getBigUint64(i - 12, true));
+    if (at + 56 > len || view.getUint32(at, true) !== 0x06064b50) return null;
     return Number(view.getBigUint64(at + 32, true));
   }
   return null;
