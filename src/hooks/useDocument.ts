@@ -3,7 +3,7 @@ import { isPdfFile, isPresentationFile, isSlideshowFile } from '@/lib/files'
 import { PdfCancelled, loadPdf, looksLikePdf } from '@/lib/pdf'
 import { prefetchAround } from '@/lib/prefetch'
 import { loadPptx, type Slide } from '@/lib/pptx'
-import { addRecent, loadRecent, type RecentEntry } from '@/lib/recent'
+import { addRecent, loadRecent, setRecentIndex, type RecentEntry } from '@/lib/recent'
 
 export type Status = 'empty' | 'loading' | 'ready'
 
@@ -12,6 +12,20 @@ export interface OpenOptions {
   ticket?: number
   /** Save the file to Recents (default true). */
   remember?: boolean
+  /** The slide to show first (0-based; default the first). */
+  startIndex?: number
+}
+
+/** How long the slide must stay put before it is saved as the place to resume from. */
+const SAVE_INDEX_DELAY = 500
+
+/**
+ * Points the page's URL at what is open, so a reload reopens it: the Recents entry,
+ * or, for a file too large to keep, a note that explains why it cannot be reopened.
+ */
+function replaceUrl(recentId: string | null) {
+  const query = recentId ? `?mode=recent&id=${encodeURIComponent(recentId)}` : '?mode=recent&reason=too-large'
+  history.replaceState(history.state, '', `${location.pathname}${query}`)
 }
 
 const askPdfPassword = async (wrong: boolean) =>
@@ -33,6 +47,8 @@ export function useDocument(refreshRecent: () => void) {
   const [presenting, setPresenting] = useState(false)
   // Changes with every document shown; DocumentView is keyed by it, so per-document state starts fresh.
   const [docId, setDocId] = useState(0)
+  // The Recents entry of the open file, where the slide being viewed is saved (null if not kept).
+  const [recentId, setRecentId] = useState<string | null>(null)
 
   // Every open takes a ticket; only the newest one may change what is shown, so an open
   // that started earlier and finishes later is dropped.
@@ -55,7 +71,7 @@ export function useDocument(refreshRecent: () => void) {
     setError(text)
   }, [])
 
-  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true }: OpenOptions = {}) => {
+  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true, startIndex = 0 }: OpenOptions = {}) => {
     if (!isCurrent(ticket)) return
     setError(null)
     setStatus('loading')
@@ -69,12 +85,22 @@ export function useDocument(refreshRecent: () => void) {
       setSlides(loaded)
       setOriginal({ bytes, name })
       setFilename(name)
-      setIndex(0)
+      setIndex(Math.max(0, Math.min(loaded.length - 1, Math.floor(startIndex) || 0)))
+      setRecentId(null)
       setDocId((id) => id + 1)
       setStatus('ready')
       // PowerPoint Show files (.ppsx) are meant to open straight into the slideshow.
       setPresenting(isSlideshowFile(name))
-      if (remember) void addRecent(name, bytes).then(refreshRecent).catch(() => undefined)
+      if (remember) {
+        void addRecent(name, bytes)
+          .then((id) => {
+            refreshRecent()
+            if (!isCurrent(ticket)) return
+            setRecentId(id)
+            replaceUrl(id)
+          })
+          .catch(() => undefined)
+      }
     } catch (err) {
       if (!isCurrent(ticket)) return
       console.error('[Opendeck] Failed to open presentation:', err)
@@ -103,14 +129,14 @@ export function useDocument(refreshRecent: () => void) {
   const openRecent = useCallback(
     async (entry: RecentEntry) => {
       const ticket = begin()
-      const bytes = await loadRecent(entry.id)
+      const stored = await loadRecent(entry.id)
       if (!isCurrent(ticket)) return
-      if (!bytes) {
+      if (!stored) {
         setError(`"${entry.name}" is no longer stored. Please choose the file again.`)
         refreshRecent()
         return
       }
-      await openBytes(bytes, entry.name, { ticket })
+      await openBytes(stored.bytes, entry.name, { ticket, startIndex: stored.entry.lastIndex })
     },
     [begin, isCurrent, openBytes, refreshRecent],
   )
@@ -119,6 +145,14 @@ export function useDocument(refreshRecent: () => void) {
     (i: number) => setIndex(Math.max(0, Math.min(slides.length - 1, i))),
     [slides.length],
   )
+
+  // Remember the slide being viewed, once it has stayed put for a moment, so reopening
+  // the file (from Recents, or by reloading the page) returns to it.
+  useEffect(() => {
+    if (!recentId) return
+    const timer = setTimeout(() => void setRecentIndex(recentId, index).catch(() => undefined), SAVE_INDEX_DELAY)
+    return () => clearTimeout(timer)
+  }, [recentId, index])
 
   // Keep the neighbouring slides' images decoded so paging is instant.
   useEffect(() => {

@@ -147,24 +147,57 @@
     background: #fff;
   }
 
-  .print-pages img {
-    display: block;
-    width: 100vw;
+  /* One sheet per slide. Named pages give each sheet its slide's orientation. */
+  .print-page {
+    display: flex;
+    flex-direction: column;
     height: 100vh;
-    object-fit: contain;
     break-after: page;
   }
 
-  .print-pages img.landscape {
+  .print-page.landscape {
     page: landscape;
   }
 
-  .print-pages img.portrait {
+  .print-page.portrait {
     page: portrait;
   }
 
-  .print-pages img:last-child {
+  .print-page:last-child {
     break-after: auto;
+  }
+
+  .print-page img {
+    display: block;
+    width: 100%;
+    min-height: 0;
+    flex: 1 1 auto;
+    object-fit: contain;
+  }
+
+  /* With notes: the slide on top, its notes below. Long notes continue on the next sheet. */
+  .print-page.with-notes {
+    height: auto;
+    min-height: 100vh;
+    padding: 12mm;
+    box-sizing: border-box;
+  }
+
+  .print-page.with-notes img {
+    flex: none;
+    height: 55vh;
+    object-position: top;
+  }
+
+  .print-notes {
+    margin-top: 8mm;
+    padding-top: 4mm;
+    border-top: 1px solid #999;
+    color: #000;
+    font-size: 11pt;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 }
 

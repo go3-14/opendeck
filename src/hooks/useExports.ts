@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PrintPage } from '@/components/PrintPages'
-import { mimeFor, saveBlob } from '@/lib/download'
+import { baseName, mimeFor, saveBlob } from '@/lib/download'
 import { isPdfPage } from '@/lib/pdf'
 import { exportPdf } from '@/lib/pdfExport'
 import { exportSlidesAsZip, type Slide } from '@/lib/pptx'
-import { slideToJpegUrl, slideToPng } from '@/lib/slideImage'
-import { outline, slideText } from '@/lib/slideText'
+import { slideToJpeg, slideToPng } from '@/lib/slideImage'
+import { outline, slideText, toMarkdown } from '@/lib/slideText'
 
 interface Options {
   slides: Slide[]
@@ -15,6 +15,11 @@ interface Options {
   setError: (message: string) => void
   showNotice: (message: string | null, forMs?: number) => void
 }
+
+/** The slides that print and export: hidden slides are left out, as PowerPoint does. */
+const visibleSlides = (slides: Slide[]) => slides.filter((s) => !s.hidden)
+
+const ALL_HIDDEN = 'Every slide is hidden, so there is nothing to print or export'
 
 /** Copy, print, download and export actions for the open document. */
 export function useExports({ slides, index, filename, original, setError, showNotice }: Options) {
@@ -44,31 +49,60 @@ export function useExports({ slides, index, filename, original, setError, showNo
   }
 
   // ── Print ─────────────────────────────────────────────────────────────────
-  // Printing / Save as PDF: render every slide, show them as pages, then open the print dialog.
+  // Printing / Save as PDF: render every visible slide, show them as pages, then open
+  // the print dialog. With notes, each page also shows the slide's speaker notes.
+  // The images are Blob URLs (a whole deck of data URLs would be held as huge strings);
+  // they are revoked once printing ends (afterprint), or if the document closes first.
   // True from the start of preparing the pages until printing ends, so a second Print
   // (a repeated Ctrl+P) does not open a second dialog.
   const printing = useRef(false)
-  const printDeck = async () => {
+  const printDeck = async (withNotes = false) => {
     if (printing.current) return
+    const visible = slides.map((slide, i) => ({ slide, number: i + 1 })).filter(({ slide }) => !slide.hidden)
+    if (!visible.length) { setError(ALL_HIDDEN); return }
     printing.current = true
+    const pages: PrintPage[] = []
     try {
-      const urls: PrintPage[] = []
-      for (let i = 0; i < slides.length; i++) {
-        showNotice(`Preparing pages ${i + 1}/${slides.length}…`, 0)
-        urls.push({ src: await slideToJpegUrl(slides[i]), portrait: slides[i].height > slides[i].width })
+      for (const [k, { slide, number }] of visible.entries()) {
+        showNotice(`Preparing pages ${k + 1}/${visible.length}…`, 0)
+        const notes = withNotes ? slide.notes?.trim() : ''
+        pages.push({
+          src: URL.createObjectURL(await slideToJpeg(slide)),
+          number,
+          portrait: slide.height > slide.width,
+          ...(notes ? { notes } : {}),
+        })
         await new Promise((r) => setTimeout(r, 0))
       }
+      if (!mounted.current) throw new Error('the document was closed')
       showNotice(null)
-      setPrintPages(urls)
+      setPrintPages(pages)
     } catch (err) {
+      for (const p of pages) URL.revokeObjectURL(p.src)
       printing.current = false
       showNotice(null)
       setError(`Could not prepare the pages: ${err instanceof Error ? err.message : err}`)
     }
   }
+  // The Blob URLs on show, revoked when printing ends or the document closes.
+  const printUrls = useRef<string[]>([])
+  const revokePrintUrls = () => {
+    for (const url of printUrls.current) URL.revokeObjectURL(url)
+    printUrls.current = []
+  }
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      revokePrintUrls()
+    }
+  }, [])
   useEffect(() => {
     if (!printPages) return
+    printUrls.current = printPages.map((p) => p.src)
     const finish = () => {
+      revokePrintUrls()
       printing.current = false
       setPrintPages(null)
     }
@@ -101,7 +135,9 @@ export function useExports({ slides, index, filename, original, setError, showNo
   const exportPdfFile = async () => {
     setExportingPdf('Exporting PDF…')
     try {
-      await exportPdf(slides, filename, (done, total) => setExportingPdf(`Exporting PDF ${done}/${total}`))
+      const visible = visibleSlides(slides)
+      if (!visible.length) throw new Error(ALL_HIDDEN)
+      await exportPdf(visible, filename, (done, total) => setExportingPdf(`Exporting PDF ${done}/${total}`))
     } catch (err) {
       setError(`PDF export failed: ${err instanceof Error ? err.message : err}`)
     } finally {
@@ -109,11 +145,17 @@ export function useExports({ slides, index, filename, original, setError, showNo
     }
   }
 
+  // Slide text and notes as a Markdown file, hidden slides left out.
+  const exportMarkdown = () => {
+    const title = baseName(filename)
+    saveBlob(new Blob([toMarkdown(slides, title)], { type: 'text/markdown;charset=utf-8' }), `${title}.md`)
+  }
+
   const isPdfDocument = slides.length > 0 && isPdfPage(slides[0])
 
   return {
     copyImage, copyText, printDeck, printPages,
-    exportAll, exporting, exportPdfFile, exportingPdf,
+    exportAll, exporting, exportPdfFile, exportingPdf, exportMarkdown,
     downloadOriginal, canDownloadOriginal: !!original, isPdfDocument,
   }
 }
