@@ -96,7 +96,7 @@ Requires Firefox 140 or newer.
 
 The site in `docs/` is built from `site/` and served by GitHub Pages (Settings → Pages → Deploy from branch → `master` → `/docs`). It has three pages: home (`site/pages/Home.tsx`, with a live demo in `site/demo/` that runs the real renderer), How it works and Privacy. It shows no version numbers or release notes; those live on the GitHub Releases page. Support requests go to GitHub Issues through the forms in `.github/ISSUE_TEMPLATE/`.
 
-Once a Chrome or Edge store listing is live, put its link in `site/links.ts` and replace the load-by-hand steps in the Install section of `site/pages/Home.tsx` (and the FAQ and hero button), then put the site URL in the store's homepage field.
+The Firefox and Edge listings are linked from `site/links.ts`. Once the Chrome listing is live, add its link there and replace Chrome's load-by-hand steps in the Install section of `site/pages/Home.tsx` (and the hero button), then put the site URL in the store's homepage field.
 
 ### Editing the site
 

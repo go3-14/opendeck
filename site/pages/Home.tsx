@@ -9,7 +9,7 @@ import { BrowserFrame, Layout, SectionHead, wrap } from '../components/Layout'
 import { ArrowIcon, ChartIcon, CodeIcon, FileIcon, LayersIcon, LockIcon, MoonIcon, OffIcon, UploadIcon, WindowIcon } from '../components/icons'
 import { FlowDiagram } from '../components/diagrams'
 import { DemoSection } from '../demo/DemoSection'
-import { FIREFOX_URL, RELEASES, REPO, isFirefox } from '../links'
+import { EDGE_URL, FIREFOX_URL, RELEASES, REPO, store } from '../links'
 
 import shotView from '../../store/screenshots/1-view.jpg'
 import shotSearch from '../../store/screenshots/2-search.jpg'
@@ -59,8 +59,8 @@ function Hero() {
           Open a deck, search it, and present it with animations and speaker notes. No Office to install, no upload, no account.
         </p>
         <div className={cn(enter, 'mt-8 flex flex-wrap justify-center gap-3 delay-200')}>
-          {isFirefox ? (
-            <a className={cn(buttonVariants(), big)} href={FIREFOX_URL}>Add to Firefox</a>
+          {store ? (
+            <a className={cn(buttonVariants(), big)} href={store.url}>Add to {store.name}</a>
           ) : (
             <a className={cn(buttonVariants(), big)} href="#install"><DownloadIcon /> Get the extension</a>
           )}
@@ -184,11 +184,17 @@ const installs: { name: string; note: string; steps: ReactNode[]; action: [strin
     action: ['Add to Firefox', FIREFOX_URL],
   },
   {
-    name: 'Chrome and Edge',
-    note: 'Store listings are not live yet, so load it by hand',
+    name: 'Edge',
+    note: 'From Edge Add-ons',
+    steps: ['Open the Opendeck listing on Edge Add-ons.', 'Choose "Get".', 'Click the toolbar icon and open a file.'],
+    action: ['Add to Edge', EDGE_URL],
+  },
+  {
+    name: 'Chrome',
+    note: 'The store listing is not live yet, so load it by hand',
     steps: [
       'Download the zip from GitHub and unzip it into a folder you will keep.',
-      <>Open <code>chrome://extensions</code> or <code>edge://extensions</code> and turn on Developer mode.</>,
+      <>Open <code className="text-sm">chrome://extensions</code> and turn on Developer mode.</>,
       'Choose "Load unpacked" and pick that folder. Updates are manual.',
     ],
     action: ['Download from GitHub', RELEASES],
@@ -288,7 +294,7 @@ export function Home() {
       <section id="install" className={section}>
         <div className={wrap}>
           <SectionHead center eyebrow="Install" title="Up and running in a minute" />
-          <div className="grid gap-4 lg:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {installs.map((b, i) => (
               <Reveal key={b.name} delay={i * 80}>
                 <div className="flex h-full flex-col rounded-xl border bg-card p-6">
@@ -302,7 +308,7 @@ export function Home() {
                       </li>
                     ))}
                   </ol>
-                  <a className={cn(buttonVariants({ variant: (b.action[1] === FIREFOX_URL) === isFirefox && b.action[1] !== './app/' ? 'default' : 'outline' }), big, 'mt-auto')} href={b.action[1]}>
+                  <a className={cn(buttonVariants({ variant: b.action[1] === (store?.url ?? RELEASES) ? 'default' : 'outline' }), big, 'mt-auto')} href={b.action[1]}>
                     {b.action[0]}
                   </a>
                 </div>
