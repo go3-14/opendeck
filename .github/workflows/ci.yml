@@ -18,6 +18,13 @@ jobs:
       - name: Install
         run: npm ci --no-audit --no-fund
 
+      # The runner image has no Chinese or Japanese fonts, so the CJK visual baseline
+      # (cjk-01) would show empty boxes instead of glyphs.
+      - name: Install CJK fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+
       - name: Build the extension (type-check + bundle)
         run: npm run build
 
