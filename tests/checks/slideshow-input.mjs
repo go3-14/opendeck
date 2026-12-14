@@ -98,6 +98,18 @@ async function notesWheel(file) {
     await page.mouse.wheel(0, 120)
     await settle(page, SHOW)
     check('slideshow input: the wheel over the slide still plays the next build', (await drawn()) !== before)
+
+    // Notes that fit their panel cannot scroll, so the wheel over them still changes slide.
+    await page.keyboard.press('Home')
+    await page.waitForFunction(() => document.querySelector('aside[aria-label="Speaker view"]')?.textContent.includes('Slide 1 of 8'))
+    const short = await page.$eval(notes, (el) => el.scrollHeight <= el.clientHeight)
+    const shortBox = await page.locator(notes).boundingBox()
+    await page.waitForTimeout(450)
+    await page.mouse.move(shortBox.x + shortBox.width / 2, shortBox.y + shortBox.height / 2)
+    await page.mouse.wheel(0, 120)
+    await page.waitForTimeout(300)
+    const moved = await shown(page)
+    check('slideshow input: the wheel over notes that fit still changes slide', short && moved !== '1', `short ${short}, slide ${moved}`)
     await page.keyboard.press('Escape')
     check('slideshow input (notes wheel): no console errors', problems.length === 0, problems.slice(0, 3).join(' | '))
     await context.close()
