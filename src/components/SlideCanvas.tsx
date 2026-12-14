@@ -7,7 +7,9 @@ import type { TextBox } from '@/lib/textBoxes'
 import { SlideTextLayer } from './SlideTextLayer'
 
 /** The main, full-size slide, with selectable text laid over it (and search matches marked on it). */
-export function SlideCanvas({ slide, zoom, highlight = null }: { slide: Slide; zoom: number; highlight?: Highlight | null }) {
+export function SlideCanvas({
+  slide, zoom, highlight = null, onMarks,
+}: { slide: Slide; zoom: number; highlight?: Highlight | null; onMarks?: (slide: Slide, query: string, count: number) => void }) {
   const ref = useRef<HTMLCanvasElement>(null)
   // The words painted, with the slide they belong to: while the next slide is being drawn,
   // the previous slide's words are not laid (or marked) over it.
@@ -22,7 +24,7 @@ export function SlideCanvas({ slide, zoom, highlight = null }: { slide: Slide; z
         style={{ width: slide.width * zoom, height: slide.height * zoom }}
         aria-label="Current slide"
       />
-      <SlideTextLayer slide={slide} zoom={zoom} boxes={boxes} highlight={highlight} />
+      <SlideTextLayer slide={slide} zoom={zoom} boxes={boxes} highlight={highlight} onMarks={onMarks} />
     </div>
   )
 }

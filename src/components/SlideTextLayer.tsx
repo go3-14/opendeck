@@ -47,13 +47,14 @@ const lower = (text: string) =>
 
 /**
  * Finds the query in text made of pieces (words, or pdf.js text runs) and returns, for each
- * piece, the stretches of it to mark. Matches are counted the way search counts them
- * (case-insensitive, left to right, not overlapping), and match `current` is the current one.
+ * piece, the stretches of it to mark, and the number of matches. Matches are found the way
+ * search finds them (case-insensitive, left to right, not overlapping). Match `current` is
+ * the current one; a negative `current` counts from the end (-1 is the last match).
  */
-function findRanges(pieces: string[], query: string, current: number): Range[][] {
+function findRanges(pieces: string[], query: string, current: number | null): { ranges: Range[][]; count: number } {
   const q = lower(query.trim())
   const out: Range[][] = pieces.map(() => [])
-  if (!q) return out
+  if (!q) return { ranges: out, count: 0 }
   const starts: number[] = []
   let text = ''
   for (const p of pieces) {
@@ -61,17 +62,20 @@ function findRanges(pieces: string[], query: string, current: number): Range[][]
     text += p
   }
   const hay = lower(text)
+  const found: number[] = []
+  for (let at = hay.indexOf(q); at >= 0; at = hay.indexOf(q, at + q.length)) found.push(at)
+  const cur = current === null ? -1 : current < 0 ? found.length + current : current
   let piece = 0
-  for (let at = hay.indexOf(q), n = 0; at >= 0; at = hay.indexOf(q, at + q.length), n++) {
+  for (const [n, at] of found.entries()) {
     const end = at + q.length
     while (piece + 1 < pieces.length && starts[piece + 1] <= at) piece++
     for (let i = piece; i < pieces.length && starts[i] < end; i++) {
       const s = Math.max(0, at - starts[i])
       const e = Math.min(pieces[i].length, end - starts[i])
-      if (e > s) out[i].push({ s, e, current: n === current })
+      if (e > s) out[i].push({ s, e, current: n === cur })
     }
   }
-  return out
+  return { ranges: out, count: found.length }
 }
 
 /** Text split into plain stretches and marked ones (as React nodes or DOM nodes). */
@@ -116,18 +120,19 @@ function reveal(mark: Element | null | undefined) {
 /**
  * Marks the query in a pdf.js text layer: the text runs are read in order (a line break
  * after each line), matched as one text, and the matched stretches wrapped in <mark>.
- * Earlier marks are removed first. Returns the current match's mark, if any.
+ * Earlier marks are removed first. Returns the number of matches and the current match's
+ * mark, if any.
  */
-function markPdfLayer(container: HTMLElement, highlight: Highlight | null): Element | null {
+function markPdfLayer(container: HTMLElement, highlight: Highlight | null): { count: number; current: Element | null } {
   for (const old of container.querySelectorAll('mark')) {
     const parent = old.parentNode!
     old.replaceWith(...old.childNodes)
     parent.normalize()
   }
-  if (!highlight) return null
+  if (!highlight) return { count: 0, current: null }
   const nodes = [...container.querySelectorAll('span:not(.markedContent), br')]
   const texts = nodes.map((n) => (n.tagName === 'BR' ? '\n' : n.textContent ?? ''))
-  const ranges = findRanges(texts, highlight.query, highlight.current)
+  const { ranges, count } = findRanges(texts, highlight.query, highlight.current)
   let current: Element | null = null
   nodes.forEach((n, i) => {
     if (!ranges[i].length || n.tagName === 'BR') return
@@ -141,7 +146,7 @@ function markPdfLayer(container: HTMLElement, highlight: Highlight | null): Elem
       return m
     }))
   })
-  return current
+  return { count, current }
 }
 
 /** Places one word where it was painted: the baseline start, moved up by about the ascent. */
@@ -221,15 +226,33 @@ function LinkWords({ group, focusable, marks }: { group: LinkGroup; focusable: b
  * tab order; the rest of the layer lets clicks through.
  *
  * `highlight` marks the search matches on the slide, the current one more strongly
- * (and scrolled into view).
+ * (scrolled into view when it changes, not when the layer is redrawn for a zoom or
+ * theme change). `onMarks` is told how many matches were marked, once the layer is
+ * there (0 when it has none, or is skipped), so search can step through exactly those.
  */
 export function SlideTextLayer({
-  slide, zoom, boxes, linksOnly = false, highlight = null,
-}: { slide: Slide; zoom: number; boxes: TextBox[] | null; linksOnly?: boolean; highlight?: Highlight | null }) {
+  slide, zoom, boxes, linksOnly = false, highlight = null, onMarks,
+}: {
+  slide: Slide
+  zoom: number
+  boxes: TextBox[] | null
+  linksOnly?: boolean
+  highlight?: Highlight | null
+  onMarks?: (slide: Slide, query: string, count: number) => void
+}) {
   const size = { width: slide.width * zoom, height: slide.height * zoom }
   const pdfRef = useRef<HTMLDivElement>(null)
   const layerRef = useRef<HTMLDivElement>(null)
   const pdf = isPdfPage(slide) && !linksOnly
+  const onMarksRef = useRef(onMarks)
+  onMarksRef.current = onMarks
+  // The highlight whose current match was last scrolled to.
+  const revealed = useRef<Highlight | null>(null)
+  const revealOnce = (mark: Element | null | undefined) => {
+    if (!mark || !highlight || revealed.current === highlight) return
+    revealed.current = highlight
+    reveal(mark)
+  }
   // The pdf.js text layer that is complete for this page and scale. Each render fills a
   // new element of its own: a render that is overtaken (another page, or zoom) cannot be
   // stopped before it has started, and would otherwise add the old page's words to the
@@ -259,7 +282,10 @@ export function SlideTextLayer({
   }, [pdf, slide, zoom])
 
   useEffect(() => {
-    if (pdfReady) reveal(markPdfLayer(pdfReady, highlight))
+    if (!pdfReady) return
+    const { count, current } = markPdfLayer(pdfReady, highlight)
+    if (highlight) onMarksRef.current?.(slide, highlight.query, count)
+    revealOnce(current)
   }, [pdfReady, highlight])
 
   const lines = useMemo(() => {
@@ -269,9 +295,9 @@ export function SlideTextLayer({
   }, [pdf, slide, boxes, linksOnly])
 
   // The marked stretches of each word, for a slide's own text layer.
-  const marks = useMemo(() => {
+  const { marks, count } = useMemo(() => {
     const map = new Map<TextBox, Range[]>()
-    if (!highlight || linksOnly || !lines.length) return map
+    if (!highlight || linksOnly || !lines.length) return { marks: map, count: 0 }
     const words = lines.flatMap((l) => l.words)
     // Lines are joined with a space, so a phrase wrapped onto the next line still matches.
     const texts = words.map((b, i) => {
@@ -279,16 +305,22 @@ export function SlideTextLayer({
       const lastOfLine = i + 1 < words.length && words[i + 1].line !== b.line
       return lastOfLine && !b.sp ? `${t} ` : t
     })
-    findRanges(texts, highlight.query, highlight.current).forEach((r, i) => {
+    const found = findRanges(texts, highlight.query, highlight.current)
+    found.ranges.forEach((r, i) => {
       // A space added between lines is not part of the word's own text.
       const own = r.map((x) => ({ ...x, e: Math.min(x.e, words[i].sp ? words[i].str.length + 1 : words[i].str.length) })).filter((x) => x.e > x.s)
       if (own.length) map.set(words[i], own)
     })
-    return map
+    return { marks: map, count: found.count }
   }, [highlight, linksOnly, lines])
 
+  // Reported once the slide's words are known (a slide over MAX_WORDS has none to mark).
   useEffect(() => {
-    if (marks.size) reveal(layerRef.current?.querySelector('mark[data-current]'))
+    if (!pdf && !linksOnly && highlight && boxes) onMarksRef.current?.(slide, highlight.query, count)
+  }, [pdf, linksOnly, highlight, boxes, slide, count])
+
+  useEffect(() => {
+    if (marks.size) revealOnce(layerRef.current?.querySelector('mark[data-current]'))
   }, [marks])
 
   if (pdf) return <div ref={pdfRef} className="absolute left-0 top-0" style={size} data-text-layer="pdf" />

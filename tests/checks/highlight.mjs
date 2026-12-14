@@ -2,7 +2,10 @@
 // one more strongly; Enter and Shift+Enter move one match at a time, across slides.
 // The marks must sit on the drawn words, in PowerPoint slides and PDF pages, in light
 // and dark mode, and a PDF page's marks must never include the previous page's words.
-import { browser, check, openDeck, openFixture, pdfFixture, settle, showSlide, watch } from '../harness.mjs'
+import fs from 'node:fs'
+import path from 'node:path'
+import JSZip from 'jszip'
+import { browser, check, fixture, openDeck, openFixture, pdfFixture, settle, showSlide, watch, work } from '../harness.mjs'
 
 const counter = (page) => page.locator('header').innerText()
 
@@ -252,6 +255,144 @@ async function pdfChecks() {
   }
 }
 
+/** The shown slide number, its marks and which of them is current (-1 for none). */
+const where = (page) =>
+  page.evaluate(() => {
+    const slide = Number(document.querySelector('header')?.innerText.match(/(\d+) \/ \d+/)?.[1])
+    const ms = [...document.querySelectorAll('main [data-text-layer] mark')]
+    // A match split over several words has several marks; count each match once.
+    const starts = ms.filter((m, i) => i === 0 || !(m.hasAttribute('data-current') && ms[i - 1].hasAttribute('data-current')))
+    return { slide, marks: starts.length, current: starts.findIndex((m) => m.hasAttribute('data-current')) }
+  })
+
+/** Waits for the slide and its marks to stop changing, then returns where search is. */
+async function steady(page) {
+  await settle(page).catch(() => undefined)
+  let last = JSON.stringify(await where(page))
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(150)
+    const now = JSON.stringify(await where(page))
+    if (now === last) return JSON.parse(now)
+    last = now
+  }
+  return JSON.parse(last)
+}
+
+/**
+ * Presses `key` until search comes back to where it started (or `max` presses) and checks
+ * every press: it moves the strong highlight to another mark on the slide, or leaves the
+ * slide; on a slide with marks, one of them is current.
+ */
+async function walk(page, name, key, max = 150) {
+  const start = await steady(page)
+  const seen = [start]
+  const bad = []
+  for (let i = 0; i < max; i++) {
+    await page.keyboard.press(key)
+    const now = await steady(page)
+    const prev = seen[seen.length - 1]
+    const moved = now.slide !== prev.slide || (now.current !== prev.current && now.current >= 0)
+    if (!moved) bad.push(`press ${i + 1}: stayed at slide ${now.slide} mark ${now.current} of ${now.marks}`)
+    if (now.marks > 0 && now.current < 0) bad.push(`press ${i + 1}: slide ${now.slide} has ${now.marks} marks, none current`)
+    seen.push(now)
+    if (now.slide === start.slide && now.current === start.current) break
+  }
+  const back = seen.length > 1 && JSON.stringify(seen[seen.length - 1]) === JSON.stringify(start)
+  check(`${name}: every ${key} press moves the strong highlight or the slide`, bad.length === 0 && back,
+    `${bad.slice(0, 4).join('; ')}${back ? '' : ' (did not come back round)'} | ${seen.map((w) => `${w.slide}:${w.current}/${w.marks}`).join(' ')}`)
+  return seen
+}
+
+/** Stepping counts the marks on the slide, not the matches in its text (charts, notes, dense slides). */
+async function stepChecks() {
+  const { page, problems } = await openFixture()
+  await showSlide(page, 1)
+  await page.keyboard.press('Control+f')
+  for (const q of ['e', 'a']) {
+    await page.fill('[role=search] input', q)
+    await steady(page)
+    const seen = await walk(page, `highlight (step "${q}", forward)`, 'Enter')
+    // Slide 8 holds charts: its text is mostly drawn by the chart, not marked.
+    if (q === 'e') check('highlight (step "e"): slide 8 is visited once per mark (or once if none)',
+      seen.filter((w) => w.slide === 8).length === Math.max(1, seen.find((w) => w.slide === 8)?.marks ?? 0), JSON.stringify(seen.filter((w) => w.slide === 8)))
+    await walk(page, `highlight (step "${q}", back)`, 'Shift+Enter')
+  }
+  check('highlight (step): no console errors', problems.length === 0, problems.slice(0, 3).join(' | '))
+  await page.close()
+
+  // A slide with more words than the text layer takes (3000) has no marks: one stop each way.
+  const zip = await JSZip.loadAsync(fs.readFileSync(fixture))
+  let denseSlide = 0
+  for (let n = 1; n <= 8; n++) {
+    const name = `ppt/slides/slide${n}.xml`
+    const xml = await zip.file(name).async('string')
+    if (!xml.includes('Image crop and table')) continue
+    denseSlide = n
+    zip.file(name, xml.replace('Image crop and table', `Image crop and table ${'table word '.repeat(1600)}`))
+  }
+  const dense = path.join(work, 'dense-highlight.pptx')
+  fs.writeFileSync(dense, await zip.generateAsync({ type: 'nodebuffer' }))
+  const p2 = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+  const problems2 = watch(p2)
+  await openDeck(p2, dense)
+  await p2.waitForSelector('[aria-label="Slide 8"]')
+  await settle(p2)
+  await p2.keyboard.press('Control+f')
+  await p2.fill('[role=search] input', 'table')
+  await p2.waitForSelector('[role=search] li')
+  const listed = (await p2.locator('[role=search] li').allInnerTexts()).map((t) => Number(t.match(/Slide (\d+)/)?.[1]))
+  check('highlight (dense): the dense slide is found by search', denseSlide > 0 && listed.includes(denseSlide), JSON.stringify(listed))
+  const at = await steady(p2)
+  check('highlight (dense): the dense slide has no text layer, so no marks', at.slide === denseSlide && at.marks === 0 && !(await p2.$('main [data-text-layer=slide]')), JSON.stringify(at))
+  await walk(p2, 'highlight (dense, forward)', 'Enter')
+  await walk(p2, 'highlight (dense, back)', 'Shift+Enter')
+  check('highlight (dense): no console errors', problems2.length === 0, problems2.slice(0, 3).join(' | '))
+  await p2.close()
+}
+
+/** Zoom and theme changes redraw the layer but do not scroll back to the current match. */
+async function scrollChecks() {
+  const { page } = await openFixture()
+  await showSlide(page, 1)
+  await page.keyboard.press('Control+f')
+  await page.fill('[role=search] input', 'bullet')
+  await waitMarks(page, '.slide-text', 2)
+  const inView = () => page.evaluate(() => {
+    const m = document.querySelector('main mark[data-current]')?.getBoundingClientRect()
+    const v = document.querySelector('main').getBoundingClientRect()
+    return !!m && m.bottom > v.top && m.top < v.bottom && m.right > v.left && m.left < v.right
+  })
+  const scrollAway = () => page.evaluate(() => { const m = document.querySelector('main'); m.scrollTop = m.scrollHeight; m.scrollLeft = 0 })
+  const scrollPos = () => page.evaluate(() => [document.querySelector('main').scrollTop, document.querySelector('main').scrollLeft])
+  for (let i = 0; i < 5; i++) await page.click('button[aria-label="Zoom in"]')
+  await settle(page)
+  await scrollAway()
+  await page.waitForTimeout(200)
+  const away = await inView()
+  await page.click('button[aria-label="Zoom in"]')
+  await settle(page)
+  await waitMarks(page, '.slide-text', 2)
+  await page.waitForTimeout(300)
+  check('highlight (scroll): a zoom change does not scroll back to the current match', !away && !(await inView()), `before ${away}, after ${await inView()}`)
+  await scrollAway()
+  const pos = await scrollPos()
+  for (let i = 0; i < 3 && !(await page.getAttribute('button[aria-label^="Theme"]', 'aria-label')).includes('dark'); i++) {
+    await page.click('button[aria-label^="Theme"]')
+  }
+  await settle(page)
+  await waitMarks(page, '.slide-text', 2)
+  await page.waitForTimeout(300)
+  const label = await page.getAttribute('button[aria-label^="Theme"]', 'aria-label')
+  check('highlight (scroll): a theme change does not scroll back to the current match',
+    label.includes('dark') && JSON.stringify(await scrollPos()) === JSON.stringify(pos) && !(await inView()), `${label}, ${pos} -> ${await scrollPos()}`)
+  // Moving to another match does scroll to it.
+  await page.focus('[role=search] input')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(300)
+  check('highlight (scroll): the next match is scrolled into view', await inView())
+  await page.close()
+}
+
 export default async function highlight() {
   try {
     await pptxChecks()
@@ -262,5 +403,15 @@ export default async function highlight() {
     await pdfChecks()
   } catch (err) {
     check('highlight (pdf) checks ran', false, String(err))
+  }
+  try {
+    await stepChecks()
+  } catch (err) {
+    check('highlight (step) checks ran', false, String(err))
+  }
+  try {
+    await scrollChecks()
+  } catch (err) {
+    check('highlight (scroll) checks ran', false, String(err))
   }
 }
