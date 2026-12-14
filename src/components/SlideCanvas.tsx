@@ -11,11 +11,12 @@ export function SlideCanvas({
   slide, zoom, highlight = null, onMarks,
 }: { slide: Slide; zoom: number; highlight?: Highlight | null; onMarks?: (slide: Slide, query: string, count: number) => void }) {
   const ref = useRef<HTMLCanvasElement>(null)
-  // The words painted, with the slide they belong to: while the next slide is being drawn,
-  // the previous slide's words are not laid (or marked) over it.
-  const [text, setText] = useState<{ slide: Slide; boxes: TextBox[] | null } | null>(null)
-  useSlideRender(ref, slide, zoom, undefined, { cache: true, onText: (boxes) => setText({ slide, boxes }) })
-  const boxes = text?.slide === slide ? text.boxes : null
+  // The words painted, with the slide and zoom they belong to: while the next slide (or zoom)
+  // is being drawn, the previous words are not laid (or marked) over it. They are placed in
+  // pixels at the zoom they were drawn at, so words from another zoom would also be misplaced.
+  const [text, setText] = useState<{ slide: Slide; zoom: number; boxes: TextBox[] | null } | null>(null)
+  useSlideRender(ref, slide, zoom, undefined, { cache: true, onText: (boxes) => setText({ slide, zoom, boxes }) })
+  const boxes = text?.slide === slide && text.zoom === zoom ? text.boxes : null
   return (
     <div className="relative" style={{ width: slide.width * zoom, height: slide.height * zoom }}>
       <canvas
