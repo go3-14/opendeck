@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { HelpOverlay } from '@/components/slideshow/HelpOverlay'
 import { Laser, usePointer } from '@/components/slideshow/Laser'
 import { PenLayer, usePen } from '@/components/slideshow/PenLayer'
 import { SlideGrid } from '@/components/slideshow/SlideGrid'
 import { SpeakerPanel } from '@/components/slideshow/SpeakerPanel'
+import { SlideTextLayer } from '@/components/SlideTextLayer'
 import { nextShown, prevShown } from '@/components/slideshow/shownSlides'
 import { useSlideshowKeys, type Blank } from '@/components/slideshow/useSlideshowKeys'
 import { useSlideshowWheel } from '@/components/slideshow/useSlideshowWheel'
 import type { Slide } from '@/lib/pptx'
+import type { TextBox } from '@/lib/textBoxes'
 import { playTransition, prefersReducedMotion, snapshotCanvas } from '@/lib/transitions'
 import { useSlideRender } from '@/lib/useSlideRender'
 import { cn } from '@/lib/utils'
@@ -46,6 +48,8 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const overlayRef = useRef<HTMLCanvasElement>(null) // snapshot of the outgoing slide
   const pendingTransition = useRef<Slide['transition']>(null)
+  // Words painted on the slide; the links among them are clickable.
+  const [boxes, setBoxes] = useState<TextBox[] | null>(null)
 
   const posRef = useRef(pos)
   posRef.current = pos
@@ -69,6 +73,7 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
     step: pos.step,
     // A slideshow shows the slides as authored, whatever the app theme.
     invert: false,
+    onText: setBoxes,
     onDrawn: () => {
       const t = pendingTransition.current
       pendingTransition.current = null
@@ -143,7 +148,9 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   )
   useSlideshowWheel(!!(blank || grid || help), next, prev)
 
-  const onClick = () => {
+  const onClick = (e: MouseEvent) => {
+    // A click on a link opens it (in a new tab) and stays on this slide.
+    if (e.target instanceof Element && e.target.closest('a[href]')) return
     // Full screen needs a user gesture; a slideshow that started on its own gets it from the first click.
     if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => undefined)
     if (blank) setBlank(null)
@@ -163,6 +170,7 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
         <div className="relative overflow-hidden" style={{ width: stageW, height: stageH }}>
           <canvas ref={canvasRef} aria-label={`Slide ${pos.index + 1}${slide.hidden ? ' (hidden)' : ''}`} className="absolute left-0 top-0" style={{ width: stageW, height: stageH }} />
           <canvas ref={overlayRef} aria-hidden className="pointer-events-none absolute left-0 top-0 opacity-0" style={{ width: stageW, height: stageH }} />
+          <SlideTextLayer slide={slide} zoom={scale} boxes={boxes} linksOnly />
           <PenLayer penRef={penRef} active={pen} width={stageW} height={stageH} />
         </div>
       </div>

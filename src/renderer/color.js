@@ -60,6 +60,19 @@ export function hslToRgb(h, s, l) {
   ];
 }
 
+// sRGB <-> linear light (IEC 61966-2-1). DrawingML's tint and shade mix a colour
+// with white or black in linear RGB (scRGB, gamma 1.0), not in the stored sRGB
+// values, so a 40% tint of 4472C4 is CFD5EA rather than B4C7E7.
+function srgbToLinear(c) {
+  const v = Math.max(0, Math.min(1, c / 255));
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+}
+
+function linearToSrgb(v) {
+  const l = Math.max(0, Math.min(1, v));
+  return 255 * (l <= 0.0031308 ? l * 12.92 : 1.055 * l ** (1 / 2.4) - 0.055);
+}
+
 function toCss([r, g, b], alpha) {
   if (alpha != null && alpha < 1) {
     return `rgba(${clamp255(r)}, ${clamp255(g)}, ${clamp255(b)}, ${Math.max(0, alpha).toFixed(3)})`;
@@ -120,15 +133,16 @@ export function resolveColorEl(colorEl, themeCtx, phClr) {
   }
 
   let alpha = 1;
-  // Modifiers apply in document order.
+  // Modifiers apply in document order, each to the result of the one before
+  // (so <a:tint/><a:satMod/> differs from <a:satMod/><a:tint/>).
   for (const mod of colorEl.children) {
     const val = parseInt(mod.getAttribute('val') || '0', 10) / 100000;
     switch (mod.localName) {
-      case 'tint': // keep `val` of the colour, rest white
-        rgb = rgb.map((c) => 255 - (255 - c) * val);
+      case 'tint': // keep `val` of the colour, rest white, in linear RGB
+        rgb = rgb.map((c) => linearToSrgb(1 - (1 - srgbToLinear(c)) * val));
         break;
-      case 'shade': // keep `val` of the colour, rest black
-        rgb = rgb.map((c) => c * val);
+      case 'shade': // keep `val` of the colour, rest black, in linear RGB
+        rgb = rgb.map((c) => linearToSrgb(srgbToLinear(c) * val));
         break;
       case 'lumMod':
       case 'lumOff':
