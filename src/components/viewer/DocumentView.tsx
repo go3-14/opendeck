@@ -112,6 +112,7 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
           cursor={search.cursor}
           onCursor={search.goToHit}
           onClose={() => search.setOpen(false)}
+          searching={search.searching}
         />
       )}
 

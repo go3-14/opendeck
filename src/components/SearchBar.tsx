@@ -12,10 +12,12 @@ interface Props {
   cursor: number
   onCursor: (i: number) => void
   onClose: () => void
+  /** The document's text is still being read, so there are no results yet. */
+  searching?: boolean
 }
 
 /** Find-in-presentation bar with a short list of matching slides. */
-export function SearchBar({ query, onQueryChange, hits, cursor, onCursor, onClose }: Props) {
+export function SearchBar({ query, onQueryChange, hits, cursor, onCursor, onClose, searching = false }: Props) {
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => input.current?.select(), [])
 
@@ -40,7 +42,7 @@ export function SearchBar({ query, onQueryChange, hits, cursor, onCursor, onClos
           }}
         />
         <span className="min-w-28 text-sm text-muted-foreground" aria-live="polite">
-          {query.trim() ? (hits.length ? `${cursor + 1} of ${hits.length} slides · ${total} matches` : 'No matches') : ''}
+          {!query.trim() ? '' : searching ? 'Searching…' : hits.length ? `${cursor + 1} of ${hits.length} slides · ${total} matches` : 'No matches'}
         </span>
         <Button variant="ghost" size="sm" disabled={!hits.length} onClick={() => step(-1)}>Prev</Button>
         <Button variant="ghost" size="sm" disabled={!hits.length} onClick={() => step(1)}>Next</Button>

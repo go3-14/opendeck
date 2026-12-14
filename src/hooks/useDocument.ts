@@ -49,6 +49,22 @@ export function useDocument(refreshRecent: () => void) {
   const [docId, setDocId] = useState(0)
   // The Recents entry of the open file, where the slide being viewed is saved (null if not kept).
   const [recentId, setRecentId] = useState<string | null>(null)
+  // Frees the shown document's resources (a PDF's pdf.js document and worker); null if it has none.
+  const [release, setRelease] = useState<{ dispose: () => void } | null>(null)
+  // The release of the document being shown, as of the latest render.
+  const shownRelease = useRef(release)
+  shownRelease.current = release
+
+  // The previous document is freed once a new one has replaced it on screen: by then
+  // everything that drew from it (main slide, thumbnails, slideshow, text layer) has
+  // been unmounted and its renders aborted. A failed or cancelled open keeps it.
+  // (The check also keeps StrictMode's trial unmount from freeing the shown document.)
+  useEffect(() => {
+    if (!release) return
+    return () => {
+      if (shownRelease.current !== release) release.dispose()
+    }
+  }, [release])
 
   // Every open takes a ticket; only the newest one may change what is shown, so an open
   // that started earlier and finishes later is dropped.
@@ -78,11 +94,15 @@ export function useDocument(refreshRecent: () => void) {
     setMessage('Opening…')
     const progress = (text: string) => { if (isCurrent(ticket)) setMessage(text) }
     try {
-      const loaded = isPdfFile(name) || looksLikePdf(bytes)
+      const { slides: loaded, dispose } = isPdfFile(name) || looksLikePdf(bytes)
         ? await loadPdf(bytes, progress, askPdfPassword)
-        : await loadPptx(bytes, progress)
-      if (!isCurrent(ticket)) return
+        : { slides: await loadPptx(bytes, progress), dispose: null }
+      if (!isCurrent(ticket)) {
+        dispose?.() // a newer open replaced this one before it was shown
+        return
+      }
       setSlides(loaded)
+      setRelease(dispose ? { dispose } : null)
       setOriginal({ bytes, name })
       setFilename(name)
       setIndex(Math.max(0, Math.min(loaded.length - 1, Math.floor(startIndex) || 0)))
