@@ -1,12 +1,13 @@
 // Exports: Download original, Export as PDF, and Print (orientation,
-// one print call, Blob URLs revoked, hidden slides left out).
+// one print call, Blob URLs revoked, hidden slides left out, notes under each slide).
 import fs from 'node:fs'
 import path from 'node:path'
 import JSZip from 'jszip'
 import { browser, check, closeMenu, fixture, menuItem, near, openDeck, openMenu, pdfFixture as pdfIn, settle, watch, work } from '../harness.mjs'
 
 /**
- * The fixture deck with slide 2 hidden (show="0", as PowerPoint saves it).
+ * The fixture deck with slide 2 hidden (show="0", as PowerPoint saves it). Slide 2 also
+ * gets slide 6's speaker notes, so notes of a hidden slide showing up anywhere is caught.
  */
 async function hiddenSlideDeck() {
   const zip = await JSZip.loadAsync(fs.readFileSync(fixture))
@@ -14,6 +15,10 @@ async function hiddenSlideDeck() {
   const xml = await zip.file(slide).async('string')
   if (!xml.includes('<p:sld ')) throw new Error('slide 2 has no <p:sld> root')
   zip.file(slide, xml.replace('<p:sld ', '<p:sld show="0" '))
+  const relsPath = 'ppt/slides/_rels/slide2.xml.rels'
+  const rels = await zip.file(relsPath).async('string')
+  zip.file(relsPath, rels.replace('</Relationships>',
+    '<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>'))
   const file = path.join(work, 'hidden.pptx')
   fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }))
   return file
@@ -37,7 +42,7 @@ async function printOnce(page, trigger) {
   return started
 }
 
-/** Hidden slides and Blob URLs. */
+/** Hidden slides, print with notes, Blob URLs. */
 async function notesAndHiddenChecks() {
   const download = async (page, label) => {
     await openMenu(page)
@@ -76,8 +81,10 @@ async function notesAndHiddenChecks() {
       const info = await deck.evaluate(() => ({
         slides: Array.from(document.querySelectorAll('.print-page')).map((p) => Number(p.dataset.slide)),
         srcs: Array.from(document.querySelectorAll('.print-pages img')).map((i) => i.src),
+        notes: document.querySelectorAll('.print-notes').length,
       }))
       check('hidden slides: print has one page fewer (slides 1, 3-8)', JSON.stringify(info.slides) === JSON.stringify([1, 3, 4, 5, 6, 7, 8]), JSON.stringify(info.slides))
+      check('print: no notes when printing slides only', info.notes === 0, `${info.notes} notes blocks`)
       check('print: page images are Blob URLs, not data URLs', info.srcs.length > 0 && info.srcs.every((s) => s.startsWith('blob:')), info.srcs[0]?.slice(0, 30))
       const live = (srcs) => deck.evaluate((list) => Promise.all(list.map((s) => fetch(s).then(() => true, () => false))), srcs)
       check('print: the Blob URLs load while printing', (await live(info.srcs)).every(Boolean))
@@ -91,15 +98,57 @@ async function notesAndHiddenChecks() {
     }
   })
 
-  check('hidden slides exports: no console errors', problems.length === 0, problems.join(' | '))
+  // Print with notes: notes text under the slide image, no empty notes blocks, one print call.
+  await step('print with notes', async () => {
+    const withNotes = await printOnce(deck, async () => {
+      await openMenu(deck)
+      await menuItem(deck, 'Print with notes…').click()
+    })
+    check('print with notes: the pages are prepared', withNotes)
+    if (withNotes) {
+      await deck.emulateMedia({ media: 'print' })
+      const info = await deck.evaluate(() => Array.from(document.querySelectorAll('.print-page')).map((p) => {
+        const img = p.querySelector('img').getBoundingClientRect()
+        const notes = p.querySelector('.print-notes')
+        return {
+          slide: Number(p.dataset.slide), page: getComputedStyle(p).page,
+          notes: notes?.textContent ?? null, below: notes ? notes.getBoundingClientRect().top >= img.bottom - 1 : null,
+          imgHeight: img.height,
+        }
+      }))
+      const six = info.find((p) => p.slide === 6)
+      check('print with notes: hidden slide 2 is left out', JSON.stringify(info.map((p) => p.slide)) === JSON.stringify([1, 3, 4, 5, 6, 7, 8]), JSON.stringify(info.map((p) => p.slide)))
+      check('print with notes: slide 6 shows its notes text', !!six && six.notes === 'First note line\nSecond note line', JSON.stringify(six?.notes))
+      check('print with notes: the notes are below the slide image', !!six && six.below === true && six.imgHeight > 0, JSON.stringify(six))
+      check('print with notes: slides without notes have no notes block', info.filter((p) => p.slide !== 6).every((p) => p.notes === null), JSON.stringify(info.map((p) => p.notes)))
+      check('print with notes: pages keep their orientation (landscape)', info.every((p) => p.page === 'landscape'), JSON.stringify(info.map((p) => p.page)))
+      const printed = (await deck.pdf({ preferCSSPageSize: true })).toString('latin1')
+      const sheets = (printed.match(/\/Type\s*\/Page\b(?!s)/g) || []).length
+      check('print with notes: one sheet per visible slide', sheets === 7, `${sheets} sheets`)
+      await deck.waitForTimeout(500)
+      const calls = await deck.evaluate(() => window.__printCalls)
+      check('print with notes: window.print is called exactly once', calls === 1, `called ${calls} times`)
+      await deck.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+    }
+  })
+  check('hidden slides and notes exports: no console errors', problems.length === 0, problems.join(' | '))
   await deck.close()
+
+  // A PDF document has no notes, so no "Print with notes".
+  const doc = await browser.newPage({ viewport: { width: 1400, height: 900 }, acceptDownloads: true })
+  await openDeck(doc, pdfIn)
+  await settle(doc)
+  await openMenu(doc)
+  check('PDF document: no "Print with notes" item', (await menuItem(doc, 'Print with notes').count()) === 0)
+  await closeMenu(doc)
+  await doc.close()
 }
 
 export default async function exportChecks() {
   try {
     await notesAndHiddenChecks()
   } catch (err) {
-    check('hidden slides checks ran', false, String(err))
+    check('hidden slides and notes checks ran', false, String(err))
   }
   try {
     const same = (a, b) => Buffer.compare(fs.readFileSync(a), fs.readFileSync(b)) === 0

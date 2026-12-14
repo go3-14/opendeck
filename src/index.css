@@ -174,6 +174,31 @@
     flex: 1 1 auto;
     object-fit: contain;
   }
+
+  /* With notes: the slide on top, its notes below. Long notes continue on the next sheet. */
+  .print-page.with-notes {
+    height: auto;
+    min-height: 100vh;
+    padding: 12mm;
+    box-sizing: border-box;
+  }
+
+  .print-page.with-notes img {
+    flex: none;
+    height: 55vh;
+    object-position: top;
+  }
+
+  .print-notes {
+    margin-top: 8mm;
+    padding-top: 4mm;
+    border-top: 1px solid #999;
+    color: #000;
+    font-size: 11pt;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* Selectable text over a slide: invisible words on top of the canvas. */

@@ -50,13 +50,13 @@ export function useExports({ slides, index, filename, original, setError, showNo
 
   // ── Print ─────────────────────────────────────────────────────────────────
   // Printing / Save as PDF: render every visible slide, show them as pages, then open
-  // the print dialog.
+  // the print dialog. With notes, each page also shows the slide's speaker notes.
   // The images are Blob URLs (a whole deck of data URLs would be held as huge strings);
   // they are revoked once printing ends (afterprint), or if the document closes first.
   // True from the start of preparing the pages until printing ends, so a second Print
   // (a repeated Ctrl+P) does not open a second dialog.
   const printing = useRef(false)
-  const printDeck = async () => {
+  const printDeck = async (withNotes = false) => {
     if (printing.current) return
     const visible = slides.map((slide, i) => ({ slide, number: i + 1 })).filter(({ slide }) => !slide.hidden)
     if (!visible.length) { setError(ALL_HIDDEN); return }
@@ -65,10 +65,12 @@ export function useExports({ slides, index, filename, original, setError, showNo
     try {
       for (const [k, { slide, number }] of visible.entries()) {
         showNotice(`Preparing pages ${k + 1}/${visible.length}…`, 0)
+        const notes = withNotes ? slide.notes?.trim() : ''
         pages.push({
           src: URL.createObjectURL(await slideToJpeg(slide)),
           number,
           portrait: slide.height > slide.width,
+          ...(notes ? { notes } : {}),
         })
         await new Promise((r) => setTimeout(r, 0))
       }
