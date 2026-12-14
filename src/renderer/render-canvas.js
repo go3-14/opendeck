@@ -42,32 +42,110 @@ function fillStyleFor(ctx, fill, x, y, w, h) {
   return grd;
 }
 
+const naturalSize = (img) => [img.naturalWidth ?? img.width, img.naturalHeight ?? img.height];
+
 // ─── Images ───────────────────────────────────────────────────────────────────
 //
 // Images are decoded *before* a slide is drawn (see preloadSlideImages), so the
 // draw phase is fully synchronous and a slide can be painted in one step.
 
-const IMAGE_CACHE_LIMIT = 128; // decoded images kept; oldest are dropped (and re-decoded on demand)
-const IMAGE_TIMEOUT_MS = 30000; // never hang a render on a broken image
+// Memory budgets. Decoded pictures cost 4 bytes per pixel, so the image cache is limited
+// by bytes rather than by count (a deck of large photos would otherwise hold gigabytes),
+// and finished slides by pixels. A picture or slide that is being drawn is never dropped,
+// so a single slide may exceed the budget while it is drawn.
+const limits = {
+  imageBytes: 512 * 1024 * 1024, // decoded pictures kept; the least recently used go first
+  imagePixels: 100e6, // a bigger picture is decoded at a reduced size
+  imageTimeoutMs: 30000, // never hang a render on a broken image
+  renderPixels: 72e6, // finished slides kept (about eight full-screen slides on a 2× display)
+};
 
-// loadBlob function → { promise, img } ; insertion order doubles as LRU order
+// loadBlob function → { key, promise, img, retry, bytes, pins }; insertion order doubles as LRU order
 const imageCache = new Map();
+let imageBytes = 0;
+
+/** Frees a decoded picture once nothing needs it any more. */
+function release(entry) {
+  if (entry.pins > 0 || imageCache.get(entry.key) === entry) return;
+  entry.img?.close?.(); // ImageBitmap: free the pixels now rather than at garbage collection
+  entry.img = null;
+}
+
+function dropImage(entry) {
+  if (imageCache.get(entry.key) !== entry) return;
+  imageCache.delete(entry.key);
+  imageBytes -= entry.bytes;
+  release(entry);
+}
+
+/** Drops the least recently used pictures, other than those being drawn, until under budget. */
+function trimImages() {
+  for (const entry of [...imageCache.values()]) {
+    if (imageBytes <= limits.imageBytes) break;
+    if (entry.pins === 0 && entry.bytes > 0) dropImage(entry);
+  }
+}
 
 function touch(loadBlob, entry) {
   imageCache.delete(loadBlob);
   imageCache.set(loadBlob, entry);
-  while (imageCache.size > IMAGE_CACHE_LIMIT) {
-    imageCache.delete(imageCache.keys().next().value);
-  }
 }
 
-/** Decodes a Blob, preferring createImageBitmap (off the main thread). */
+/** Pixel size from an image file's header, or null if the format is not recognised. */
+async function imageDimensions(blob) {
+  const b = new Uint8Array(await blob.slice(0, 512 * 1024).arrayBuffer());
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const ascii = (at, n) => String.fromCharCode(...b.subarray(at, at + n));
+  if (b.length >= 24 && b[0] === 0x89 && ascii(1, 3) === 'PNG') return [v.getUint32(16), v.getUint32(20)];
+  if (b.length >= 10 && ascii(0, 3) === 'GIF') return [v.getUint16(6, true), v.getUint16(8, true)];
+  if (b.length >= 26 && ascii(0, 2) === 'BM') return [Math.abs(v.getInt32(18, true)), Math.abs(v.getInt32(22, true))];
+  if (b.length >= 30 && ascii(0, 4) === 'RIFF' && ascii(8, 4) === 'WEBP') {
+    const chunk = ascii(12, 4);
+    if (chunk === 'VP8 ') return [v.getUint16(26, true) & 0x3fff, v.getUint16(28, true) & 0x3fff];
+    if (chunk === 'VP8L') return [1 + (((b[22] & 0x3f) << 8) | b[21]), 1 + (((b[24] & 0xf) << 10) | (b[23] << 2) | ((b[22] & 0xc0) >> 6))];
+    if (chunk === 'VP8X') return [1 + (b[24] | (b[25] << 8) | (b[26] << 16)), 1 + (b[27] | (b[28] << 8) | (b[29] << 16))];
+    return null;
+  }
+  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
+    // JPEG: walk the segments to the start-of-frame marker.
+    let at = 2;
+    while (at + 9 < b.length) {
+      if (b[at] !== 0xff) return null;
+      const marker = b[at + 1];
+      if (marker === 0xff) { at++; continue; }
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        return [v.getUint16(at + 7), v.getUint16(at + 5)];
+      }
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { at += 2; continue; }
+      at += 2 + v.getUint16(at + 2);
+    }
+  }
+  return null;
+}
+
+/** Size [w, h] that keeps a w×h picture's aspect ratio within `limits.imagePixels`, or null if it fits. */
+function reducedSize(w, h) {
+  if (!(w > 0 && h > 0) || w * h <= limits.imagePixels) return null;
+  const k = Math.sqrt(limits.imagePixels / (w * h));
+  return [Math.max(1, Math.floor(w * k)), Math.max(1, Math.floor(h * k))];
+}
+
+/**
+ * Decodes a Blob, preferring createImageBitmap (off the main thread). A picture larger
+ * than `limits.imagePixels` (size read from its header) is decoded straight to a reduced
+ * size with the same aspect ratio; crops are fractions, so they still draw correctly.
+ */
 async function decodeBlob(blob) {
+  const size = await imageDimensions(blob).catch(() => null);
+  const reduced = size && reducedSize(size[0], size[1]);
   if (typeof createImageBitmap === 'function' && blob.type !== 'image/svg+xml') {
     try {
-      return await createImageBitmap(blob);
-    } catch {
-      // fall through to <img>, which handles more formats
+      if (!reduced) return await createImageBitmap(blob);
+      return await createImageBitmap(blob, { resizeWidth: reduced[0], resizeHeight: reduced[1], resizeQuality: 'high' });
+    } catch (err) {
+      // An <img> would decode an oversized picture at full size: give up instead.
+      if (reduced) throw new Error(`picture too large to decode (${size[0]}×${size[1]} pixels): ${err}`);
+      // otherwise fall through to <img>, which handles more formats
     }
   }
   const url = URL.createObjectURL(blob);
@@ -75,40 +153,79 @@ async function decodeBlob(blob) {
     const img = new Image();
     img.src = url;
     await img.decode();
+    // Size unknown until decoded (no recognised header): reduce it now if it is too large.
+    const late = typeof createImageBitmap === 'function' && reducedSize(img.naturalWidth, img.naturalHeight);
+    if (late) return await createImageBitmap(img, { resizeWidth: late[0], resizeHeight: late[1], resizeQuality: 'high' });
     return img;
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-/** Decodes the image behind a lazy media loader. Resolves to null on failure. */
-export function loadImage(loadBlob) {
-  if (!loadBlob) return Promise.resolve(null);
+/**
+ * The cache entry for a lazy media loader, starting the decode if needed.
+ * `entry.promise` resolves to the image, or to null on failure; `entry.retry` is then
+ * true if the failure may be temporary (it timed out), and such entries are dropped so
+ * the next render tries again. Any other failure is kept: unzip.js keeps a failed read's
+ * rejected promise, and undecodable bytes stay undecodable, so retrying cannot help.
+ */
+function imageEntry(loadBlob) {
   const cached = imageCache.get(loadBlob);
   if (cached) {
     touch(loadBlob, cached);
-    return cached.promise;
+    return cached;
   }
 
-  const entry = { img: null, promise: null };
-  const timeout = new Promise((_, reject) =>
-    setTimeout(() => reject(new Error(`timed out after ${IMAGE_TIMEOUT_MS / 1000}s`)), IMAGE_TIMEOUT_MS));
-  entry.promise = Promise.race([loadBlob().then(decodeBlob), timeout])
+  const entry = { key: loadBlob, img: null, retry: false, promise: null, bytes: 0, pins: 0 };
+  let timer;
+  let timedOut = false;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      reject(new Error(`timed out after ${limits.imageTimeoutMs / 1000}s`));
+    }, limits.imageTimeoutMs);
+  });
+  const decode = Promise.resolve().then(loadBlob).then(decodeBlob);
+  decode.then((img) => { if (timedOut) img?.close?.(); }, () => {}); // a late picture nobody will draw
+  entry.promise = Promise.race([decode, timeout])
     .then((img) => {
       entry.img = img;
-      return img;
+      if (imageCache.get(loadBlob) === entry) {
+        const [w, h] = naturalSize(img);
+        entry.bytes = Math.max(1, w * h * 4);
+        imageBytes += entry.bytes;
+        trimImages();
+      } else {
+        release(entry); // dropped (cleared) while it was decoding
+      }
+      return entry.img;
     })
     .catch((err) => {
       console.warn('[Opendeck] Image failed to load:', err);
+      entry.retry = timedOut;
+      if (entry.retry) dropImage(entry);
       return null;
-    });
+    })
+    .finally(() => clearTimeout(timer));
   touch(loadBlob, entry);
-  return entry.promise;
+  return entry;
 }
 
-/** The already-decoded image for a loader, or null (not loaded or failed). */
+/** Decodes the image behind a lazy media loader. Resolves to null on failure. */
+export function loadImage(loadBlob) {
+  return loadBlob ? imageEntry(loadBlob).promise : Promise.resolve(null);
+}
+
+// The images of the slide being drawn, decoded for that draw (loader → image or null).
+// Set only for the duration of one (synchronous) slide draw, so a picture that another
+// render evicted from the cache meanwhile is still drawn.
+let imagesNow = null;
+
+/** The decoded image for a loader, or null (not loaded or failed). */
 function loadedImage(loadBlob) {
-  return (loadBlob && imageCache.get(loadBlob)?.img) || null;
+  if (!loadBlob) return null;
+  if (imagesNow?.has(loadBlob)) return imagesNow.get(loadBlob);
+  return imageCache.get(loadBlob)?.img || null;
 }
 
 /** Every image loader a slide needs: background, shapes, fills, group children. */
@@ -130,7 +247,34 @@ export async function preloadSlideImages(slide) {
   await Promise.all(collectImageLoaders(slide).map(loadImage));
 }
 
-const naturalSize = (img) => [img.naturalWidth ?? img.width, img.naturalHeight ?? img.height];
+/**
+ * Decodes every image of a slide for one draw and keeps them from being evicted until
+ * `done()` is called. `final` is false if a failure may be temporary, in which case the
+ * drawn slide must not be cached.
+ */
+async function slideImages(slide) {
+  const entries = collectImageLoaders(slide).map(imageEntry);
+  for (const e of entries) e.pins++;
+  const done = () => {
+    for (const e of entries) {
+      e.pins--;
+      release(e);
+    }
+    trimImages();
+  };
+  try {
+    await Promise.all(entries.map((e) => e.promise));
+  } catch (err) {
+    done();
+    throw err;
+  }
+  return {
+    images: new Map(entries.map((e) => [e.key, e.img])),
+    final: entries.every((e) => e.img || !e.retry),
+    done,
+  };
+}
+
 
 /** Draws an image into (x, y, w, h), optionally cropping with fractions {l,t,r,b}. */
 function blit(ctx, img, crop, x, y, w, h) {
@@ -530,7 +674,10 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
           if (!piece) continue;
           const space = /^\s+$/.test(piece);
           if (!breaks || space) {
-            push(piece, space, false);
+            // A word continued from the previous run (formatting changed mid-word) is glued
+            // to it, so the line never breaks inside the word.
+            const prev = tokens[tokens.length - 1];
+            push(piece, space, !space && !!prev && !prev.br && !prev.space);
           } else {
             // Split the word at break opportunities; the first piece is glued to a
             // preceding non-space token unless a break is allowed there.
@@ -586,7 +733,8 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
         }
         continue;
       }
-      // A word and the tokens glued to it (only in Chinese/Japanese paragraphs) move as one.
+      // A word and the tokens glued to it (the rest of a word split across runs, or in
+      // Chinese/Japanese text the pieces that may not start a line) move as one.
       let end = i + 1;
       let clusterW = tok.w;
       while (end < tokens.length && tokens[end].glue && !tokens[end].br && !tokens[end].space) clusterW += tokens[end++].w;
@@ -607,24 +755,44 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
           const str = gs.join('');
           add({ ...t, str, w: ctx.measureText(str).width });
         };
+        // The piece's width and where its trailing run of line-start punctuation begins are
+        // kept up to date as characters are added, so a long run of such punctuation (which
+        // can never be broken) costs linear, not quadratic, time. Adding a character adds
+        // its width plus the kerning with the previous one.
+        const width = (s) => ctx.measureText(s).width;
         let piece = [];
+        let pieceW = 0;
+        let tail = 0; // piece[tail..] are all characters that may not start a line
+        const append = (g) => {
+          const prev = piece[piece.length - 1];
+          pieceW += prev === undefined ? width(g) : width(prev + g) - width(prev);
+          if (!NO_START.test(g)) tail = piece.length + 1;
+          piece.push(g);
+        };
+        const reset = (gs) => {
+          piece = [];
+          pieceW = 0;
+          tail = 0;
+          gs.forEach(append);
+        };
         for (const g of graphemes(t.str)) {
-          const fits = cur.w + ctx.measureText(piece.join('') + g).width <= availFor(paraLines.length === 0);
+          const prev = piece[piece.length - 1];
+          const nextW = pieceW + (prev === undefined ? width(g) : width(prev + g) - width(prev));
+          const fits = cur.w + nextW <= availFor(paraLines.length === 0);
           if (fits || (!piece.length && !cur.hasWord)) {
-            piece.push(g);
+            append(g);
             continue;
           }
+          // Break before g, or, if g may not start a line, before the character that
+          // precedes the run of such characters ending the piece.
           let k = piece.length;
-          if (NO_START.test(g)) {
-            k = piece.length - 1;
-            while (k > 0 && NO_START.test(piece[k])) k--;
-          }
+          if (NO_START.test(g)) k = piece.length ? Math.max(0, tail - 1) : -1;
           if (k > 0 || (k === 0 && cur.hasWord && !NO_START.test(piece[0] ?? g))) {
             emit(piece.slice(0, k));
             breakLine();
-            piece = [...piece.slice(k), g];
+            reset([...piece.slice(k), g]);
           } else {
-            piece.push(g);
+            append(g);
           }
         }
         emit(piece);
@@ -662,6 +830,14 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
 let textSink = null;
 let textLineId = 0;
 
+/** Height (current-transform pixels) a text block needs in a box `w` wide, insets included. */
+function textBlockHeight(ctx, text, w, K) {
+  if (!text?.paragraphs?.length || w <= 0) return 0;
+  const { l, t, r, b } = text.bodyPr;
+  const innerW = Math.max(1, w - (l + r) * K);
+  return layoutText(ctx, text, innerW, K, 1, 0).height + (t + b) * K;
+}
+
 /** Draws a text block inside the box (x, y, w, h) in current-transform pixels. */
 function drawTextBlock(ctx, text, x, y, w, h, K) {
   if (!text?.paragraphs?.length || w <= 0) return;
@@ -689,6 +865,15 @@ function drawTextBlock(ctx, text, x, y, w, h, K) {
   ctx.save();
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
+  // Inside a flipped group the transform is a mirror image: flip the text back around the
+  // middle of its box, so it stays readable (a vertical flip then shows it upside down,
+  // as PowerPoint does).
+  const m = ctx.getTransform();
+  if (m.a * m.d - m.b * m.c < 0) {
+    ctx.translate(x + w / 2, 0);
+    ctx.scale(-1, 1);
+    ctx.translate(-(x + w / 2), 0);
+  }
 
   for (const line of layout.lines) {
     const base = top + line.baseline;
@@ -827,6 +1012,23 @@ function drawTable(ctx, s, K) {
   const rowH = rows.map((r) => r.h * K);
   const sum = (arr, from, count) => arr.slice(from, from + count).reduce((a, b) => a + b, 0);
 
+  // Like PowerPoint, a row grows to fit its text (the stored height is a minimum), which
+  // pushes the rows below it down. Cells spanning several rows grow the last row they cover.
+  const spans = [];
+  rows.forEach((row, ri) => {
+    row.cells.forEach((cell, ci) => {
+      if (cell.hMerge || cell.vMerge) return;
+      const need = textBlockHeight(ctx, cell.text, sum(colW, ci, cell.gridSpan), K);
+      const span = Math.max(1, Math.min(cell.rowSpan || 1, rows.length - ri));
+      if (span === 1) rowH[ri] = Math.max(rowH[ri], need);
+      else spans.push({ ri, span, need });
+    });
+  });
+  for (const { ri, span, need } of spans) {
+    const have = sum(rowH, ri, span);
+    if (need > have) rowH[ri + span - 1] += need - have;
+  }
+
   let rowY = s.y * K;
   rows.forEach((row, ri) => {
     let colX = s.x * K;
@@ -958,19 +1160,64 @@ function hiddenIdsFor(slide, step) {
   return hidden;
 }
 
-const RENDER_CACHE_LIMIT = 8;
 const renderCache = new Map(); // key → finished off-screen canvas (insertion order = LRU)
+let renderPixels = 0;
 const slideIds = new WeakMap();
 let nextSlideId = 1;
+
+const canvasPixels = (c) => c.width * c.height;
+
+function dropRender(key) {
+  const off = renderCache.get(key);
+  renderCache.delete(key);
+  renderPixels -= canvasPixels(off);
+  off.width = 0; // free the backing store now
+  off.height = 0;
+}
+
+/** Keeps a finished slide, dropping the least recently used others to stay within budget. */
+function keepRender(key, off) {
+  if (renderCache.has(key)) dropRender(key);
+  renderCache.set(key, off);
+  renderPixels += canvasPixels(off);
+  for (const k of [...renderCache.keys()]) {
+    if (renderPixels <= limits.renderPixels || k === key) break;
+    dropRender(k);
+  }
+}
+
+/**
+ * Empties the image and render caches and frees their pictures (pictures a render in
+ * progress still needs are freed when it finishes). Call when another file is opened.
+ */
+export function clearCaches() {
+  for (const entry of [...imageCache.values()]) dropImage(entry);
+  for (const key of [...renderCache.keys()]) dropRender(key);
+}
+
+/**
+ * Changes the limits: `imageBytes` (decoded pictures), `imagePixels` (largest picture
+ * decoded at full size), `renderPixels` (finished slides) and `imageTimeoutMs` (how long
+ * a picture may take to load). Applies from now on.
+ */
+export function configureCaches(next) {
+  for (const k of Object.keys(limits)) if (Number.isFinite(next?.[k]) && next[k] > 0) limits[k] = next[k];
+  trimImages();
+}
+
+/** What the caches hold now: decoded picture bytes and count, finished slide pixels and count. */
+export function cacheStats() {
+  return { imageBytes, images: imageCache.size, renderPixels, renders: renderCache.size };
+}
 
 function cacheKey(slide, scale, dpr, step, invert) {
   if (!slideIds.has(slide)) slideIds.set(slide, nextSlideId++);
   return `${slideIds.get(slide)}|${scale}|${dpr}|${step ?? 'all'}|${invert ? 'dark' : 'light'}`;
 }
 
-/** Draws a whole slide into a new off-screen canvas. Synchronous: images must be preloaded. */
-function drawSlideOffscreen(slide, scale, dpr, step, invert) {
-  const { width, height, background, shapes } = slide;
+/** Draws a whole slide into a new off-screen canvas. Synchronous: `images` holds its decoded pictures. */
+function drawSlideOffscreen(slide, scale, dpr, step, invert, images) {
+  const { width, height } = slide;
   const cssW = width * scale;
   const cssH = height * scale;
   dpr = fitDpr(cssW, cssH, dpr); // an oversized slide is drawn at a lower resolution
@@ -990,23 +1237,25 @@ function drawSlideOffscreen(slide, scale, dpr, step, invert) {
     off.textBoxes = [];
     return off;
   }
-  const bgStyle = fillStyleFor(ctx, background, 0, 0, cssW, cssH);
-  if (bgStyle) {
-    ctx.fillStyle = bgStyle;
-    ctx.fillRect(0, 0, cssW, cssH);
-  } else if (background?.type === 'image') {
-    const img = loadedImage(background.loadBlob);
-    if (img) blit(ctx, img, background.crop, 0, 0, cssW, cssH);
-  }
-
+  imagesNow = images;
   hiddenNow = hiddenIdsFor(slide, step);
   textSink = [];
   textLineId = 0;
   try {
+    const { background, shapes } = slide;
+    const bgStyle = fillStyleFor(ctx, background, 0, 0, cssW, cssH);
+    if (bgStyle) {
+      ctx.fillStyle = bgStyle;
+      ctx.fillRect(0, 0, cssW, cssH);
+    } else if (background?.type === 'image') {
+      const img = loadedImage(background.loadBlob);
+      if (img) blit(ctx, img, background.crop, 0, 0, cssW, cssH);
+    }
     for (const shape of shapes || []) drawShapeDispatch(ctx, shape, scale); // z-order = array order
     // The canvas was scaled by dpr: express the transforms in CSS pixels at this render scale.
     off.textBoxes = textSink.map((b) => ({ ...b, m: b.m.map((v) => v / dpr) }));
   } finally {
+    imagesNow = null;
     hiddenNow = null;
     textSink = null;
   }
@@ -1060,18 +1309,21 @@ export async function renderSlide(
 
   if (!off) {
     if (signal?.aborted) return false;
+    let final = true;
     if (slideModel.kind === 'pdf') {
       off = await drawPdfOffscreen(slideModel, scale, dpr, invert, signal);
       if (!off) return false;
     } else {
-      await preloadSlideImages(slideModel);
-      if (signal?.aborted) return false;
-      off = drawSlideOffscreen(slideModel, scale, dpr, step, invert);
+      const decoded = await slideImages(slideModel);
+      try {
+        if (signal?.aborted) return false;
+        off = drawSlideOffscreen(slideModel, scale, dpr, step, invert, decoded.images);
+      } finally {
+        decoded.done();
+      }
+      final = decoded.final; // a picture that may load next time: do not keep this drawing
     }
-    if (key) {
-      renderCache.set(key, off);
-      while (renderCache.size > RENDER_CACHE_LIMIT) renderCache.delete(renderCache.keys().next().value);
-    }
+    if (key && final) keepRender(key, off);
   } else if (key) {
     renderCache.delete(key); // refresh LRU position
     renderCache.set(key, off);
