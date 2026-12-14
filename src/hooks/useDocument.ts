@@ -62,8 +62,14 @@ export function useDocument(refreshRecent: () => void) {
   shownRelease.current = release
   // The password being asked for, while a protected PDF opens.
   const [passwordRequest, setPasswordRequest] = useState<PasswordRequest | null>(null)
+  // The same request, set as soon as it is made (not at the next render), so a newer open can cancel it.
   const askingPassword = useRef<PasswordRequest | null>(null)
-  askingPassword.current = passwordRequest
+  /** Hides `request` if it is still the one shown (a newer open may have replaced it). */
+  const dropPasswordRequest = useCallback((request: PasswordRequest | null) => {
+    if (!request) return
+    if (askingPassword.current === request) askingPassword.current = null
+    setPasswordRequest((shown) => (shown === request ? null : shown))
+  }, [])
 
   // The previous document is freed once a new one has replaced it on screen: by then
   // everything that drew from it (main slide, thumbnails, slideshow, text layer) has
@@ -79,7 +85,11 @@ export function useDocument(refreshRecent: () => void) {
   // Every open takes a ticket; only the newest one may change what is shown, so an open
   // that started earlier and finishes later is dropped.
   const generation = useRef(0)
-  const begin = useCallback(() => ++generation.current, [])
+  const begin = useCallback(() => {
+    // A newer open replaces one still asking for its password: cancel that open.
+    askingPassword.current?.answer(null)
+    return ++generation.current
+  }, [])
   const isCurrent = useCallback((ticket: number) => ticket === generation.current, [])
   // Read in callbacks that outlive a render (a load that is still running).
   const slideCount = useRef(0)
@@ -99,28 +109,31 @@ export function useDocument(refreshRecent: () => void) {
 
   const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true, startIndex = 0 }: OpenOptions = {}) => {
     if (!isCurrent(ticket)) return
-    askingPassword.current?.answer(null) // a newer file replaces one still asking for its password
     setError(null)
     setStatus('loading')
     setMessage('Opening…')
     const progress = (text: string) => { if (isCurrent(ticket)) setMessage(text) }
     // The dialog stays open while a password is checked; a wrong one asks again in it.
+    let asking: PasswordRequest | null = null // this open's latest request
     const askPassword = (wrong: boolean) => new Promise<string | null>((resolve) => {
       if (!isCurrent(ticket)) return resolve(null)
       let answered = false
-      setPasswordRequest({
+      const request: PasswordRequest = {
         wrong,
         answer: (password) => {
           if (answered) return
           answered = true
-          if (password === null) setPasswordRequest(null)
+          if (password === null) dropPasswordRequest(request)
           resolve(password)
         },
-      })
+      }
+      asking = request
+      askingPassword.current = request
+      setPasswordRequest(request)
     })
     try {
       const { slides: loaded, dispose } = isPdfFile(name) || looksLikePdf(bytes)
-        ? await loadPdf(bytes, progress, askPassword).finally(() => setPasswordRequest(null))
+        ? await loadPdf(bytes, progress, askPassword).finally(() => dropPasswordRequest(asking))
         : { slides: await loadPptx(bytes, progress), dispose: null }
       if (!isCurrent(ticket)) {
         dispose?.() // a newer open replaced this one before it was shown
@@ -159,7 +172,7 @@ export function useDocument(refreshRecent: () => void) {
       setError(`Could not open the file: ${err instanceof Error ? err.message : err}`)
       setStatus(slideCount.current ? 'ready' : 'empty')
     }
-  }, [begin, isCurrent, refreshRecent])
+  }, [begin, isCurrent, refreshRecent, dropPasswordRequest])
 
   const openFile = useCallback(
     async (file: File | undefined) => {

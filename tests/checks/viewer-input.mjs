@@ -3,7 +3,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { base, browser, check, openFixture, showSlide, watch, work } from '../harness.mjs'
+import { base, browser, check, fixture, openFixture, showSlide, watch, work } from '../harness.mjs'
 
 const PASSWORD = 'opendeck-secret'
 const counter = async (page) => (await page.locator('header').innerText()).match(/(\d+) \/ (\d+)/)?.[0]
@@ -191,12 +191,60 @@ async function passwordDialog() {
       await page.waitForTimeout(300)
       const start = await page.locator('h1', { hasText: 'Open a presentation' }).count()
       check('protected PDF: cancel returns to the start screen without an error', start === 1 && (await page.locator('[role=alert]').count()) === 0)
+
+      // A deck opened while a PDF asks for its password dismisses the dialog and opens.
+      await page.goto(base)
+      await page.setInputFiles('input[type=file]', file)
+      await field.waitFor({ timeout: 15000 })
+      await page.setInputFiles('input[type=file]', fixture)
+      const deck = await page.waitForSelector('[aria-label="Slide 8"]', { timeout: 30000 }).then(() => true, () => false)
+      await page.waitForSelector('[role=dialog]', { state: 'detached', timeout: 5000 }).catch(() => undefined)
+      check('protected PDF: a deck opened while asking replaces the dialog', deck && (await page.locator('[role=dialog]').count()) === 0)
     }
     check('protected PDF: no browser prompt', prompts.length === 0, prompts.join(', '))
     check('protected PDF: no console errors', problems.length === 0, problems.join(' | '))
     await page.close()
   } catch (err) {
     check('password dialog checks ran', false, String(err))
+  }
+  await secondProtectedPdf(file)
+}
+
+// Another protected PDF opened while the first asks: its own dialog shows and stays
+// when the first open fails after it (held back here so it fails last), and it opens.
+async function secondProtectedPdf(file) {
+  try {
+    const second = path.join(work, 'protected-2.pdf')
+    fs.copyFileSync(file, second)
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+    await page.addInitScript(() => {
+      // A cancelled open fails when its worker reports a DocException; hold that back.
+      const listen = Worker.prototype.addEventListener
+      Worker.prototype.addEventListener = function (type, handler, ...rest) {
+        if (type !== 'message' || typeof handler !== 'function') return listen.call(this, type, handler, ...rest)
+        return listen.call(this, type, (e) => {
+          if (e.data && e.data.action === 'DocException') setTimeout(() => handler.call(this, e), 2500)
+          else handler.call(this, e)
+        }, ...rest)
+      }
+    })
+    await page.goto(base)
+    const field = page.locator('[role=dialog] input')
+    await page.setInputFiles('input[type=file]', file)
+    await field.waitFor({ timeout: 15000 })
+    await page.setInputFiles('input[type=file]', second)
+    await page.waitForTimeout(4000) // the first open ends meanwhile
+    const asked = await field.waitFor({ timeout: 3000 }).then(() => true, () => false)
+    check('protected PDF: a second protected PDF opened while asking keeps its dialog', asked)
+    if (asked) {
+      await field.fill(PASSWORD)
+      await page.keyboard.press('Enter')
+      const opened = await page.waitForSelector('[aria-label="Slide 1"]', { timeout: 15000 }).then(() => true, () => false)
+      check('protected PDF: the second protected PDF opens', opened)
+    }
+    await page.close()
+  } catch (err) {
+    check('second protected PDF checks ran', false, String(err))
   }
 }
 
