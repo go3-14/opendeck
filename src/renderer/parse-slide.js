@@ -286,6 +286,38 @@ function readRPr(el, pc) {
   return out;
 }
 
+// Link schemes a deck may open. Deck content is untrusted: anything else
+// (javascript:, data:, file:, links to other slides …) is drawn but not clickable.
+const LINK_SCHEMES = new Set(['http:', 'https:', 'mailto:']);
+
+/** A link target from the deck → a URL that is safe to open, or null. */
+export function safeLink(target) {
+  if (typeof target !== 'string' || !target.trim()) return null;
+  let url;
+  try {
+    url = new URL(target.trim());
+  } catch {
+    return null; // relative or malformed
+  }
+  return LINK_SCHEMES.has(url.protocol) ? url.href : null;
+}
+
+/**
+ * <a:hlinkClick> of a run → { href, keepColor }, or null when the run is not a link.
+ * href is null for a link that must not be opened (unsafe scheme, other slide, missing target).
+ * keepColor: the run keeps its own colour instead of the theme's hyperlink colour.
+ */
+function readRunLink(rPrEl, pc) {
+  const h = child(rPrEl, 'hlinkClick');
+  if (!h) return null;
+  const rId = h.getAttribute('r:id') ||
+    h.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+  const target = rId ? pc.links?.get(rId) : null;
+  // PowerPoint 2019+ can keep the text colour (<ahyp:hlinkClr val="tx"/> in an extension).
+  const keepColor = [...h.getElementsByTagName('*')].some((e) => e.localName === 'hlinkClr' && e.getAttribute('val') === 'tx');
+  return { href: safeLink(target), keepColor };
+}
+
 /** <a:lvlNpPr> / <a:pPr> → partial paragraph properties. */
 function readPProps(el, pc) {
   const p = {};
@@ -387,11 +419,19 @@ function buildText(txBodyEl, pc, { bodyPrEls = [], lstEls = [], defaultColor, de
     const runs = [];
     const pushRun = (text, rPrEl) => {
       const r = { ...base, ...readRPr(rPrEl, pc) };
-      runs.push({
+      const run = {
         text: r.cap === 'all' ? text.toUpperCase() : text,
         bold: r.b, italic: r.i, underline: r.u, strike: r.strike,
         size: r.sz, color: r.color, font: r.font, baseline: r.baseline,
-      });
+      };
+      // Hyperlinks are drawn as PowerPoint does: theme hyperlink colour, underlined.
+      const link = text === '\n' ? null : readRunLink(rPrEl, pc);
+      if (link) {
+        run.underline = true;
+        if (!link.keepColor) run.color = pc.theme.resolveColor('hlink');
+        if (link.href) run.link = link.href;
+      }
+      runs.push(run);
     };
 
     for (const c of pEl.children) {
@@ -594,7 +634,8 @@ function parseGraphicFrame(el, pc) {
 function parseDiagramDrawing(drawingXml, pc, box) {
   const tree = findFirst(parseXml(drawingXml), 'spTree');
   // Not a slide context: no placeholder lookup and no ids (they would clash with the slide's).
-  const diagramPc = { ...pc, placeholders: null };
+  // Its relationship ids belong to the drawing part, not to the slide: no links.
+  const diagramPc = { ...pc, placeholders: null, links: null };
   const shapes = [];
   for (const el of tree?.children || []) shapes.push(...parseShapeList(el, diagramPc));
   const shift = (list) => {
@@ -961,6 +1002,9 @@ export function parseSlideSize(presentationXml) {
  * @param {string} [inherit.notes]        speaker notes (plain text)
  * @param {Map<string,string>} [inherit.charts]    chart relationship rId → chart part XML
  * @param {string|null} [inherit.tableStylesXml]   ppt/tableStyles.xml
+ * @param {Map<string,string>} [inherit.links]        slide hyperlink rId → target as written (untrusted)
+ * @param {Map<string,string>} [inherit.layoutLinks]
+ * @param {Map<string,string>} [inherit.masterLinks]
  */
 export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels = new Map(), inherit = {}) {
   const width = slideSize?.width ?? DEFAULT_WIDTH_PT;
@@ -976,11 +1020,11 @@ export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels 
 
   const slideNumber = inherit.slideNumber ?? 1;
   const layoutPc = {
-    theme: themeCtx, media, rels: inherit.layoutImageRels || new Map(), slideNumber, placeholders: null,
+    theme: themeCtx, media, rels: inherit.layoutImageRels || new Map(), links: inherit.layoutLinks, slideNumber, placeholders: null,
   };
-  const masterPc = { ...layoutPc, rels: inherit.masterImageRels || new Map() };
+  const masterPc = { ...layoutPc, rels: inherit.masterImageRels || new Map(), links: inherit.masterLinks };
   const slidePc = {
-    theme: themeCtx, media, rels: slideImageRels, slideNumber,
+    theme: themeCtx, media, rels: slideImageRels, links: inherit.links, slideNumber,
     diagrams: inherit.diagrams, charts: inherit.charts, tableStylesXml: inherit.tableStylesXml,
     placeholders: {
       layoutList: indexPlaceholders(layoutDoc),

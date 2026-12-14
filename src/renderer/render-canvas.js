@@ -517,7 +517,7 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
       ctx.font = font;
       const push = (str, space, glue) => tokens.push({
         str, space, w: ctx.measureText(str).width, glue,
-        font, size: sizePx, color: run.color, underline: run.underline, strike: run.strike,
+        font, size: sizePx, color: run.color, underline: run.underline, strike: run.strike, link: run.link,
         dy: scripted ? -run.baseline * run.size * fontScale * K : 0,
       });
       let at = offset;
@@ -721,10 +721,12 @@ function drawTextBlock(ctx, text, x, y, w, h, K) {
         ctx.fillText(tok.str, cx, base + tok.dy);
         if (textSink) {
           const m = ctx.getTransform();
-          textSink.push({
+          const box = {
             str: tok.str, x: cx, y: base + tok.dy, w: tok.w, size: tok.size, font: tok.font,
             m: [m.a, m.b, m.c, m.d, m.e, m.f], line: lineId, sp: false,
-          });
+          };
+          if (tok.link) box.link = tok.link; // a safe URL (parse-slide.js), made clickable by the text layer
+          textSink.push(box);
         }
         if (tok.underline || tok.strike) {
           ctx.strokeStyle = tok.color;
