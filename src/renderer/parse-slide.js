@@ -518,7 +518,7 @@ function parseCustGeom(custGeom) {
     };
     for (const c of p.children) {
       const name = c.localName;
-      if (PATH_POINTS[name]) {
+      if (Object.hasOwn(PATH_POINTS, name)) {
         const pts = children(c, 'pt');
         if (pts.length !== PATH_POINTS[name]) { broken = true; break; }
         cmds.push([PATH_LETTER[name], ...pts.flatMap(pt)]);
