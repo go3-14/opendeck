@@ -530,7 +530,10 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
           if (!piece) continue;
           const space = /^\s+$/.test(piece);
           if (!breaks || space) {
-            push(piece, space, false);
+            // A word continued from the previous run (formatting changed mid-word) is glued
+            // to it, so the line never breaks inside the word.
+            const prev = tokens[tokens.length - 1];
+            push(piece, space, !space && !!prev && !prev.br && !prev.space);
           } else {
             // Split the word at break opportunities; the first piece is glued to a
             // preceding non-space token unless a break is allowed there.
@@ -586,7 +589,8 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
         }
         continue;
       }
-      // A word and the tokens glued to it (only in Chinese/Japanese paragraphs) move as one.
+      // A word and the tokens glued to it (the rest of a word split across runs, or in
+      // Chinese/Japanese text the pieces that may not start a line) move as one.
       let end = i + 1;
       let clusterW = tok.w;
       while (end < tokens.length && tokens[end].glue && !tokens[end].br && !tokens[end].space) clusterW += tokens[end++].w;
