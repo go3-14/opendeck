@@ -69,6 +69,9 @@ export function useSlideshowKeys(o: Overlays, { slides, next, prev, jumpTo, goTo
         return
       }
 
+      // In the grid, Enter and Space belong to the focused thumbnail: they open that slide.
+      if (grid && (key === 'Enter' || key === ' ') && e.target instanceof Element && e.target.closest('[data-slide-grid] button')) return
+
       switch (key) {
         case 'ArrowRight': case 'ArrowDown': case 'PageDown': case ' ': case 'Enter': case 'n':
           e.preventDefault(); next(); break

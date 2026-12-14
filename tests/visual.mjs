@@ -42,8 +42,12 @@ fs.rmSync(outDir, { recursive: true, force: true })
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'opendeck-visual-'))
 const fixture = path.join(work, 'rich.pptx')
 execFileSync(process.execPath, [path.join(root, 'tests', 'make-fixtures.mjs'), fixture], { stdio: 'pipe' })
+// Chinese and Japanese wrapping (issue #11): a separate one-slide deck, so the 8-slide fixture is unchanged.
+const cjkFixture = path.join(work, 'cjk.pptx')
+execFileSync(process.execPath, [path.join(root, 'tests', 'make-fixtures.mjs'), cjkFixture, '--cjk'], { stdio: 'pipe' })
 const decks = [
   ['fixture', fixture],
+  ['cjk', cjkFixture],
   ['demo', path.join(root, 'store', 'sample', 'Quarterly Business Review.pptx')],
 ]
 

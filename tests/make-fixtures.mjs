@@ -2,6 +2,7 @@
 // Generates a small deck that exercises the renderer's inheritance features.
 //
 //   node tests/make-fixtures.mjs <output.pptx>
+//   node tests/make-fixtures.mjs <output.pptx> --cjk   a one-slide deck with the CJK slide
 //
 // Slide 1  placeholders inheriting geometry/text styles from layout + master,
 //          bullets, wrapping, slide-number field, master/layout decor shapes
@@ -15,6 +16,10 @@
 // Slide 8  charts: clustered column, line, pie
 // Also: speaker notes on slide 6; slide 2 has a fade, slide 3 a push transition
 //
+// --cjk writes a separate one-slide deck (same theme and master): Japanese and Chinese
+// paragraphs without spaces wrapping inside their boxes, and a Latin word wider than its
+// box. It is kept out of the 8-slide deck so the checks that count slides stay valid.
+//
 // What each slide should look like is listed in tests/README.md.
 
 import fs from 'node:fs';
@@ -23,7 +28,8 @@ import zlib from 'node:zlib';
 import JSZip from 'jszip';
 
 const out = process.argv[2];
-if (!out) throw new Error('usage: node tests/make-fixtures.mjs <output.pptx>');
+if (!out) throw new Error('usage: node tests/make-fixtures.mjs <output.pptx> [--cjk]');
+const cjk = process.argv.includes('--cjk');
 
 const IN = 914400;
 const NS =
@@ -406,6 +412,21 @@ const slide8 = slideXml(
   chartFrame(10, 0.4, 'rId8') + chartFrame(11, 4.7, 'rId9') + chartFrame(12, 9, 'rId10'),
 );
 
+// CJK slide (written alone with --cjk, see the header): Japanese and Chinese paragraphs
+// with no spaces must wrap inside their outlined boxes (issue #11), and in the third box a
+// Latin word wider than the box has to be split.
+const cjkBox = (id, x, w, lang, text) =>
+  shape(id, `CJK ${id}`, 'rect', `${xfrm(Math.round(x * IN), 1.6 * IN, Math.round(w * IN), 4.4 * IN)}<a:noFill/><a:ln w="12700">${scheme('accent1')}</a:ln>`,
+    tx(para(run(text, ' sz="2000"').replace('lang="en-US"', `lang="${lang}"`)), '<a:bodyPr wrap="square"/>'));
+const slideCjk = slideXml(
+  ph(2, 'Title', 'type="title"', '', tx(para(run('CJK line breaking')))) +
+  cjkBox(10, 0.5, 4.2, 'ja-JP',
+    'オープンデックは、PowerPoint と PDF のファイルを端末の中だけで表示する拡張機能です。サーバーへのアップロードは一切ありません。「安全」で、速く、軽い。') +
+  cjkBox(11, 5, 4.2, 'zh-CN',
+    '这个扩展程序完全在你的设备上显示演示文稿和文档，不会上传任何文件。它速度快、体积小，而且不需要注册账号。') +
+  cjkBox(12, 9.5, 2.3, 'ja-JP', 'テスト Supercalifragilisticexpialidocious です。'),
+);
+
 // Speaker notes for slide 6, and slide transitions (slide 2: fade, slide 3: push from the right).
 const notesXml =
   `${HEAD}<p:notes ${NS}><p:cSld><p:spTree>${grpHead}` +
@@ -417,16 +438,21 @@ const withTransition = (xml, effect) =>
   xml.replace('</p:clrMapOvr>', `</p:clrMapOvr><p:transition spd="med">${effect}</p:transition>`);
 
 // ─── Package ──────────────────────────────────────────────────────────────────
+const deck = cjk
+  ? [[slideCjk, 2]]
+  : [[slide1, 1], [slide2, 2], [slide3, 2], [slide4, 2], [slide5, 2], [slide6, 2], [slide7, 2], [slide8, 2]];
+const nums = deck.map((_, i) => i + 1);
+
 const zip = new JSZip();
 zip.file('[Content_Types].xml', `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/></Types>`);
 zip.file('_rels/.rels', rels(rel('rId1', 'officeDocument', 'ppt/presentation.xml')));
 zip.file('ppt/presentation.xml',
   `${HEAD}<p:presentation ${NS}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>` +
-  '<p:sldIdLst>' + [2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<p:sldId id="${254 + n}" r:id="rId${n}"/>`).join('') +
+  '<p:sldIdLst>' + nums.map((n) => `<p:sldId id="${255 + n}" r:id="rId${n + 1}"/>`).join('') +
   '</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>');
 zip.file('ppt/_rels/presentation.xml.rels', rels(
   rel('rId1', 'slideMaster', 'slideMasters/slideMaster1.xml') +
-  [1, 2, 3, 4, 5, 6, 7, 8].map((n) => rel(`rId${n + 1}`, 'slide', `slides/slide${n}.xml`)).join('') +
+  nums.map((n) => rel(`rId${n + 1}`, 'slide', `slides/slide${n}.xml`)).join('') +
   rel('rId20', 'theme', 'theme/theme1.xml')));
 zip.file('ppt/theme/theme1.xml', themeXml);
 zip.file('ppt/slideMasters/slideMaster1.xml', masterXml);
@@ -439,10 +465,11 @@ zip.file('ppt/slideLayouts/slideLayout2.xml', layout2Xml);
 for (const n of [1, 2]) {
   zip.file(`ppt/slideLayouts/_rels/slideLayout${n}.xml.rels`, rels(rel('rId1', 'slideMaster', '../slideMasters/slideMaster1.xml')));
 }
-[[slide1, 1], [slide2, 2], [slide3, 2], [slide4, 2], [slide5, 2], [slide6, 2], [slide7, 2], [slide8, 2]].forEach(([xml, layout], i) => {
-  const n = i + 1;
-  zip.file(`ppt/slides/slide${n}.xml`, n === 2 ? withTransition(xml, '<p:fade/>') : n === 3 ? withTransition(xml, '<p:push dir="l"/>') : xml);
-  zip.file(`ppt/slides/_rels/slide${n}.xml.rels`, rels(
+deck.forEach(([xml, layout], i) => {
+  const n = cjk ? 0 : i + 1; // 0: none of the per-slide extras below
+  const file = i + 1;
+  zip.file(`ppt/slides/slide${file}.xml`, n === 2 ? withTransition(xml, '<p:fade/>') : n === 3 ? withTransition(xml, '<p:push dir="l"/>') : xml);
+  zip.file(`ppt/slides/_rels/slide${file}.xml.rels`, rels(
     rel('rId1', 'slideLayout', `../slideLayouts/slideLayout${layout}.xml`) +
     (n === 3 ? rel('rId2', 'image', '../media/image1.png') : '') +
     (n === 6 ? rel('rId9', 'notesSlide', '../notesSlides/notesSlide1.xml') : '') +
@@ -453,16 +480,18 @@ for (const n of [1, 2]) {
       : '') +
     (n === 5 ? [0, 1, 2, 3, 4].map((k) => rel(`rId${k + 2}`, 'image', `../media/heavy${k}.png`)).join('') : '')));
 });
-zip.file('ppt/media/image1.png', quadrantPng());
-zip.file('ppt/diagrams/data1.xml', diagramData);
-zip.file('ppt/diagrams/drawing1.xml', diagramDrawing);
 zip.file('ppt/tableStyles.xml', tableStyles);
-zip.file('ppt/notesSlides/notesSlide1.xml', notesXml);
-zip.file('ppt/charts/chart1.xml', columnChart);
-zip.file('ppt/charts/chart2.xml', lineChart);
-zip.file('ppt/charts/chart3.xml', pieChart);
-HEAVY_TINTS.forEach((tint, k) => zip.file(`ppt/media/heavy${k}.png`, noisyPng(1600, 1200, tint)));
-zip.file('ppt/media/heavy4.png', noisyPng(1920, 1080, [120, 120, 160]));
+if (!cjk) {
+  zip.file('ppt/media/image1.png', quadrantPng());
+  zip.file('ppt/diagrams/data1.xml', diagramData);
+  zip.file('ppt/diagrams/drawing1.xml', diagramDrawing);
+  zip.file('ppt/notesSlides/notesSlide1.xml', notesXml);
+  zip.file('ppt/charts/chart1.xml', columnChart);
+  zip.file('ppt/charts/chart2.xml', lineChart);
+  zip.file('ppt/charts/chart3.xml', pieChart);
+  HEAVY_TINTS.forEach((tint, k) => zip.file(`ppt/media/heavy${k}.png`, noisyPng(1600, 1200, tint)));
+  zip.file('ppt/media/heavy4.png', noisyPng(1920, 1080, [120, 120, 160]));
+}
 
 fs.writeFileSync(out, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
 console.log(`wrote ${out}`);
