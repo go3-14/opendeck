@@ -25,7 +25,82 @@ function sortByIndex(names) {
   return [...names].sort((a, b) => num(a) - num(b));
 }
 
-const readText = (entry) => entry.async('text');
+// ─── Size limits ──────────────────────────────────────────────────────────────
+// A ZIP can claim anything, and a small file can unpack to gigabytes (a "zip bomb").
+// Parts are inflated through readLimited, which counts the bytes as they come out and
+// stops at these limits, so a hostile file fails with a clear error instead of
+// exhausting the tab. They are far above what real decks use.
+
+const MB = 1024 * 1024;
+const ZIP_LIMITS = {
+  entries: 50000, // parts in the archive (a 1500-slide deck has about 5000)
+  xmlPart: 64 * MB, // one XML part, unpacked (slides are rarely above 1 MB)
+  mediaPart: 256 * MB, // one picture, unpacked
+  total: 1024 * MB, // everything this file unpacks, pictures included
+};
+
+const tooLarge = (what) => new Error(`The file is too large to open safely: ${what}.`);
+
+/**
+ * Number of entries the archive's end-of-central-directory record declares (ZIP64
+ * included), or null if it cannot be found. Read before JSZip lists them all.
+ */
+function declaredEntries(arrayBuffer) {
+  if (!(arrayBuffer instanceof ArrayBuffer)) return null;
+  const view = new DataView(arrayBuffer);
+  const len = view.byteLength;
+  for (let i = len - 22; i >= Math.max(0, len - 22 - 0xffff); i--) {
+    if (view.getUint32(i, true) !== 0x06054b50) continue;
+    const count = view.getUint16(i + 10, true);
+    if (count !== 0xffff || i < 20 || view.getUint32(i - 20, true) !== 0x07064b50) return count;
+    const at = Number(view.getBigUint64(i - 12, true)); // ZIP64 end-of-central-directory record
+    if (at + 56 > len || view.getUint32(at, true) !== 0x06064b50) return count;
+    return Number(view.getBigUint64(at + 32, true));
+  }
+  return null;
+}
+
+/** Byte budget shared by every part of one archive. */
+const budgets = new WeakMap();
+
+/** Inflates one entry, failing as soon as it passes `max` bytes or the archive's total budget. */
+function readLimited(zip, entry, max) {
+  const budget = budgets.get(zip) ?? { used: 0 };
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let failed = false;
+    const stream = entry.internalStream('uint8array');
+    stream
+      .on('data', (chunk) => {
+        if (failed) return;
+        size += chunk.length;
+        budget.used += chunk.length;
+        if (size > max || budget.used > ZIP_LIMITS.total) {
+          failed = true;
+          stream.pause();
+          chunks.length = 0;
+          reject(tooLarge(size > max
+            ? `${entry.name} unpacks to more than ${max / MB} MB`
+            : `it unpacks to more than ${ZIP_LIMITS.total / MB} MB`));
+          return;
+        }
+        chunks.push(chunk);
+      })
+      .on('error', (err) => { if (!failed) reject(err); })
+      .on('end', () => {
+        if (failed) return;
+        const out = new Uint8Array(size);
+        let at = 0;
+        for (const c of chunks) { out.set(c, at); at += c.length; }
+        resolve(out);
+      })
+      .resume();
+  });
+}
+
+const utf8 = new TextDecoder('utf-8');
+const readText = async (zip, entry) => utf8.decode(await readLimited(zip, entry, ZIP_LIMITS.xmlPart));
 
 /** Resolves a relationship Target against the part that owns it. */
 function resolveTarget(partPath, target) {
@@ -53,7 +128,7 @@ function relsPathFor(partPath) {
 async function readRels(zip, partPath, external = null) {
   const entry = zip.file(relsPathFor(partPath));
   if (!entry) return [];
-  const doc = parseXml(await readText(entry));
+  const doc = parseXml(await readText(zip, entry));
   const out = [];
   for (const rel of doc.getElementsByTagName('*')) {
     if (rel.localName !== 'Relationship') continue;
@@ -77,7 +152,7 @@ async function orderedSlidePaths(zip, existingSlidePaths) {
   const targets = new Map(rels.filter((r) => r.type.endsWith('/slide')).map((r) => [r.id, r.target]));
   const existing = new Set(existingSlidePaths);
 
-  const presDoc = parseXml(await readText(presEntry));
+  const presDoc = parseXml(await readText(zip, presEntry));
   const ordered = [];
   for (const el of presDoc.getElementsByTagName('*')) {
     if (el.localName !== 'sldId') continue;
@@ -125,8 +200,12 @@ async function orderedSlidePaths(zip, existingSlidePaths) {
  *   - tableStylesXml: ppt/tableStyles.xml, if present
  */
 export async function unzipPptx(arrayBuffer) {
+  const declared = declaredEntries(arrayBuffer);
+  if (declared != null && declared > ZIP_LIMITS.entries) throw tooLarge(`it has ${declared} parts`);
   const zip = await JSZip.loadAsync(arrayBuffer);
   const allFiles = Object.keys(zip.files);
+  if (allFiles.length > ZIP_LIMITS.entries) throw tooLarge(`it has ${allFiles.length} parts`);
+  budgets.set(zip, { used: 0 });
   const select = (re) => sortByIndex(allFiles.filter((p) => re.test(p)));
 
   const fileSortedSlides = select(/^ppt\/slides\/slide\d+\.xml$/);
@@ -135,7 +214,7 @@ export async function unzipPptx(arrayBuffer) {
   const masterPaths = select(/^ppt\/slideMasters\/slideMaster\d+\.xml$/);
   const themePath = allFiles.find((p) => /^ppt\/theme\/theme\d+\.xml$/.test(p)) || null;
 
-  const text = (p) => readText(zip.file(p));
+  const text = (p) => readText(zip, zip.file(p));
   const [slideXmls, layoutXmls, masterXmls, themeXml, presentationXml] = await Promise.all([
     Promise.all(slidePaths.map(text)),
     Promise.all(layoutPaths.map(text)),
@@ -238,7 +317,7 @@ export async function unzipPptx(arrayBuffer) {
     if (!p.startsWith('ppt/media/') || !MIME_BY_EXT[ext]) continue;
     let pending = null;
     media.set(p, () => {
-      pending ??= zip.file(p).async('arraybuffer').then((buf) => new Blob([buf], { type: MIME_BY_EXT[ext] }));
+      pending ??= readLimited(zip, zip.file(p), ZIP_LIMITS.mediaPart).then((buf) => new Blob([buf], { type: MIME_BY_EXT[ext] }));
       return pending;
     });
   }

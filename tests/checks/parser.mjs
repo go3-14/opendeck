@@ -233,9 +233,55 @@ async function paragraphBuilds() {
   })
 }
 
+// ─── ZIP size limits ──────────────────────────────────────────────────────────
+
+/** Opens a deck and returns the error the viewer shows (or null if it opened). */
+async function openError(file, what) {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+  try {
+    await within(90000, openDeck(page, file), what)
+    const alert = page.locator('[role=alert]')
+    return (await alert.count()) ? await alert.first().innerText() : null
+  } finally {
+    page.close({ runBeforeUnload: false }).catch(() => {})
+  }
+}
+
+async function zipLimits() {
+  // 100 MB of spaces in a slide: about 100 KB once compressed.
+  await scenario('zip limits: a part that unpacks to 100 MB is refused', async () => {
+    const file = await variant('zip-bomb', {
+      'ppt/slides/slide1.xml': (xml) => `${xml}<!--${' '.repeat(100 * 1024 * 1024)}-->`,
+    })
+    const error = await openError(file, 'zip bomb')
+    check('zip limits: a part that unpacks to 100 MB is refused with a clear error',
+      /too large to open safely/.test(error ?? ''), error ?? 'the deck opened')
+  })
+
+  // 60,000 tiny parts.
+  await scenario('zip limits: an archive with 60,000 parts is refused', async () => {
+    const edits = {}
+    for (let i = 0; i < 60000; i++) edits[`junk/${i}`] = ''
+    const file = await variant('zip-parts', edits, { compression: 'STORE' })
+    const error = await openError(file, 'many parts')
+    check('zip limits: an archive with 60,000 parts is refused with a clear error',
+      /too large to open safely/.test(error ?? ''), error ?? 'the deck opened')
+  })
+
+  // Within the limits: the fixture (with its 6 MB of pictures) still opens and draws them.
+  await scenario('zip limits: the fixture still opens and draws its pictures', async () => {
+    const { page, problems } = await openVariant(fixture, 'fixture')
+    await within(20000, showSlide(page, 5), 'slide 5')
+    check('zip limits: the fixture still opens and draws its pictures', near(await pixel(page, 205, 187), [220, 60, 60], 45))
+    check('zip limits: no console errors on the fixture', problems.length === 0, problems.slice(0, 3).join(' | '))
+    await page.close()
+  })
+}
+
 export default async function parser() {
   await freeformPoints()
   await smartArt()
   await defaultTextStyles()
   await paragraphBuilds()
+  await zipLimits()
 }
