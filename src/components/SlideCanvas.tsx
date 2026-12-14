@@ -1,15 +1,21 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import type { Highlight } from '@/hooks/useSearch'
 import type { Slide } from '@/lib/pptx'
 import { useSlideRender } from '@/lib/useSlideRender'
 import { cn } from '@/lib/utils'
 import type { TextBox } from '@/lib/textBoxes'
 import { SlideTextLayer } from './SlideTextLayer'
 
-/** The main, full-size slide, with selectable text laid over it. */
-export function SlideCanvas({ slide, zoom }: { slide: Slide; zoom: number }) {
+/** The main, full-size slide, with selectable text laid over it (and search matches marked on it). */
+export function SlideCanvas({
+  slide, zoom, highlight = null, onMarks,
+}: { slide: Slide; zoom: number; highlight?: Highlight | null; onMarks?: (slide: Slide, query: string, count: number) => void }) {
   const ref = useRef<HTMLCanvasElement>(null)
-  const [boxes, setBoxes] = useState<TextBox[] | null>(null)
-  useSlideRender(ref, slide, zoom, undefined, { cache: true, onText: setBoxes })
+  // The words painted, with the slide they belong to: while the next slide is being drawn,
+  // the previous slide's words are not laid (or marked) over it.
+  const [text, setText] = useState<{ slide: Slide; boxes: TextBox[] | null } | null>(null)
+  useSlideRender(ref, slide, zoom, undefined, { cache: true, onText: (boxes) => setText({ slide, boxes }) })
+  const boxes = text?.slide === slide ? text.boxes : null
   return (
     <div className="relative" style={{ width: slide.width * zoom, height: slide.height * zoom }}>
       <canvas
@@ -18,7 +24,7 @@ export function SlideCanvas({ slide, zoom }: { slide: Slide; zoom: number }) {
         style={{ width: slide.width * zoom, height: slide.height * zoom }}
         aria-label="Current slide"
       />
-      <SlideTextLayer slide={slide} zoom={zoom} boxes={boxes} />
+      <SlideTextLayer slide={slide} zoom={zoom} boxes={boxes} highlight={highlight} onMarks={onMarks} />
     </div>
   )
 }
