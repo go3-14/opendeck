@@ -8,7 +8,10 @@ interface Props {
   onSelect: (index: number) => void
 }
 
-/** The slide grid (G): every slide as a thumbnail; choosing one goes there. */
+/**
+ * The slide grid (G): every slide as a thumbnail; choosing one goes there.
+ * Hidden slides are listed too, dimmed and marked, so one can be shown on purpose.
+ */
 export function SlideGrid({ slides, current, onSelect }: Props) {
   return (
     <div
@@ -22,15 +25,16 @@ export function SlideGrid({ slides, current, onSelect }: Props) {
           <button
             key={i}
             type="button"
-            aria-label={`Go to slide ${i + 1}`}
+            aria-label={`Go to slide ${i + 1}${s.hidden ? ' (hidden)' : ''}`}
+            data-hidden-slide={s.hidden || undefined}
             className={cn(
               'flex flex-col items-start gap-1 rounded p-1 text-left text-xs text-white/70 hover:bg-white/10',
               i === current && 'bg-white/15',
             )}
             onClick={() => onSelect(i)}
           >
-            <SlidePreview slide={s} width={200} invert={false} />
-            {i + 1}
+            <SlidePreview slide={s} width={200} invert={false} className={cn(s.hidden && 'opacity-40')} />
+            <span>{i + 1}{s.hidden && <span className="ml-2 uppercase tracking-wide text-white/50" aria-hidden>Hidden</span>}</span>
           </button>
         ))}
       </div>
