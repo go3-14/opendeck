@@ -42,6 +42,7 @@ export default function App() {
         status={doc.status}
         message={doc.message}
         error={doc.error}
+        onDismissError={() => doc.setError(null)}
         dragging={dragging}
         recent={recent}
         onOpenRecent={(entry) => void doc.openRecent(entry)}
