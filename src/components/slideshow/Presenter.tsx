@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { HelpOverlay } from '@/components/slideshow/HelpOverlay'
 import { Laser, usePointer } from '@/components/slideshow/Laser'
 import { PenLayer, usePen } from '@/components/slideshow/PenLayer'
 import { SlideGrid } from '@/components/slideshow/SlideGrid'
 import { SpeakerPanel } from '@/components/slideshow/SpeakerPanel'
+import { SpeakerWindow } from '@/components/slideshow/SpeakerWindow'
 import { SlideTextLayer } from '@/components/SlideTextLayer'
 import { nextShown, prevShown } from '@/components/slideshow/shownSlides'
+import { targetElement, usePresenterWindow } from '@/components/slideshow/usePresenterWindow'
 import { useSlideshowKeys, type Blank } from '@/components/slideshow/useSlideshowKeys'
 import { useSlideshowWheel } from '@/components/slideshow/useSlideshowWheel'
 import type { Slide } from '@/lib/pptx'
@@ -15,7 +18,10 @@ import { useSlideRender } from '@/lib/useSlideRender'
 import { cn } from '@/lib/utils'
 import { animationStepCount } from '@/renderer/render-canvas.js'
 
-/** How long after a link is opened a loss of full screen is put down to the new tab. */
+/**
+ * How long after a link or the presenter window is opened a loss of full screen is put down
+ * to the new tab or window (some browsers leave full screen when a page opens a pop-up).
+ */
 const LINK_GRACE_MS = 1500
 
 interface Props {
@@ -35,6 +41,8 @@ export interface Position {
  * Full-screen slideshow. Plays each slide's animation builds and transitions:
  * a click (or arrow / space / enter) reveals the next build, then moves on.
  * Also offers a speaker view, laser pointer and pen; each lives in its own file here.
+ * The speaker view can move to a separate presenter window (usePresenterWindow), leaving
+ * this window with only the slide, for a projector.
  */
 export default function Presenter({ slides, startIndex, onExit }: Props) {
   const [pos, setPos] = useState<Position>({ index: startIndex, step: 0 })
@@ -68,7 +76,10 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   const nextIndex = nextShown(slides, pos.index)
   const nextSlide = slides[nextIndex] as Slide | undefined
   // In speaker view the slide shares the screen with a side panel.
-  const stage = speaker ? { w: size.w * 0.64, h: size.h * 0.94 } : size
+  // While the presenter window is open, this window shows only the slide: never the notes.
+  const { presenter, blocked: presenterBlocked, open: openPresenter } = usePresenterWindow()
+  const panel = speaker && !presenter
+  const stage = panel ? { w: size.w * 0.64, h: size.h * 0.94 } : size
   const scale = Math.min(stage.w / slide.width, stage.h / slide.height)
   const stageW = slide.width * scale
   const stageH = slide.height * scale
@@ -124,8 +135,21 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
     goTo({ index: Math.max(0, Math.min(slides.length - 1, index)), step: 0 })
   }, [slides.length, goTo])
 
-  // When a link was last opened (Date.now()); see the full-screen effect below.
+  // When a link or the presenter window was last opened (Date.now()); see the full-screen effect below.
   const linkOpenedAt = useRef(0)
+  const noteLinkOpened = useCallback(() => { linkOpenedAt.current = Date.now() }, [])
+
+  const openPresenterWindow = useCallback(() => {
+    linkOpenedAt.current = Date.now()
+    // The notes move to the new window; they do not come back here when it is closed.
+    setSpeaker(false)
+    openPresenter()
+  }, [openPresenter])
+  // S shows or hides the notes beside the slide; with the presenter window open, it brings that window forward.
+  const toggleSpeaker = useCallback(() => {
+    if (presenter) presenter.win.focus()
+    else setSpeaker((v) => !v)
+  }, [presenter])
 
   // Enter full screen, and leave the slideshow when the user leaves full screen (Esc).
   // The browser also drops full screen when a link opens a new tab in front of this one;
@@ -157,12 +181,13 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   const { penRef, clearPen } = usePen([pos.index, stageW, stageH])
 
   const { typed } = useSlideshowKeys(
-    { blank, setBlank, grid, setGrid, help, setHelp, setSpeaker, pen, setPen, laser, setLaser },
+    { blank, setBlank, grid, setGrid, help, setHelp, toggleSpeaker, openPresenterWindow, pen, setPen, laser, setLaser },
     { slides, next, prev, jumpTo, goTo, clearPen, exit },
+    presenter?.win.document ?? null,
   )
-  useSlideshowWheel(!!(blank || grid || help), next, prev)
+  useSlideshowWheel(!!(blank || grid || help), next, prev, presenter?.win.document ?? null)
 
-  const isLink = (e: MouseEvent) => e.target instanceof Element && !!e.target.closest('a[href]')
+  const isLink = (e: MouseEvent) => !!targetElement(e.target)?.closest('a[href]')
 
   const onClick = (e: MouseEvent) => {
     // A click on a link opens it (in a new tab) and stays on this slide.
@@ -172,7 +197,12 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
     }
     linkOpenedAt.current = 0 // back on the slideshow: leaving full screen now ends it again
     // Full screen needs a user gesture; a slideshow that started on its own gets it from the first click.
-    if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => undefined)
+    if (!document.fullscreenElement && document.fullscreenEnabled) {
+      void document.documentElement.requestFullscreen?.().catch(() => undefined)
+      // With the presenter window open, this window was likely just moved to the projector:
+      // the click that makes it full screen again does not also move the show on.
+      if (presenter) return
+    }
     if (blank) setBlank(null)
     else if (!grid && !pen) next()
   }
@@ -187,7 +217,7 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
       onContextMenu={(e) => { e.preventDefault(); prev() }}
       role="presentation"
     >
-      <div className={cn('flex items-center justify-center', speaker ? 'w-[66%]' : 'w-full')} style={{ height: '100%' }}>
+      <div className={cn('flex items-center justify-center', panel ? 'w-[66%]' : 'w-full')} style={{ height: '100%' }}>
         <div className="relative overflow-hidden" style={{ width: stageW, height: stageH }}>
           <canvas ref={canvasRef} aria-label={`Slide ${pos.index + 1}${slide.hidden ? ' (hidden)' : ''}`} className="absolute left-0 top-0" style={{ width: stageW, height: stageH }} />
           <canvas ref={overlayRef} aria-hidden className="pointer-events-none absolute left-0 top-0 opacity-0" style={{ width: stageW, height: stageH }} />
@@ -196,15 +226,18 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
         </div>
       </div>
 
-      {speaker && (
-        <SpeakerPanel index={pos.index} count={slides.length} slide={slide} nextSlide={nextSlide} nextIndex={nextIndex} screenWidth={size.w} startedAt={startedAt} />
+      {panel && (
+        <SpeakerPanel
+          index={pos.index} count={slides.length} slide={slide} nextSlide={nextSlide} nextIndex={nextIndex}
+          screenWidth={size.w} startedAt={startedAt} onOpenWindow={openPresenterWindow}
+        />
       )}
 
       {blank && <div className={cn('absolute inset-0 z-20', blank === 'black' ? 'bg-black' : 'bg-white')} />}
 
       {laser && <Laser laserRef={laserRef} />}
 
-      {!speaker && (
+      {!panel && (
         <span className="pointer-events-none absolute bottom-3 right-4 text-xs text-white/40">
           {pos.index + 1} / {slides.length}{slide.hidden && ' (hidden)'}
         </span>
@@ -217,7 +250,22 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
 
       {grid && <SlideGrid slides={slides} current={pos.index} onSelect={(i) => { jumpTo(i); setGrid(false) }} />}
 
-      {help && <HelpOverlay />}
+      {/* Help goes to the presenter window when there is one, so the audience does not see it. */}
+      {help && !presenter && <HelpOverlay />}
+
+      {presenterBlocked && (
+        <span className="pointer-events-none absolute left-1/2 top-4 z-30 -translate-x-1/2 rounded bg-black/80 px-3 py-2 text-sm text-white" role="status">
+          The browser blocked the presenter window. Allow pop-ups for this page, then press O again.
+        </span>
+      )}
+
+      {presenter && createPortal(
+        <SpeakerWindow
+          win={presenter.win} slides={slides} index={pos.index} step={pos.step} nextIndex={nextIndex}
+          startedAt={startedAt} blank={blank} help={help} next={next} prev={prev} exit={exit} onLinkOpened={noteLinkOpened}
+        />,
+        presenter.root,
+      )}
     </div>
   )
 }

@@ -4,6 +4,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ['Home / End', 'First / last slide'],
   ['Number + Enter', 'Go to slide'],
   ['S', 'Speaker view (notes, next slide, timer)'],
+  ['O', 'Presenter window (speaker view on another screen)'],
   ['L', 'Laser pointer'],
   ['D / E', 'Pen / erase drawings'],
   ['G', 'Slide grid'],
