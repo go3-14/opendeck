@@ -3,7 +3,7 @@ import { PrintPages } from '@/components/PrintPages'
 import { SearchBar } from '@/components/SearchBar'
 import { SlideCanvas } from '@/components/SlideCanvas'
 import Presenter from '@/components/slideshow/Presenter'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { ErrorAlert } from '@/components/viewer/ErrorAlert'
 import { Header } from '@/components/viewer/Header'
 import { MoreMenu } from '@/components/viewer/MoreMenu'
 import { SlideList } from '@/components/viewer/SlideList'
@@ -38,7 +38,7 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
   const { slides, index, go } = doc
 
   const zoom = useZoom(slides[index], [showThumbs])
-  useWheelNavigation(zoom.mainRef, { active: true, index, go, changeZoom: zoom.changeZoom, layout: [showThumbs] })
+  useWheelNavigation(zoom.mainRef, { active: true, index, count: slides.length, go, changeZoom: zoom.changeZoom, layout: [showThumbs] })
   const search = useSearch(doc)
   const { notice, showNotice } = useNotice()
   const exports = useExports({ ...doc, showNotice })
@@ -118,9 +118,7 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
       )}
 
       {doc.error && (
-        <Alert variant="destructive" className="rounded-none border-x-0 border-t-0">
-          <AlertDescription>{doc.error}</AlertDescription>
-        </Alert>
+        <ErrorAlert error={doc.error} onDismiss={() => doc.setError(null)} className="rounded-none border-x-0 border-t-0" />
       )}
 
       <div className="flex min-h-0 flex-1">

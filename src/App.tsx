@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { PasswordDialog } from '@/components/PasswordDialog'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { DocumentView } from '@/components/viewer/DocumentView'
 import { FileInput } from '@/components/viewer/FileInput'
@@ -32,6 +33,7 @@ export default function App() {
   const shared = (
     <>
       <FileInput inputRef={fileInput} onFile={(file) => void doc.openFile(file)} />
+      <PasswordDialog request={doc.passwordRequest} />
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onClearRecent={recent.clear} />
     </>
   )
@@ -42,6 +44,7 @@ export default function App() {
         status={doc.status}
         message={doc.message}
         error={doc.error}
+        onDismissError={() => doc.setError(null)}
         dragging={dragging}
         recent={recent}
         onOpenRecent={(entry) => void doc.openRecent(entry)}

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { ErrorAlert } from '@/components/viewer/ErrorAlert'
 import { RecentList } from '@/components/viewer/RecentFiles'
 import type { Status } from '@/hooks/useDocument'
 import type { RecentState } from '@/hooks/useRecent'
@@ -12,6 +12,7 @@ interface Props {
   status: Exclude<Status, 'ready'>
   message: string
   error: string | null
+  onDismissError: () => void
   dragging: boolean
   recent: RecentState
   onOpenRecent: (entry: RecentEntry) => void
@@ -22,7 +23,7 @@ interface Props {
 }
 
 /** What shows before a document is open: the loading message, or the file picker and recent files. */
-export function StartScreen({ status, message, error, dragging, recent, onOpenRecent, onChooseFile, onOpenSettings, children }: Props) {
+export function StartScreen({ status, message, error, onDismissError, dragging, recent, onOpenRecent, onChooseFile, onOpenSettings, children }: Props) {
   return (
     <div className={cn('flex h-screen flex-col items-center justify-center gap-4 p-6', dragging && 'bg-accent')}>
       {children}
@@ -36,11 +37,7 @@ export function StartScreen({ status, message, error, dragging, recent, onOpenRe
               Files stay on your device. Drop a .pptx file anywhere on this page.
             </p>
           </div>
-          {error && (
-            <Alert variant="destructive" className="max-w-md">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
+          {error && <ErrorAlert error={error} onDismiss={onDismissError} className="max-w-md" />}
           <Button onClick={onChooseFile}>Choose file</Button>
           {permissionsSupported && (
             <Button variant="ghost" size="sm" onClick={onOpenSettings}>
