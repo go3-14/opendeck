@@ -5,7 +5,7 @@ import {
 } from '@/components/ui/dialog'
 import { setInvertSlides, setTheme, useTheme, type Theme } from '@/lib/theme'
 import {
-  isFirefox, permissionsSupported, readTakeover, requestAllSites, setTakeover, type Feature, type Takeover,
+  isFirefox, permissionsSupported, readTakeover, requestAllSites, setTakeover, watchTakeover, type Feature, type Takeover,
 } from '@/lib/permissions'
 
 interface Props {
@@ -42,7 +42,10 @@ export function SettingsDialog({ open, onOpenChange, onClearRecent }: Props) {
   const themeState = useTheme()
 
   useEffect(() => {
-    if (open && permissionsSupported) void readTakeover().then(setState)
+    if (!open || !permissionsSupported) return
+    const read = () => void readTakeover().then(setState)
+    read()
+    return watchTakeover(read)
   }, [open])
 
   // Called with the change already started, so a permission prompt is still tied to the click.

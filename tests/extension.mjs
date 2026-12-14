@@ -314,8 +314,15 @@ const opensOnce = async (v, selector = SLIDE) => fromHandoff(v) && v.count === 1
   check('a .pdf link stays in the browser by default', !untouched.url().includes('viewer.html'), untouched.url())
 
   // Updating from the version with one switch: access that was granted keeps downloads on.
+  // This profile is a new install, so its stored choice is cleared to look like an old one.
+  await api(() => chrome.storage.local.remove('openDownloads'))
   await sw.evaluate(() => self.__installed.forEach((fn) => fn({ reason: 'update' })))
   await sleep(1000)
+  // Any website can send a tab to the viewer's address: with the option off, nothing is fetched.
+  const direct = await ctx.newPage()
+  await direct.goto(sw.url().replace('background.js', 'viewer.html?mode=url&src=') + pdfUrl)
+  await direct.getByText('is off in Settings').waitFor({ timeout: 10000 }).catch(() => undefined)
+  check('the viewer does not fetch a linked PDF while the option is off', (await direct.getByText('is off in Settings').count()) === 1 && (await direct.locator(SLIDE).count()) === 0)
   const settings = await openSettings()
   check('an update keeps downloads opening for whoever had access', await (await settings.downloads()).isChecked())
   check('an update leaves PDF links off', !(await (await settings.pdfLinks()).isChecked()) && (await ruleCount(0)) === 0)
@@ -475,6 +482,14 @@ const opensOnce = async (v, selector = SLIDE) => fromHandoff(v) && v.count === 1
 
   // Each option can be turned off on its own.
   const again = await openSettings()
+  // A settings page follows changes made in another, so it cannot write old values back.
+  const other = await openSettings()
+  await (await other.pdfLinks()).uncheck()
+  await sleep(500)
+  check('an open settings page follows a change made in another', !(await (await again.pdfLinks()).isChecked()))
+  await (await other.pdfLinks()).check()
+  await ruleCount(2)
+  await sleep(500)
   await (await again.pdfLinks()).uncheck()
   check('turning the PDF link option off removes the redirect', (await ruleCount(0)) === 0)
   check('turning PDF links off leaves downloads on', await (await again.downloads()).isChecked())
@@ -570,6 +585,9 @@ else {
   await sleep(2000)
   check('the worker stopped between the two downloads', stopped)
   check('the notice is not repeated after the worker restarts', (await countNotices()) === 1, JSON.stringify(await notices()))
+  // A new install has nothing to migrate, however access is given before the next update.
+  const fresh = await plain.api(() => chrome.storage.local.get('openDownloads'))
+  check('a new install stores that downloads are not chosen yet', fresh.openDownloads === null, JSON.stringify(fresh))
   await plain.api(() => chrome.storage.local.set({ openPdfLinks: true }))
   await sleep(1000)
   check('without website access there is no PDF redirect, even when chosen', (await plain.ruleCount(0)) === 0)

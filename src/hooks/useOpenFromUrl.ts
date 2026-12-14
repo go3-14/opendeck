@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { consumeHandoff } from '@/lib/idb'
 import { looksLikePdf } from '@/lib/pdf'
+import { permissionsSupported, readTakeover } from '@/lib/permissions'
 import { MAX_FILE_BYTES, loadRecent } from '@/lib/recent'
 import type { DocumentState } from './useDocument'
 
@@ -103,8 +104,13 @@ export function useOpenFromUrl({ openBytes, startLoading, fail, setError, begin,
     const src = url.href
     const ticket = begin()
     startLoading('Downloading…')
-    fetch(src, { credentials: 'include' })
-      .then(async (res) => {
+    // Any website can send a tab to this address, so the extension fetches it (with cookies)
+    // only while the user has PDF links opening here.
+    const allowed = permissionsSupported ? readTakeover().then((t) => t.pdfLinks) : Promise.resolve(true)
+    allowed
+      .then(async (on) => {
+        if (!on) throw new Error('"Open PDF links in Opendeck" is off in Settings')
+        const res = await fetch(src, { credentials: 'include' })
         if (!res.ok) throw new Error(`The server answered ${res.status}`)
         const bytes = await res.arrayBuffer()
         if (!looksLikePdf(bytes)) throw new Error('It is not a PDF file')

@@ -55,6 +55,9 @@ const setting = async (key) => (await chrome.storage.local.get(key))[key];
 // Versions before these settings had one switch: whoever had it on keeps their downloads
 // opening here. PDF links stay off until chosen.
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  // A new install has nothing to carry over. null (not chosen yet) keeps a later update
+  // from taking access given for one right-clicked link as the old switch being on.
+  if (reason === 'install') await chrome.storage.local.set({ [DOWNLOADS_KEY]: null });
   if (reason !== 'update') return;
   if ((await setting(DOWNLOADS_KEY)) === undefined && (await hasSomeAccess())) {
     await chrome.storage.local.set({ [DOWNLOADS_KEY]: true });
@@ -89,7 +92,7 @@ async function notifyNeedsAccess() {
 }
 
 chrome.notifications.onClicked.addListener((id) => {
-  if (id === 'pptx-needs-access') {
+  if (id === 'pptx-needs-access' || id.startsWith('pptx-other-site-')) {
     chrome.tabs.create({ url: SETTINGS_URL });
     chrome.notifications.clear(id);
   }
@@ -532,7 +535,10 @@ async function openLink(url, tab, asked) {
     });
   } catch (err) {
     console.error('[Opendeck] Could not open link:', err);
-    chrome.notifications.create(`pptx-link-error-${Date.now()}`, {
+    // With only some sites allowed, a link that leads on to another site cannot be fetched.
+    const otherSite = !local && !container && !(err instanceof NotADocumentError)
+      && !(await chrome.permissions.contains({ origins: ['<all_urls>'] }));
+    chrome.notifications.create(`pptx-${otherSite ? 'other-site' : 'link-error'}-${Date.now()}`, {
       type: 'basic',
       iconUrl: chrome.runtime.getURL('icons/icon128.png'),
       title: 'Opendeck — Could not open link',
@@ -542,7 +548,9 @@ async function openLink(url, tab, asked) {
           ? 'This file may need your sign-in in this container. Download it and open it with the toolbar button.'
           : err instanceof NotADocumentError
             ? 'The link does not lead to a presentation or PDF file.'
-            : 'The file could not be fetched.',
+            : otherSite
+              ? 'The file could not be fetched. It may be on another site: click here to allow all sites.'
+              : 'The file could not be fetched.',
       priority: 1,
     });
   }

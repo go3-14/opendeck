@@ -45,17 +45,37 @@ export async function readTakeover(): Promise<Takeover> {
 /** Must be called directly from a click handler (the browser requires a user gesture). */
 export const requestAllSites = (): Promise<boolean> => (api ? api.request(ALL_SITES) : Promise.resolve(false))
 
+/** Calls `changed` when a setting or the access changes, here or elsewhere. Returns the unsubscribe. */
+export function watchTakeover(changed: () => void): () => void {
+  if (!api) return () => {}
+  chrome.storage.local.onChanged.addListener(changed)
+  api.onAdded.addListener(changed)
+  api.onRemoved.addListener(changed)
+  return () => {
+    chrome.storage.local.onChanged.removeListener(changed)
+    api.onAdded.removeListener(changed)
+    api.onRemoved.removeListener(changed)
+  }
+}
+
 /**
  * Turns one setting on or off, asking for access when there is none and giving it back
  * when both are off. Must be called directly from a click handler.
  */
 export function setTakeover(current: Takeover, feature: Feature, on: boolean): Promise<void> {
-  const next = { downloads: current.downloads, pdfLinks: current.pdfLinks, [feature]: on }
+  const keys = { downloads: DOWNLOADS_KEY, pdfLinks: PDF_LINKS_KEY }
+  // With access, only this setting is written: the page may be older than the other one.
+  // Without it, both are, so that granting it turns on only what was asked for.
+  const changes = current.access === 'none'
+    ? { [DOWNLOADS_KEY]: false, [PDF_LINKS_KEY]: false, [keys[feature]]: on }
+    : { [keys[feature]]: on }
   const allowed = on && current.access === 'none' ? requestAllSites() : Promise.resolve(true)
   return allowed.then(async (ok) => {
     if (!ok || !api) return
-    await chrome.storage.local.set({ [DOWNLOADS_KEY]: next.downloads, [PDF_LINKS_KEY]: next.pdfLinks })
-    if (next.downloads || next.pdfLinks) return
+    await chrome.storage.local.set(changes)
+    if (on) return
+    const now = await readTakeover()
+    if (now.downloads || now.pdfLinks) return
     const { origins = [] } = await api.getAll()
     // Access the browser will not give back stays; both settings are off either way.
     if (origins.length) await api.remove({ origins }).catch(() => false)
