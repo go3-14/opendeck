@@ -81,34 +81,57 @@ async function decodeBlob(blob) {
   }
 }
 
-/** Decodes the image behind a lazy media loader. Resolves to null on failure. */
-export function loadImage(loadBlob) {
-  if (!loadBlob) return Promise.resolve(null);
+/**
+ * The cache entry for a lazy media loader, starting the decode if needed.
+ * `entry.promise` resolves to the image, or to null on failure; `entry.retry` is then
+ * true if the failure may be temporary (reading the file failed or timed out), and such
+ * entries are dropped so the next render tries again.
+ */
+function imageEntry(loadBlob) {
   const cached = imageCache.get(loadBlob);
   if (cached) {
     touch(loadBlob, cached);
-    return cached.promise;
+    return cached;
   }
 
-  const entry = { img: null, promise: null };
-  const timeout = new Promise((_, reject) =>
-    setTimeout(() => reject(new Error(`timed out after ${IMAGE_TIMEOUT_MS / 1000}s`)), IMAGE_TIMEOUT_MS));
-  entry.promise = Promise.race([loadBlob().then(decodeBlob), timeout])
+  const entry = { key: loadBlob, img: null, retry: false, promise: null };
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${IMAGE_TIMEOUT_MS / 1000}s`)), IMAGE_TIMEOUT_MS);
+  });
+  let read = false;
+  entry.promise = Promise.race([loadBlob().then((blob) => { read = true; return decodeBlob(blob); }), timeout])
     .then((img) => {
       entry.img = img;
       return img;
     })
     .catch((err) => {
       console.warn('[Opendeck] Image failed to load:', err);
+      // Undecodable bytes stay undecodable; a failed read or a timeout may not.
+      entry.retry = !read || /timed out/.test(String(err?.message));
+      if (entry.retry && imageCache.get(loadBlob) === entry) imageCache.delete(loadBlob);
       return null;
-    });
+    })
+    .finally(() => clearTimeout(timer));
   touch(loadBlob, entry);
-  return entry.promise;
+  return entry;
 }
 
-/** The already-decoded image for a loader, or null (not loaded or failed). */
+/** Decodes the image behind a lazy media loader. Resolves to null on failure. */
+export function loadImage(loadBlob) {
+  return loadBlob ? imageEntry(loadBlob).promise : Promise.resolve(null);
+}
+
+// The images of the slide being drawn, decoded for that draw (loader → image or null).
+// Set only for the duration of one (synchronous) slide draw, so a picture that another
+// render evicted from the cache meanwhile is still drawn.
+let imagesNow = null;
+
+/** The decoded image for a loader, or null (not loaded or failed). */
 function loadedImage(loadBlob) {
-  return (loadBlob && imageCache.get(loadBlob)?.img) || null;
+  if (!loadBlob) return null;
+  if (imagesNow?.has(loadBlob)) return imagesNow.get(loadBlob);
+  return imageCache.get(loadBlob)?.img || null;
 }
 
 /** Every image loader a slide needs: background, shapes, fills, group children. */
@@ -128,6 +151,20 @@ function collectImageLoaders(slide) {
 /** Starts decoding every image of a slide in parallel; resolves when all are ready. */
 export async function preloadSlideImages(slide) {
   await Promise.all(collectImageLoaders(slide).map(loadImage));
+}
+
+/**
+ * Decodes every image of a slide for one draw. Returns the images (loader → image or
+ * null) and whether they are final: false if a failure may be temporary, in which case
+ * the drawn slide must not be cached.
+ */
+async function slideImages(slide) {
+  const entries = collectImageLoaders(slide).map(imageEntry);
+  await Promise.all(entries.map((e) => e.promise));
+  return {
+    images: new Map(entries.map((e) => [e.key, e.img])),
+    final: entries.every((e) => e.img || !e.retry),
+  };
 }
 
 const naturalSize = (img) => [img.naturalWidth ?? img.width, img.naturalHeight ?? img.height];
@@ -1026,9 +1063,9 @@ function cacheKey(slide, scale, dpr, step, invert) {
   return `${slideIds.get(slide)}|${scale}|${dpr}|${step ?? 'all'}|${invert ? 'dark' : 'light'}`;
 }
 
-/** Draws a whole slide into a new off-screen canvas. Synchronous: images must be preloaded. */
-function drawSlideOffscreen(slide, scale, dpr, step, invert) {
-  const { width, height, background, shapes } = slide;
+/** Draws a whole slide into a new off-screen canvas. Synchronous: `images` holds its decoded pictures. */
+function drawSlideOffscreen(slide, scale, dpr, step, invert, images) {
+  const { width, height } = slide;
   const cssW = width * scale;
   const cssH = height * scale;
   dpr = fitDpr(cssW, cssH, dpr); // an oversized slide is drawn at a lower resolution
@@ -1048,23 +1085,25 @@ function drawSlideOffscreen(slide, scale, dpr, step, invert) {
     off.textBoxes = [];
     return off;
   }
-  const bgStyle = fillStyleFor(ctx, background, 0, 0, cssW, cssH);
-  if (bgStyle) {
-    ctx.fillStyle = bgStyle;
-    ctx.fillRect(0, 0, cssW, cssH);
-  } else if (background?.type === 'image') {
-    const img = loadedImage(background.loadBlob);
-    if (img) blit(ctx, img, background.crop, 0, 0, cssW, cssH);
-  }
-
+  imagesNow = images;
   hiddenNow = hiddenIdsFor(slide, step);
   textSink = [];
   textLineId = 0;
   try {
+    const { background, shapes } = slide;
+    const bgStyle = fillStyleFor(ctx, background, 0, 0, cssW, cssH);
+    if (bgStyle) {
+      ctx.fillStyle = bgStyle;
+      ctx.fillRect(0, 0, cssW, cssH);
+    } else if (background?.type === 'image') {
+      const img = loadedImage(background.loadBlob);
+      if (img) blit(ctx, img, background.crop, 0, 0, cssW, cssH);
+    }
     for (const shape of shapes || []) drawShapeDispatch(ctx, shape, scale); // z-order = array order
     // The canvas was scaled by dpr: express the transforms in CSS pixels at this render scale.
     off.textBoxes = textSink.map((b) => ({ ...b, m: b.m.map((v) => v / dpr) }));
   } finally {
+    imagesNow = null;
     hiddenNow = null;
     textSink = null;
   }
@@ -1118,15 +1157,17 @@ export async function renderSlide(
 
   if (!off) {
     if (signal?.aborted) return false;
+    let final = true;
     if (slideModel.kind === 'pdf') {
       off = await drawPdfOffscreen(slideModel, scale, dpr, invert, signal);
       if (!off) return false;
     } else {
-      await preloadSlideImages(slideModel);
+      const decoded = await slideImages(slideModel);
       if (signal?.aborted) return false;
-      off = drawSlideOffscreen(slideModel, scale, dpr, step, invert);
+      off = drawSlideOffscreen(slideModel, scale, dpr, step, invert, decoded.images);
+      final = decoded.final; // a picture that may load next time: do not keep this drawing
     }
-    if (key) {
+    if (key && final) {
       renderCache.set(key, off);
       while (renderCache.size > RENDER_CACHE_LIMIT) renderCache.delete(renderCache.keys().next().value);
     }
