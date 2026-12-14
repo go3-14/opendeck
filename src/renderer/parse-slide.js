@@ -5,7 +5,8 @@
 // Inheritance handled here:
 //   - placeholder geometry, fill, line, body properties and list styles flow
 //     master → layout → slide
-//   - master text styles (title / body / other) provide default text formatting
+//   - master text styles (title / body / other) and the presentation's
+//     defaultTextStyle provide default text formatting
 //   - non-placeholder master and layout shapes are drawn behind the slide
 //   - theme <p:style> references supply default fills, lines and text colour
 //
@@ -350,9 +351,18 @@ function mergeProps(base, over) {
   return { ...base, ...over, rPr: { ...base.rPr, ...over.rPr } };
 }
 
-/** Merged properties for one list level across all style sources (low → high). */
+/**
+ * Merged properties for one list level across all style sources (low → high).
+ * A source's defPPr (its default for every level) is only a fallback: every
+ * source's level-specific properties win over every defPPr, so a layout's defPPr
+ * does not undo, say, the bullets of the master's lvl1pPr.
+ */
 function levelProps(sources, level, pc) {
   let props = {};
+  for (const src of sources) {
+    const def = child(src, 'defPPr');
+    if (def) props = mergeProps(props, readPProps(def, pc));
+  }
   for (const src of sources) {
     const lvl = child(src, `lvl${level + 1}pPr`);
     if (lvl) props = mergeProps(props, readPProps(lvl, pc));
@@ -397,10 +407,12 @@ function readBodyPr(elements, defaults) {
  * Builds { bodyPr, paragraphs } from a <p:txBody>/<a:txBody>.
  *
  * @param bodyPrEls  <a:bodyPr> elements, low → high priority
+ * @param defaultEls the deck's default text styles (presentation defaultTextStyle, master
+ *                   otherStyle), low → high; below lstEls, and their colour yields to defaultColor
  * @param lstEls     list-style sources (txStyles entry, <a:lstStyle>s), low → high
  * @param defaultColor  text colour used when nothing in the chain sets one
  */
-function buildText(txBodyEl, pc, { bodyPrEls = [], lstEls = [], defaultColor, defaultBold, insets }) {
+function buildText(txBodyEl, pc, { bodyPrEls = [], defaultEls = [], lstEls = [], defaultColor, defaultBold, insets }) {
   const bodyPr = readBodyPr(bodyPrEls, insets);
   const baseColor = defaultColor || pc.theme.resolveColor('tx1');
   const paragraphs = [];
@@ -408,7 +420,10 @@ function buildText(txBodyEl, pc, { bodyPrEls = [], lstEls = [], defaultColor, de
   for (const pEl of children(txBodyEl, 'p')) {
     const pPr = child(pEl, 'pPr');
     const level = Math.max(0, Math.min(8, intAttr(pPr, 'lvl', 0)));
-    let props = levelProps(lstEls, level, pc);
+    let props = levelProps(defaultEls, level, pc);
+    // A shape's theme font colour (<p:style> fontRef) beats the deck-wide default colour.
+    if (defaultColor && props.rPr) delete props.rPr.color;
+    props = mergeProps(props, levelProps(lstEls, level, pc));
     if (pPr) props = mergeProps(props, readPProps(pPr, pc));
 
     const base = {
@@ -485,12 +500,23 @@ function parseShadow(spPrs, pc) {
   return null;
 }
 
-/** <a:custGeom> → list of paths in their own coordinate space, or null if unusable. */
+// Points each path command takes (<a:pt> children). A command with any other count is malformed.
+const PATH_POINTS = { moveTo: 1, lnTo: 1, cubicBezTo: 3, quadBezTo: 2 };
+const PATH_LETTER = { moveTo: 'M', lnTo: 'L', cubicBezTo: 'C', quadBezTo: 'Q' };
+
+/**
+ * <a:custGeom> → { paths, malformed }. paths: the usable paths in their own coordinate
+ * space. A path that uses guide-name formulas (not supported) is left out; one with a
+ * malformed command (a wrong number of points) is left out and sets
+ * `malformed`, so that freeform is dropped instead of failing the whole slide.
+ */
 function parseCustGeom(custGeom) {
   const paths = [];
+  let malformed = false;
   for (const p of children(child(custGeom, 'pathLst'), 'path')) {
     const cmds = [];
     let valid = true;
+    let broken = false;
     const pt = (el) => {
       const x = parseInt(el?.getAttribute('x'), 10);
       const y = parseInt(el?.getAttribute('y'), 10);
@@ -498,33 +524,34 @@ function parseCustGeom(custGeom) {
       return [x || 0, y || 0];
     };
     for (const c of p.children) {
-      switch (c.localName) {
-        case 'moveTo': cmds.push(['M', ...pt(child(c, 'pt'))]); break;
-        case 'lnTo': cmds.push(['L', ...pt(child(c, 'pt'))]); break;
-        case 'cubicBezTo': { const [a, b, d] = children(c, 'pt').map(pt); cmds.push(['C', ...a, ...b, ...d]); break; }
-        case 'quadBezTo': { const [a, b] = children(c, 'pt').map(pt); cmds.push(['Q', ...a, ...b]); break; }
-        case 'arcTo':
-          cmds.push(['A', intAttr(c, 'wR'), intAttr(c, 'hR'), intAttr(c, 'stAng') / 60000, intAttr(c, 'swAng') / 60000]);
-          break;
-        case 'close': cmds.push(['Z']); break;
-        default: break;
-      }
+      const name = c.localName;
+      if (Object.hasOwn(PATH_POINTS, name)) {
+        const pts = children(c, 'pt');
+        if (pts.length !== PATH_POINTS[name]) { broken = true; break; }
+        cmds.push([PATH_LETTER[name], ...pts.flatMap(pt)]);
+      } else if (name === 'arcTo') {
+        cmds.push(['A', intAttr(c, 'wR'), intAttr(c, 'hR'), intAttr(c, 'stAng') / 60000, intAttr(c, 'swAng') / 60000]);
+      } else if (name === 'close') cmds.push(['Z']);
     }
-    if (valid && cmds.length) {
+    if (broken) malformed = true;
+    else if (valid && cmds.length) {
       paths.push({
         w: intAttr(p, 'w', 0), h: intAttr(p, 'h', 0),
         fill: p.getAttribute('fill') !== 'none', cmds,
       });
     }
   }
-  return paths.length ? paths : null;
+  return { paths, malformed };
 }
 
 function parseGeometry(spPrEl) {
   const cust = child(spPrEl, 'custGeom');
   if (cust) {
-    const custom = parseCustGeom(cust);
-    if (custom) return { geometry: 'custom', adj: undefined, custom };
+    const { paths, malformed } = parseCustGeom(cust);
+    if (paths.length || malformed) {
+      // A malformed freeform with nothing usable left draws no outline (its text still shows).
+      return { geometry: 'custom', adj: undefined, custom: paths };
+    }
   }
   const prst = child(spPrEl, 'prstGeom');
   if (!prst) return { geometry: 'rect', adj: undefined, custom: null };
@@ -565,18 +592,35 @@ function parseSp(el, pc) {
   const txBody = child(el, 'txBody');
   if (txBody) {
     const kindEl = ph ? child(pc.placeholders.txStyles, txStyleKind(ph)) : null;
+    // Placeholders take their master text style (kindEl); other shapes and text boxes
+    // take the master's otherStyle. Both sit on the presentation's defaultTextStyle.
+    const defaults = pc.textDefaults || {};
     text = buildText(txBody, pc, {
       bodyPrEls: chain.map((e) => path(e, 'txBody', 'bodyPr')).filter(Boolean),
+      defaultEls: [defaults.presentation, ph ? null : defaults.other].filter(Boolean),
       lstEls: [kindEl, ...chain.map((e) => path(e, 'txBody', 'lstStyle'))].filter(Boolean),
       defaultColor: style?.fontColor,
     });
   }
 
-  return {
+  const shape = {
     type: 'shape',
     x: xf.x, y: xf.y, w: xf.w, h: xf.h, rot: xf.rot, flipH: xf.flipH, flipV: xf.flipV,
     geometry, adj, custom: customPaths, fill, line: finishLine(linePartial), text,
     shadow: parseShadow(spPrs, pc),
+  };
+  // SmartArt drawings give a shape's text its own box (<dsp:txXfrm>), often not the
+  // shape's (beside an icon, inside a ring). The text is drawn as a second, empty shape there.
+  const txXf = text ? parseXfrm(child(el, 'txXfrm')) : null;
+  if (!txXf) return shape;
+  const textBox = {
+    type: 'shape',
+    x: txXf.x, y: txXf.y, w: txXf.w, h: txXf.h, rot: txXf.rot, flipH: false, flipV: false,
+    geometry: 'rect', adj: undefined, custom: null, fill: NONE, line: null, text, shadow: null,
+  };
+  return {
+    type: 'group', x: xf.x, y: xf.y, w: xf.w, h: xf.h, rot: 0, flipH: false, flipV: false,
+    shapes: [{ ...shape, text: null }, textBox],
   };
 }
 
@@ -619,8 +663,8 @@ function parseGraphicFrame(el, pc) {
   }
   if (uri.includes('diagram')) {
     const dataModelId = findFirst(graphicData, 'relIds')?.getAttribute('r:dm');
-    const drawingXml = dataModelId ? pc.diagrams?.get(dataModelId) : null;
-    if (drawingXml) return parseDiagramDrawing(drawingXml, pc, box);
+    const drawing = dataModelId ? pc.diagrams?.get(dataModelId) : null;
+    if (drawing) return parseDiagramDrawing(drawing, pc, box);
   }
 
   const label = uri.includes('chart') ? 'Chart' : uri.includes('diagram') ? 'SmartArt' : 'Embedded object';
@@ -631,11 +675,11 @@ function parseGraphicFrame(el, pc) {
  * SmartArt: PowerPoint stores a pre-drawn copy of each diagram as ordinary
  * shapes (positions relative to the frame). We draw that copy.
  */
-function parseDiagramDrawing(drawingXml, pc, box) {
-  const tree = findFirst(parseXml(drawingXml), 'spTree');
+function parseDiagramDrawing(drawing, pc, box) {
+  const tree = findFirst(parseXml(drawing.xml), 'spTree');
   // Not a slide context: no placeholder lookup and no ids (they would clash with the slide's).
-  // Its relationship ids belong to the drawing part, not to the slide: no links.
-  const diagramPc = { ...pc, placeholders: null, links: null };
+  // Its relationship ids (pictures, links) belong to the drawing part, not to the slide.
+  const diagramPc = { ...pc, placeholders: null, rels: drawing.images || new Map(), links: drawing.links || null };
   const shapes = [];
   for (const el of tree?.children || []) shapes.push(...parseShapeList(el, diagramPc));
   const shift = (list) => {
@@ -889,7 +933,8 @@ function parseBackground(doc, pc) {
  * Only what decides whether a shape is visible is modelled: entrance effects
  * show a shape, exit effects hide it, everything else (emphasis, motion,
  * timing, easing) is ignored. Each click starts a new step; effects that play
- * automatically are folded into the step before them.
+ * automatically are folded into the step before them, and a click that changes
+ * no shape's visibility is dropped.
  *
  * @returns {{ initialHidden: number[], clickSteps: Array<Array<{id:number, show:boolean}>> } | null}
  *   initialHidden: shape ids hidden when the slide first appears.
@@ -943,8 +988,23 @@ function parseAnimations(slideDoc) {
     else hidden.add(id);
   }
 
-  if (!clickSteps.length && !hidden.size) return null;
-  return { initialHidden: [...hidden], clickSteps };
+  // Only whole shapes are shown and hidden, so a click that changes nothing is left out.
+  // Builds by paragraph (<p:txEl>) are the usual case: every paragraph after the first
+  // targets a shape its first click already showed, and would cost a click that shows nothing.
+  const visible = new Set(all.map((e) => e.id).filter((id) => !hidden.has(id)));
+  const steps = clickSteps.filter((effects) => {
+    let changed = false;
+    for (const { id, show } of effects) {
+      if (visible.has(id) === show) continue;
+      changed = true;
+      if (show) visible.add(id);
+      else visible.delete(id);
+    }
+    return changed;
+  });
+
+  if (!steps.length && !hidden.size) return null;
+  return { initialHidden: [...hidden], clickSteps: steps };
 }
 
 // ─── Transitions ──────────────────────────────────────────────────────────────
@@ -998,13 +1058,15 @@ export function parseSlideSize(presentationXml) {
  * @param {Map<string,string>} [inherit.layoutImageRels]
  * @param {Map<string,string>} [inherit.masterImageRels]
  * @param {number} [inherit.slideNumber]    1-based, for slide-number fields
- * @param {Map<string,string>} [inherit.diagrams]  SmartArt data-model rId → fallback drawing XML
+ * @param {Map<string,{xml:string, images:Map<string,string>, links:Map<string,string>}>} [inherit.diagrams]
+ *        SmartArt data-model rId → fallback drawing (from unzip.js)
  * @param {string} [inherit.notes]        speaker notes (plain text)
  * @param {Map<string,string>} [inherit.charts]    chart relationship rId → chart part XML
  * @param {string|null} [inherit.tableStylesXml]   ppt/tableStyles.xml
  * @param {Map<string,string>} [inherit.links]        slide hyperlink rId → target as written (untrusted)
  * @param {Map<string,string>} [inherit.layoutLinks]
  * @param {Map<string,string>} [inherit.masterLinks]
+ * @param {string|null} [inherit.presentationXml]  ppt/presentation.xml (its defaultTextStyle)
  */
 export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels = new Map(), inherit = {}) {
   const width = slideSize?.width ?? DEFAULT_WIDTH_PT;
@@ -1019,12 +1081,16 @@ export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels 
   }
 
   const slideNumber = inherit.slideNumber ?? 1;
+  const textDefaults = {
+    presentation: findFirst(parseXml(inherit.presentationXml), 'defaultTextStyle'),
+    other: child(findFirst(masterDoc, 'txStyles'), 'otherStyle'),
+  };
   const layoutPc = {
-    theme: themeCtx, media, rels: inherit.layoutImageRels || new Map(), links: inherit.layoutLinks, slideNumber, placeholders: null,
+    theme: themeCtx, media, rels: inherit.layoutImageRels || new Map(), links: inherit.layoutLinks, slideNumber, placeholders: null, textDefaults,
   };
   const masterPc = { ...layoutPc, rels: inherit.masterImageRels || new Map(), links: inherit.masterLinks };
   const slidePc = {
-    theme: themeCtx, media, rels: slideImageRels, links: inherit.links, slideNumber,
+    theme: themeCtx, media, rels: slideImageRels, links: inherit.links, slideNumber, textDefaults,
     diagrams: inherit.diagrams, charts: inherit.charts, tableStylesXml: inherit.tableStylesXml,
     placeholders: {
       layoutList: indexPlaceholders(layoutDoc),

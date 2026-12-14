@@ -103,6 +103,7 @@ export async function loadPptx(
           charts: charts.get(slidePaths[i]),
           notes: notes.get(slidePaths[i]),
           tableStylesXml,
+          presentationXml,
         }),
       )
     } catch (err) {

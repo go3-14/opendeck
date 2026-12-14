@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import JSZip from 'jszip'
 import { browser, check, fixture, openDeck, origin, watch, work } from '../harness.mjs'
+import { breakSlide } from './renderer.mjs'
 
 /** The fixture deck with slide 2 marked hidden, as PowerPoint saves it (show="0" on <p:sld>). */
 async function deckWithHiddenSlide2() {
@@ -72,13 +73,11 @@ export default async function model() {
     await viewer.close()
 
     // A hidden slide that cannot be parsed becomes a placeholder, and stays hidden.
-    // Slide 7 gets a hidden flag and a cubicBezTo with one point instead of three.
+    // Slide 7 gets a hidden flag and groups nested too deep to parse (see breakSlide).
     const slide7 = 'ppt/slides/slide7.xml'
     const xml7 = await zip.file(slide7).async('string')
-    if (!xml7.includes('<a:close/>')) throw new Error('slide 7 has no <a:close/> to break')
-    zip.file(slide7, xml7
-      .replace('<p:sld ', '<p:sld show="0" ')
-      .replace('<a:close/>', '<a:cubicBezTo><a:pt x="10" y="10"/></a:cubicBezTo><a:close/>'))
+    if (!xml7.includes('</p:spTree>')) throw new Error('slide 7 has no </p:spTree> to break')
+    zip.file(slide7, breakSlide(xml7.replace('<p:sld ', '<p:sld show="0" ')))
     const broken = path.join(work, 'hidden-broken-slide.pptx')
     fs.writeFileSync(broken, await zip.generateAsync({ type: 'nodebuffer' }))
     const viewer2 = await browser.newPage({ viewport: { width: 1400, height: 900 } })
