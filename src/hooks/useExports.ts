@@ -5,7 +5,7 @@ import { isPdfPage } from '@/lib/pdf'
 import { exportPdf } from '@/lib/pdfExport'
 import { exportSlidesAsZip, type Slide } from '@/lib/pptx'
 import { slideToJpeg, slideToPng } from '@/lib/slideImage'
-import { outline, slideText, toMarkdown } from '@/lib/slideText'
+import { isTextLoaded, loadText, outline, slideText, toMarkdown } from '@/lib/slideText'
 
 interface Options {
   slides: Slide[]
@@ -27,6 +27,19 @@ export function useExports({ slides, index, filename, original, setError, showNo
   const [exportingPdf, setExportingPdf] = useState<string | null>(null)
   const [printPages, setPrintPages] = useState<PrintPage[] | null>(null)
 
+  // False once the document is closed or replaced. Work still running then (print,
+  // export, copy) stops quietly: its pages may already be freed, and an error about
+  // them must not show over the next document.
+  const mounted = useRef(true)
+  const fail = (message: string) => { if (mounted.current) setError(message) }
+
+  /** Reads the text of `of` (a PDF's pages are read on first use), with a progress notice. */
+  const readText = async (of: Slide[]) => {
+    if (isTextLoaded(of)) return
+    await loadText(of, (done, total) => showNotice(`Reading text ${done}/${total}…`, 0))
+    showNotice(null)
+  }
+
   // ── Copy ──────────────────────────────────────────────────────────────────
   const copyImage = async () => {
     try {
@@ -34,17 +47,20 @@ export function useExports({ slides, index, filename, original, setError, showNo
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
       showNotice('Slide copied as an image')
     } catch (err) {
-      setError(`Could not copy the slide: ${err instanceof Error ? err.message : err}`)
+      fail(`Could not copy the slide: ${err instanceof Error ? err.message : err}`)
     }
   }
 
   const copyText = async (what: 'slide' | 'all') => {
-    const text = what === 'all' ? outline(slides) : [slideText(slides[index]), slides[index].notes].filter(Boolean).join('\n\n')
     try {
+      const slide = slides[index]
+      await readText(what === 'all' ? slides : [slide])
+      if (!mounted.current) return
+      const text = what === 'all' ? outline(slides) : [slideText(slide), slide.notes].filter(Boolean).join('\n\n')
       await navigator.clipboard.writeText(text || '')
       showNotice(text ? (what === 'all' ? 'Text of all slides copied' : 'Slide text copied') : 'This slide has no text')
     } catch (err) {
-      setError(`Could not copy the text: ${err instanceof Error ? err.message : err}`)
+      fail(`Could not copy the text: ${err instanceof Error ? err.message : err}`)
     }
   }
 
@@ -64,6 +80,7 @@ export function useExports({ slides, index, filename, original, setError, showNo
     const pages: PrintPage[] = []
     try {
       for (const [k, { slide, number }] of visible.entries()) {
+        if (!mounted.current) throw new Error('the document was closed')
         showNotice(`Preparing pages ${k + 1}/${visible.length}…`, 0)
         const notes = withNotes ? slide.notes?.trim() : ''
         pages.push({
@@ -81,7 +98,7 @@ export function useExports({ slides, index, filename, original, setError, showNo
       for (const p of pages) URL.revokeObjectURL(p.src)
       printing.current = false
       showNotice(null)
-      setError(`Could not prepare the pages: ${err instanceof Error ? err.message : err}`)
+      fail(`Could not prepare the pages: ${err instanceof Error ? err.message : err}`)
     }
   }
   // The Blob URLs on show, revoked when printing ends or the document closes.
@@ -90,7 +107,6 @@ export function useExports({ slides, index, filename, original, setError, showNo
     for (const url of printUrls.current) URL.revokeObjectURL(url)
     printUrls.current = []
   }
-  const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
     return () => {
@@ -121,7 +137,7 @@ export function useExports({ slides, index, filename, original, setError, showNo
     try {
       await exportSlidesAsZip(slides, filename, (done, total) => setExporting(`Exporting ${done}/${total}`))
     } catch (err) {
-      setError(`Export failed: ${err instanceof Error ? err.message : err}`)
+      fail(`Export failed: ${err instanceof Error ? err.message : err}`)
     } finally {
       setExporting(null)
     }
@@ -139,16 +155,22 @@ export function useExports({ slides, index, filename, original, setError, showNo
       if (!visible.length) throw new Error(ALL_HIDDEN)
       await exportPdf(visible, filename, (done, total) => setExportingPdf(`Exporting PDF ${done}/${total}`))
     } catch (err) {
-      setError(`PDF export failed: ${err instanceof Error ? err.message : err}`)
+      fail(`PDF export failed: ${err instanceof Error ? err.message : err}`)
     } finally {
       setExportingPdf(null)
     }
   }
 
   // Slide text and notes as a Markdown file, hidden slides left out.
-  const exportMarkdown = () => {
-    const title = baseName(filename)
-    saveBlob(new Blob([toMarkdown(slides, title)], { type: 'text/markdown;charset=utf-8' }), `${title}.md`)
+  const exportMarkdown = async () => {
+    try {
+      await readText(slides)
+      if (!mounted.current) return
+      const title = baseName(filename)
+      saveBlob(new Blob([toMarkdown(slides, title)], { type: 'text/markdown;charset=utf-8' }), `${title}.md`)
+    } catch (err) {
+      fail(`Markdown export failed: ${err instanceof Error ? err.message : err}`)
+    }
   }
 
   const isPdfDocument = slides.length > 0 && isPdfPage(slides[0])

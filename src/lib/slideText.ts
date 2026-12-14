@@ -1,8 +1,10 @@
 // Plain-text views of slides: for search, copying text, and the outline.
 // Works on the slide model produced by the parser (shapes, tables, groups, charts).
+// A PDF page's text is read only when first needed: await loadText() before using
+// slideLines() and the functions built on it on a PDF.
 
 import type { Slide } from './pptx'
-import { isPdfPage } from './pdf'
+import { isPdfPage, readPdfText, type PdfPage } from './pdf'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Piece = { y: number; x: number; lines: string[] }
@@ -42,11 +44,28 @@ function collect(shapes: any[], out: Piece[]) {
 
 const cache = new WeakMap<Slide, string[]>()
 
-/** The visible text of a slide in reading order (top to bottom, then left to right). */
+/** True when the text of every slide is available (PowerPoint text always is; PDF text once loaded). */
+export const isTextLoaded = (slides: Slide[]): boolean => slides.every((s) => !isPdfPage(s) || s.lines !== null)
+
+/**
+ * Makes the text of every slide available to slideLines() and the functions built on it,
+ * reading PDF pages that have not been read yet. `onProgress(done, total)` counts those pages.
+ */
+export async function loadText(slides: Slide[], onProgress?: (done: number, total: number) => void): Promise<void> {
+  await readPdfText((slides as unknown[]).filter(isPdfPage) as PdfPage[], onProgress)
+}
+
+/**
+ * The visible text of a slide in reading order (top to bottom, then left to right).
+ * Throws for a PDF page whose text has not been loaded (see loadText).
+ */
 export function slideLines(slide: Slide): string[] {
   const cached = cache.get(slide)
   if (cached) return cached
-  if (isPdfPage(slide)) return slide.lines
+  if (isPdfPage(slide)) {
+    if (!slide.lines) throw new Error('The text of this PDF page has not been read yet')
+    return slide.lines
+  }
   const pieces: Piece[] = []
   collect(slide.shapes as any[], pieces)
   pieces.sort((a, b) => Math.round(a.y / 10) - Math.round(b.y / 10) || a.x - b.x)
