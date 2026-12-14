@@ -901,7 +901,8 @@ function parseBackground(doc, pc) {
  * Only what decides whether a shape is visible is modelled: entrance effects
  * show a shape, exit effects hide it, everything else (emphasis, motion,
  * timing, easing) is ignored. Each click starts a new step; effects that play
- * automatically are folded into the step before them.
+ * automatically are folded into the step before them, and a click that changes
+ * no shape's visibility is dropped.
  *
  * @returns {{ initialHidden: number[], clickSteps: Array<Array<{id:number, show:boolean}>> } | null}
  *   initialHidden: shape ids hidden when the slide first appears.
@@ -955,8 +956,23 @@ function parseAnimations(slideDoc) {
     else hidden.add(id);
   }
 
-  if (!clickSteps.length && !hidden.size) return null;
-  return { initialHidden: [...hidden], clickSteps };
+  // Only whole shapes are shown and hidden, so a click that changes nothing is left out.
+  // Builds by paragraph (<p:txEl>) are the usual case: every paragraph after the first
+  // targets a shape its first click already showed, and would cost a click that shows nothing.
+  const visible = new Set(all.map((e) => e.id).filter((id) => !hidden.has(id)));
+  const steps = clickSteps.filter((effects) => {
+    let changed = false;
+    for (const { id, show } of effects) {
+      if (visible.has(id) === show) continue;
+      changed = true;
+      if (show) visible.add(id);
+      else visible.delete(id);
+    }
+    return changed;
+  });
+
+  if (!steps.length && !hidden.size) return null;
+  return { initialHidden: [...hidden], clickSteps: steps };
 }
 
 // ─── Transitions ──────────────────────────────────────────────────────────────
