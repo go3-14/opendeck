@@ -22,7 +22,7 @@ Search, slideshow with animations, dark mode, printing. Your files never leave y
 - **Private by design.** Files are parsed and drawn on your device. No server, no upload, no tracking.
 - **No Office needed.** A purpose-built renderer for the Office Open XML format (text, shapes, tables, charts, SmartArt, pictures), written in plain JavaScript on the Canvas API.
 - **Opens however you like.** Toolbar, drag and drop, downloads, right-click on a link, or the recent-files list. Handles `.pptx`, `.ppsx`, `.potx`, the macro-enabled variants and **PDF files**.
-- **A real slideshow.** Full screen with animation builds and transitions, speaker view, laser pointer, pen and slide grid.
+- **A real slideshow.** Full screen with animation builds (by shape or by paragraph) and transitions, speaker view or a separate presenter window, laser pointer, pen and slide grid.
 - **Dark mode.** Slide colours are inverted with their hue kept; pictures stay as they are.
 
 <p align="center">
@@ -60,29 +60,36 @@ Firefox and Zen, building from source and the optional "open downloads here" set
 - Downloads of presentation files open in the viewer instead of being saved. The native download is only cancelled after the file was read successfully, so a failure never loses the file.
 - Right-click a presentation or PDF link and choose **Open in Opendeck**.
 - **PDFs:** with *Open downloads and links here* on, PDF downloads and links to `.pdf` files open in Opendeck instead of the browser's own PDF viewer (turn the setting off to get that viewer back). PDFs get the same slide list, zoom, search, slideshow, printing and dark mode. Page rendering uses [pdf.js](https://github.com/mozilla/pdf.js), loaded only when you open a PDF.
-- Recent files (the last five) on the start screen and in the **More** menu.
+- Recent files (the last five) on the start screen and in the **More** menu. Each one can be removed on its own, and reopening it returns to the slide you last viewed. Reloading the tab reopens a file that was saved to Recents.
 - `.ppsx` shows open straight into the slideshow.
+- On a computer without the extension, or to open files from the file manager, use the installable [web app](#web-app).
 
 **Viewing**
 
 - The slide fits the window by default; zoom in and out, or press `0` to fit again.
-- Slide list with lazily rendered thumbnails.
+- Slide list with lazily rendered thumbnails. Hidden slides are dimmed and labelled.
+- Jump to a slide by number: click the slide counter in the header, or press `Ctrl+G`, then type the number.
 - **Dark mode:** an Auto / Light / Dark toggle in the header (saved in the browser). In dark mode slide colours are inverted with their hue kept (a white slide turns near-black, black text turns near-white) while pictures are left alone; the *Invert slides in dark mode* switch in the More menu and Settings turns that off. Printing, copying, PDF export and PNG export are never inverted.
-- **Mouse wheel:** scroll to change slides (one slide per flick). When the slide is zoomed in beyond the window, the wheel scrolls it and changes slides at its edge. `Ctrl` + wheel zooms. The same works in the slideshow.
+- **Mouse wheel:** scroll to change slides (one slide per flick or trackpad swipe). When the slide is zoomed in beyond the window, the wheel (and `PageUp`, `PageDown`, `Space`) scrolls it and changes slides at its edge. `Ctrl` + wheel zooms. The same works in the slideshow.
 - **Select and copy text:** drag over the words on a slide or PDF page, then `Ctrl+C`. (Slides are drawn on a canvas; an invisible text layer sits on top, so charts' labels are not selectable.)
-- Search slide text, table cells and speaker notes (`Ctrl+F`). Matching slides are marked in the slide list.
-- Copy the current slide as an image or as text, copy a text outline of the whole deck (with notes), **download the original file** (the exact `.pptx` or `.pdf` you opened, useful because Opendeck takes over browser downloads), **export a presentation as a PDF file** (one page per slide, each page the size and orientation of its slide, no print dialog), print, or export every slide as a ZIP of PNGs.
+- **Hyperlinks:** linked text is drawn in the theme's hyperlink colour and underlined. `http`, `https` and `mailto` links can be clicked (or reached with `Tab`) and open in a new tab; in the slideshow a click on a link opens it and stays on the slide. Links to other slides and other kinds of address are shown but not clickable.
+- Search slide text, table cells and speaker notes (`Ctrl+F`). Matching slides are marked in the slide list, every match on the shown slide or PDF page is highlighted (the current one more strongly), and `Enter` / `Shift+Enter` step through them one at a time, across slides.
+- Copy the current slide as an image or as text, copy a text outline of the whole deck (with notes), **download the original file** (the exact `.pptx` or `.pdf` you opened, useful because Opendeck takes over browser downloads), **export a presentation as a PDF file** (one page per slide, each page the size and orientation of its slide, no print dialog), **export the text and notes as Markdown**, print (`Ctrl+P`), print with the speaker notes under each slide, or export every slide as a ZIP of PNGs. Hidden slides are left out of printing, PDF and Markdown export.
+- **Report a problem** in the More menu opens the bug-report form with only the extension version filled in; no file name or content is sent.
 
 **Slideshow**
 
-- Full screen, with animation builds (entrance and exit effects, one click at a time) and slide transitions (fade, push, cover, wipe).
+- Full screen, with animation builds (entrance and exit effects, one click at a time; text built by paragraph reveals one paragraph per click) and slide transitions (fade, push, cover, wipe).
+- Hidden slides are skipped (typing a hidden slide's number still opens it).
 - Speaker view with notes, the next slide and a timer; laser pointer; pen; slide grid; black and white screens; jump to a slide by number.
+- **Presenter window:** `O` (or the button in the speaker view) opens the speaker view in a separate window that you can move to another screen, while the slideshow window shows only the slide. Both windows stay in step: keys, clicks and the wheel work in either. The window closes when the slideshow ends.
 
 **Rendering fidelity**
 
 - Master, layout and slide inheritance for placeholders, text styles, colours and backgrounds.
 - Preset shapes, freeform paths, groups, connectors, gradient and picture fills, shadows, cropped pictures, tables with table styles and merged cells.
-- Column, bar, line, area, pie and doughnut charts drawn from the data stored in the file; SmartArt drawn from PowerPoint's saved fallback drawing.
+- Column, bar, line, area, pie and doughnut charts drawn from the data stored in the file, including stacked and 100% stacked series and the file's number formats; SmartArt drawn from PowerPoint's saved fallback drawing.
+- Table rows grow to fit their text. Chinese and Japanese text wraps between characters, following the line-start and line-end punctuation rules.
 
 ## Install
 
@@ -142,20 +149,24 @@ The website also serves the viewer as an installable web app at [`/app/`](https:
 | Viewer | Action |
 | --- | --- |
 | `←` `→` `↑` `↓`, `Home`, `End` | Previous / next slide, first / last slide |
+| `PageDown` / `Space`, `PageUp` / `Shift+Space` | Next / previous slide (a zoomed slide scrolls first) |
+| `Ctrl+G` | Type a slide number to go to (`Enter` to go, `Esc` to cancel) |
 | `+` `−`, `Ctrl` + wheel | Zoom in / out |
 | Mouse wheel | Next / previous slide (in the slideshow: next / previous build) |
 | `0` | Fit the slide to the window |
 | `T` | Show or hide the slide list |
 | `Ctrl+F` | Search slides and notes (`Enter` / `Shift+Enter` for next / previous match) |
+| `Ctrl+P` | Print the slides |
 | `F5` | Start the slideshow from the current slide |
 
 | Slideshow | Action |
 | --- | --- |
-| `→` `↓` `Space` `Enter`, click | Next build, then next slide |
-| `←` `↑` `Backspace`, right-click | Previous build, then previous slide |
-| `Home` / `End` | First / last slide |
+| `→` `↓` `PageDown` `Space` `Enter` `N`, click | Next build, then next slide |
+| `←` `↑` `PageUp` `Backspace` `P`, right-click | Previous build, then previous slide |
+| `Home` / `End` | First / last shown slide |
 | Number, then `Enter` | Go to that slide |
 | `S` | Speaker view (notes, next slide, timer) |
+| `O` | Presenter window (the speaker view in a separate window) |
 | `L` | Laser pointer |
 | `D` / `E` | Pen / erase drawings |
 | `G` | Slide grid |
@@ -225,13 +236,14 @@ Each area of the viewer keeps its state in a hook in `hooks/` and draws through 
 
 | Module | Role |
 | --- | --- |
-| `hooks/useDocument.ts`, `useRecent.ts`, `useOpenFromUrl.ts` | The open document (loading, slides, current slide, errors), the recent-files list, and opening the file named in the URL (intercepted download or PDF link). |
+| `hooks/useDocument.ts`, `useRecent.ts`, `useOpenFromUrl.ts`, `useLaunchQueue.ts` | The open document (loading, slides, current slide, errors, PDF password requests), the recent-files list, opening the file named in the URL (intercepted download, PDF link or recent file), and files handed to the installed web app. |
 | `hooks/useShortcuts.ts`, `useZoom.ts`, `useWheelNavigation.ts`, `useDragDrop.ts` | Keyboard shortcuts of the normal view, zoom and fit, mouse-wheel paging and zoom, drag and drop. |
 | `hooks/useSearch.ts`, `useExports.ts`, `useNotice.ts` | Search state and matches; copy, print, download and export actions; the header's status message. |
 | `components/viewer/` | `StartScreen`, `DocumentView` (the open document), `Header`, `MoreMenu` with its `RecentFiles` and `ExportMenuItems` sections, `SlideList`, `FileInput`. |
 | `components/SlideCanvas.tsx` | The main slide and slide-list thumbnails. Thumbnails render lazily (`IntersectionObserver`) through a shared queue. |
-| `components/slideshow/` | The full-screen slideshow: `Presenter.tsx` (position, builds, transitions), `SpeakerPanel`, `Timer`, `SlideGrid`, `PenLayer`, `Laser`, `HelpOverlay`, `useSlideshowKeys`, `useSlideshowWheel`. |
-| `components/SearchBar.tsx`, `SettingsDialog.tsx`, `PrintPages.tsx` | Search UI, permission and privacy settings, print stylesheet content. |
+| `components/slideshow/` | The full-screen slideshow: `Presenter.tsx` (position, builds, transitions), `SpeakerPanel`, `Timer`, `SlideGrid`, `PenLayer`, `Laser`, `HelpOverlay`, `useSlideshowKeys`, `useSlideshowWheel`, and the presenter window (`usePresenterWindow`, `SpeakerWindow`). |
+| `components/SlideTextLayer.tsx` | The invisible text layer over a slide: selectable words, clickable links and search highlights. |
+| `components/SearchBar.tsx`, `SettingsDialog.tsx`, `PasswordDialog.tsx`, `PrintPages.tsx` | Search UI, permission and privacy settings, the PDF password prompt, print stylesheet content. |
 | `lib/pptx.ts` | `loadPptx()` pipeline (bytes to slide models) and PNG-ZIP export. |
 | `lib/pdfExport.ts`, `lib/download.ts` | Writes a PDF file (one JPEG page per slide, sized like the slide) and saves blobs as downloads. |
 | `lib/useSlideRender.ts` | Hook that draws a slide on a canvas; latest request wins, aborted renders never touch the canvas. |
@@ -286,7 +298,7 @@ Converts the XML of a slide, its layout and its master into a renderer-neutral m
 
 The slide model is `{ width, height, background, shapes[], animation, transition, notes }`. Shapes are one of: `shape` (any preset or freeform geometry, with optional text, fill, line, shadow), `image` (with crop), `table` (with table-style fills and borders), `chart`, `group` (children already mapped into slide coordinates) or `unsupported` (drawn as a badge). Master and layout graphics are prepended behind the slide's own shapes, honouring "hide background graphics".
 
-Animations are reduced to what decides visibility: each shape the main sequence reveals starts hidden, and click steps list which shapes appear or disappear. Shape ids are only kept on slide shapes, since layout and master ids would collide.
+Animations are reduced to what decides visibility: each shape (or, for a build by paragraph, each paragraph) the main sequence reveals starts hidden, and click steps list which shapes and paragraphs appear or disappear. Shape ids are only kept on slide shapes, since layout and master ids would collide.
 
 ### 4. Charts (`parse-chart.js`, `render-chart.js`)
 
@@ -306,7 +318,7 @@ Finished slides are kept in a small least-recently-used cache so paging back and
 
 ### Slideshow (`components/slideshow/`)
 
-The slideshow holds a position `{ index, step }`. A click advances the step until the slide's builds are exhausted, then moves to the next slide. Moving to a new slide plays its transition: the outgoing slide is copied to an overlay canvas, the new slide is drawn, and the Web Animations API animates the two layers (opacity, translation or clip). Transitions are skipped when the system asks for reduced motion. The speaker view, pen layer and laser pointer are overlays on the same stage.
+The slideshow holds a position `{ index, step }`. A click advances the step until the slide's builds are exhausted, then moves to the next slide that is not hidden. A build by paragraph is one step per paragraph: the whole text is laid out and the paragraphs not shown yet are not painted, so the shown ones keep their place. Moving to a new slide plays its transition: the outgoing slide is copied to an overlay canvas, the new slide is drawn, and the Web Animations API animates the two layers (opacity, translation or clip). Transitions are skipped when the system asks for reduced motion. The speaker view, pen layer and laser pointer are overlays on the same stage. The presenter window is a pop-up into which the speaker view is rendered through a React portal, so both windows share one state.
 
 ## Project structure
 
@@ -319,9 +331,9 @@ viewer.html             Vite entry for the viewer page
 src/
   main.tsx, App.tsx     application shell (connects the hooks and components)
   hooks/                viewer state, one hook per area (document, recent, shortcuts, zoom, search, exports, …)
-  components/           SearchBar, SettingsDialog, SlideCanvas, SlideTextLayer, PrintPages
+  components/           SearchBar, SettingsDialog, PasswordDialog, SlideCanvas, SlideTextLayer, PrintPages
     viewer/             start screen, document view, header, More menu, slide list
-    slideshow/          Presenter and its parts (speaker panel, grid, pen, laser, keys, wheel)
+    slideshow/          Presenter and its parts (speaker panel, presenter window, grid, pen, laser, keys, wheel)
     ui/                 shadcn/ui components
   lib/                  pipeline, hooks, storage and helpers (see Architecture)
     theme.ts            Auto / Light / Dark state
@@ -340,15 +352,16 @@ src/
 site/                   marketing site (built to docs/, served by GitHub Pages)
   app/                  installable web app: entry, manifest, icons, service worker (built to docs/app/)
 tests/
-  make-fixtures.mjs     generates an 8-slide test deck
+  make-fixtures.mjs     generates an 8-slide test deck (--cjk: a one-slide Chinese and Japanese deck)
   make-pdf.mjs          generates a two-page test PDF
+  make-stress-deck.mjs  generates the 300-slide deck for the benchmark
   smoke.mjs             runs every file in checks/ (npm test)
   harness.mjs           shared server, browser, fixtures and check helpers
   checks/               end-to-end checks in real Chrome, one file per area
-                        (renderer, model, viewer, search, slideshow, recent, dark, pdf, text, export, decks)
-  extension.mjs         loads dist/ as an unpacked extension
+                        (see Testing)
+  extension.mjs         loads dist/ as an unpacked extension (PDF links, downloads)
   webapp.mjs            installs and checks the web app in docs/app/ (offline, file handling, updates)
-  visual.mjs            pixel comparison against stored reference images
+  visual.mjs            pixel comparison against stored reference images (baseline/<platform>/)
   bench.mjs             load-time benchmark
   README.md             what the test deck covers
 PRIVACY.md
@@ -358,19 +371,19 @@ PRIVACY.md
 
 | Area | Supported | Not supported |
 | --- | --- | --- |
-| Text | Style inheritance, bullets and numbering, spacing, alignment, anchoring, shrink-on-overflow, fields (slide number), super and subscript | Right-to-left and vertical text, text effects, WordArt |
+| Text | Style inheritance, bullets and numbering, spacing, alignment, anchoring, shrink-on-overflow, fields (slide number), super and subscript, hyperlinks (web and email), Chinese and Japanese line breaking | Right-to-left and vertical text, text effects, WordArt, links to other slides |
 | Shapes | Many presets, freeform paths, groups, rotation and flips, connectors with arrowheads and dashes, shadows | Glow, reflection, 3D |
 | Fills | Solid, linear and radial gradient, picture; pattern fills approximated by their foreground colour | |
 | Pictures | PNG, JPEG, GIF, BMP, WebP, SVG; cropping and shape clipping | EMF, WMF |
-| Tables | Table styles, banding, first/last row and column, merged cells, explicit borders and fills | |
-| Charts | Column, bar, line, area, pie, doughnut; several types on shared axes; titles, legends, data labels | Scatter, bubble, radar, stock, 3D appearance, secondary axes |
+| Tables | Table styles, banding, first/last row and column, merged cells, explicit borders and fills, rows that grow to fit their text | |
+| Charts | Column, bar, line, area, pie, doughnut; clustered, stacked and 100% stacked; several types on shared axes; titles, legends, data labels, number formats | Scatter, bubble, radar, stock, 3D appearance, secondary axes |
 | SmartArt | Drawn from the fallback drawing PowerPoint saves | Diagrams saved without one |
-| Animation | Entrance and exit effects of whole shapes, one click at a time | Emphasis, motion paths, timing and easing, text builds by paragraph, triggers |
+| Animation | Entrance and exit effects of whole shapes or of single paragraphs (builds by paragraph), one click at a time | Emphasis, motion paths, timing and easing, triggers |
 | Transitions | Fade, push, cover, wipe (other effects fall back to a fade) | Other effect types and sounds |
 | Media | | Video and audio |
 | PDF | Viewing, text selection and search, slideshow, printing, dark mode; password-protected files (the password is asked for) | Forms, annotations, signing. Links are taken over for addresses ending in `.pdf`, including local `file://` PDFs when "Allow access to file URLs" is on |
 
-Text metrics depend on the fonts installed on your computer, so line breaks can differ slightly from PowerPoint. The speaker view lives in the same window and does not mirror to a second screen.
+Text metrics depend on the fonts installed on your computer, so line breaks can differ slightly from PowerPoint. To show the speaker view on another screen, open the presenter window (`O`) and move it there.
 
 ## Permissions and privacy
 
@@ -412,13 +425,13 @@ npm test -- path/to/decks    # also open every .pptx/.ppsx in a folder, or singl
 npm test -- --only=slideshow,export   # only these files of tests/checks/
 ```
 
-`npm test` runs the built viewer in a real Chrome (via `playwright-core`; set `CHROME_PATH` if Chrome is not in a standard location). It generates a deck that exercises inheritance, groups, crops, colour maps, tables, SmartArt, freeforms, shadows, charts, notes and animations; checks pixels on the canvas, search, the slideshow, the speaker view and recent files; and fails on any console error. With extra paths it opens each deck and checks that every slide draws. See [tests/README.md](tests/README.md) for the deck contents.
+`npm test` runs the built viewer in a real Chrome (via `playwright-core`; set `CHROME_PATH` if Chrome is not in a standard location, for example `CHROME_PATH=/usr/bin/chromium npm test`). It generates a deck that exercises inheritance, groups, crops, colour maps, tables, SmartArt, freeforms, shadows, charts, notes and animations; checks pixels on the canvas, search, the slideshow, the speaker view and recent files; and fails on any console error. With extra paths it opens each deck and checks that every slide draws. See [tests/README.md](tests/README.md) for the deck contents.
 
-The checks are grouped by area in `tests/checks/` (one file each for the renderer, the slide model, the normal view, search, the slideshow, recent files, dark mode, PDF, selectable text, exports and your own decks). `tests/smoke.mjs` runs every file there in name order, so a new area gets a new file and no shared file changes. The server, browser, fixtures and helpers such as `check()`, `settle()` and `openFixture()` are in `tests/harness.mjs`.
+The checks are grouped by area in `tests/checks/`, one file each: the renderer and the slide model (`renderer`, `model`, `parser`, `canvas`, `color`, `charts`, `cjk`, `builds`), the normal view (`viewer`, `viewer-input`, `navigation`, `search`, `highlight`, `links`, `text`, `dark`, `recent`, `export`), the slideshow (`slideshow`, `slideshow-input`, `presenter-window`), PDF (`pdf`, `pdf-images`) and your own decks (`decks`). Several of them import the renderer straight from `src/renderer/` and draw hand-built slide models, so they need no fixture deck. `tests/smoke.mjs` runs every file there in name order, so a new area gets a new file and no shared file changes. The server, browser, fixtures and helpers such as `check()`, `settle()` and `openFixture()` are in `tests/harness.mjs`.
 
 `npm run test:webapp` serves the built site (`npm run site:build` first) and checks the web app in Chrome: it is installable and declares its file types, it works offline after the first visit, opening a `.pptx` or PDF makes no network request, a broken or new deployment never replaces the working copy while it runs, and an installed app renders a `.pptx` handed to it as the file manager would (through Chrome's DevTools protocol). It also checks that the marketing pages load without the service worker.
 
-`npm run test:extension` loads the built extension in Edge (or Chromium) and checks the PDF link redirect. Without `CHROME_PATH` it looks for Edge or Chromium and is skipped (exit 0) where none is found or the one found cannot load unpacked extensions. With `CHROME_PATH` set, the test fails (exit 1) when that browser is missing or cannot load the extension, for example branded Google Chrome 137 or later. The rest of the extension-only behaviour (downloads, the link menu, the permission prompt) is checked by hand in the built extension.
+`npm run test:extension` loads the built extension in Edge (or Chromium) and checks the service worker's take-over: a `.pdf` link (also a local `file://` one) is redirected to the viewer, and PDF, `.pptx` and `.ppsx` downloads (also a local `.pptx`) are caught, removed from the download list and opened in one viewer tab, a `.ppsx` straight into the slideshow. Without `CHROME_PATH` it looks for Edge or Chromium and is skipped (exit 0) where none is found or the one found cannot load unpacked extensions. With `CHROME_PATH` set, the test fails (exit 1) when that browser is missing or cannot load the extension, for example branded Google Chrome 137 or later. CI runs it in the Chromium build that matches `playwright-core` (`npx playwright-core install chromium`). The link menu and the permission prompt are checked by hand in the built extension.
 
 ### Visual regression
 
@@ -427,11 +440,13 @@ npm run test:visual              # compare every slide with the stored reference
 npm run test:visual -- --update  # accept the current rendering as the new reference
 ```
 
-`tests/visual.mjs` renders each slide of the fixture deck and of the sample deck in `store/sample/` in real Chrome and compares the canvas pixels with `tests/baseline/<platform>/` (using `pixelmatch`). A slide fails when more than 1% of its pixels differ, and a diff image is written to `tests/output/diff/`. References are kept per operating system because fonts differ. GitHub Actions (`.github/workflows/ci.yml`) runs the build, both test suites, the site build and the packaging on every push.
+`tests/visual.mjs` renders each slide of the fixture deck, of a one-slide Chinese and Japanese deck (`make-fixtures.mjs --cjk`) and of the sample deck in `store/sample/` in real Chrome and compares the canvas pixels with `tests/baseline/<platform>/` (using `pixelmatch`). A slide fails when more than 1% of its pixels differ, and a diff image is written to `tests/output/diff/`. References are kept per operating system because fonts differ; the CJK slide needs Chinese and Japanese fonts (CI installs `fonts-noto-cjk`), and has a reference only for Linux so far (`--allow-missing` reports a missing reference without failing).
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on pushes to `master` and on pull requests: the build, `npm test`, the visual test, the extension test in Chromium, the site build, the web app test and both packaging commands.
 
 ### Performance
 
-`npm run bench` measures, in real Chrome, how long it takes from choosing a file until the slide list appears and until the first slide is drawn (median of several runs). Results on the development laptop (Windows, headless Chrome):
+`npm run bench` measures, in real Chrome, how long it takes from choosing a file until the slide list appears and until the first slide is drawn (median of several runs). It also generates a 500-page PDF; `npm run bench -- path/to/decks` adds your own files. Results on the development laptop (Windows, headless Chrome):
 
 | Deck | Slides | Size | Slide list | First slide |
 | --- | --- | --- | --- | --- |
