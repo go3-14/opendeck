@@ -1,0 +1,29 @@
+{
+  "name": "Opendeck",
+  "short_name": "Opendeck",
+  "description": "Open PowerPoint and PDF files on your device. Nothing is uploaded.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb",
+  "icons": [
+    { "src": "icon192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon512.png", "sizes": "512x512", "type": "image/png" }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
+        "application/vnd.ms-powerpoint.presentation.macroEnabled.12": [".pptm"],
+        "application/vnd.openxmlformats-officedocument.presentationml.slideshow": [".ppsx"],
+        "application/vnd.ms-powerpoint.slideshow.macroEnabled.12": [".ppsm"],
+        "application/vnd.openxmlformats-officedocument.presentationml.template": [".potx"],
+        "application/vnd.ms-powerpoint.template.macroEnabled.12": [".potm"],
+        "application/pdf": [".pdf"]
+      },
+      "launch_type": "multiple-clients"
+    }
+  ]
+}

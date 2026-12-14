@@ -123,9 +123,19 @@ On first install, the Settings page opens. To have downloads and right-clicked l
 
 Windows hands a double-clicked file to the app it has chosen (PowerPoint, your PDF reader), never to an extension, and an extension cannot register itself as the handler. These routes do open local files in Opendeck:
 
+- the [web app](#web-app) (below), installed in Chrome or Edge: it registers for `.pptx`, `.ppsx`, `.pdf` and the other supported types, so **Open with** in the file manager (or making it the default app) opens a double-clicked file in Opendeck;
 - the toolbar button, then **Choose file**, or drag the file onto the Opendeck tab;
 - drag the file onto any browser tab, or open its `file:///…` address: a `.pptx` is caught as a download and a `.pdf` is redirected, both when *Open downloads and links here* is on and "Allow access to file URLs" is on for the extension;
 - for PDFs: right-click the file, **Open with**, Edge or Chrome (or make the browser your PDF app), and a double-click opens it in Opendeck.
+
+### Web app
+
+The website also serves the viewer as an installable web app at [`/app/`](https://opendeck.gopi.is-a.dev/app/), for computers without the extension and for opening files from the file manager. Open it in Chrome or Edge and choose **Install** in the address bar. It is the same viewer and renderer, with the same privacy: files are read on the device and never uploaded, and the app loads nothing from other sites (its content security policy allows only its own files).
+
+- **File handling:** the manifest's `file_handlers` list the presentation types and PDF. Once installed, the operating system offers Opendeck under **Open with**, and the file reaches the viewer through the File Handling API (`launchQueue`). This works in desktop Chromium browsers only.
+- **Offline:** a service worker keeps a copy of every file of the app after the first visit, so the app starts without a network and opening a file makes no network request. A new version is downloaded into its own cache, all or nothing, and takes over only once no window runs the old one.
+- **Recents** are kept per site by the browser, so the web app's list is separate from the extension's.
+- Downloads and links are not taken over; that needs the extension.
 
 ### Keyboard shortcuts
 
@@ -327,6 +337,8 @@ src/
     render-chart.js     chart drawing
     dark.js             colour inversion for dark mode (wraps the 2D context)
     fallback-notice.js  badge for unsupported content
+site/                   marketing site (built to docs/, served by GitHub Pages)
+  app/                  installable web app: entry, manifest, icons, service worker (built to docs/app/)
 tests/
   make-fixtures.mjs     generates an 8-slide test deck
   make-pdf.mjs          generates a two-page test PDF
@@ -335,6 +347,7 @@ tests/
   checks/               end-to-end checks in real Chrome, one file per area
                         (renderer, model, viewer, search, slideshow, recent, dark, pdf, text, export, decks)
   extension.mjs         loads dist/ as an unpacked extension
+  webapp.mjs            installs and checks the web app in docs/app/ (offline, file handling, updates)
   visual.mjs            pixel comparison against stored reference images
   bench.mjs             load-time benchmark
   README.md             what the test deck covers
@@ -402,6 +415,8 @@ npm test -- --only=slideshow,export   # only these files of tests/checks/
 `npm test` runs the built viewer in a real Chrome (via `playwright-core`; set `CHROME_PATH` if Chrome is not in a standard location). It generates a deck that exercises inheritance, groups, crops, colour maps, tables, SmartArt, freeforms, shadows, charts, notes and animations; checks pixels on the canvas, search, the slideshow, the speaker view and recent files; and fails on any console error. With extra paths it opens each deck and checks that every slide draws. See [tests/README.md](tests/README.md) for the deck contents.
 
 The checks are grouped by area in `tests/checks/` (one file each for the renderer, the slide model, the normal view, search, the slideshow, recent files, dark mode, PDF, selectable text, exports and your own decks). `tests/smoke.mjs` runs every file there in name order, so a new area gets a new file and no shared file changes. The server, browser, fixtures and helpers such as `check()`, `settle()` and `openFixture()` are in `tests/harness.mjs`.
+
+`npm run test:webapp` serves the built site (`npm run site:build` first) and checks the web app in Chrome: it is installable and declares its file types, it works offline after the first visit, opening a `.pptx` or PDF makes no network request, a broken or new deployment never replaces the working copy while it runs, and an installed app renders a `.pptx` handed to it as the file manager would (through Chrome's DevTools protocol). It also checks that the marketing pages load without the service worker.
 
 `npm run test:extension` loads the built extension in Edge (or Chromium) and checks the PDF link redirect. Without `CHROME_PATH` it looks for Edge or Chromium and is skipped (exit 0) where none is found or the one found cannot load unpacked extensions. With `CHROME_PATH` set, the test fails (exit 1) when that browser is missing or cannot load the extension, for example branded Google Chrome 137 or later. The rest of the extension-only behaviour (downloads, the link menu, the permission prompt) is checked by hand in the built extension.
 
