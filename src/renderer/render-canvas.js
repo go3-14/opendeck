@@ -42,27 +42,93 @@ function fillStyleFor(ctx, fill, x, y, w, h) {
   return grd;
 }
 
+const naturalSize = (img) => [img.naturalWidth ?? img.width, img.naturalHeight ?? img.height];
+
 // ─── Images ───────────────────────────────────────────────────────────────────
 //
 // Images are decoded *before* a slide is drawn (see preloadSlideImages), so the
 // draw phase is fully synchronous and a slide can be painted in one step.
 
-const IMAGE_CACHE_LIMIT = 128; // decoded images kept; oldest are dropped (and re-decoded on demand)
+// Memory budgets. Decoded pictures cost 4 bytes per pixel, so the image cache is limited
+// by bytes rather than by count (a deck of large photos would otherwise hold gigabytes),
+// and finished slides by pixels. A picture or slide that is being drawn is never dropped,
+// so a single slide may exceed the budget while it is drawn.
+const limits = {
+  imageBytes: 512 * 1024 * 1024, // decoded pictures kept; the least recently used go first
+  imagePixels: 100e6, // a bigger picture is refused before it is decoded
+  renderPixels: 72e6, // finished slides kept (about eight full-screen slides on a 2× display)
+};
 const IMAGE_TIMEOUT_MS = 30000; // never hang a render on a broken image
 
-// loadBlob function → { promise, img } ; insertion order doubles as LRU order
+// loadBlob function → { key, promise, img, retry, bytes, pins }; insertion order doubles as LRU order
 const imageCache = new Map();
+let imageBytes = 0;
+
+/** Frees a decoded picture once nothing needs it any more. */
+function release(entry) {
+  if (entry.pins > 0 || imageCache.get(entry.key) === entry) return;
+  entry.img?.close?.(); // ImageBitmap: free the pixels now rather than at garbage collection
+  entry.img = null;
+}
+
+function dropImage(entry) {
+  if (imageCache.get(entry.key) !== entry) return;
+  imageCache.delete(entry.key);
+  imageBytes -= entry.bytes;
+  release(entry);
+}
+
+/** Drops the least recently used pictures, other than those being drawn, until under budget. */
+function trimImages() {
+  for (const entry of [...imageCache.values()]) {
+    if (imageBytes <= limits.imageBytes) break;
+    if (entry.pins === 0 && entry.bytes > 0) dropImage(entry);
+  }
+}
 
 function touch(loadBlob, entry) {
   imageCache.delete(loadBlob);
   imageCache.set(loadBlob, entry);
-  while (imageCache.size > IMAGE_CACHE_LIMIT) {
-    imageCache.delete(imageCache.keys().next().value);
-  }
 }
 
-/** Decodes a Blob, preferring createImageBitmap (off the main thread). */
+/** Pixel size from an image file's header, or null if the format is not recognised. */
+async function imageDimensions(blob) {
+  const b = new Uint8Array(await blob.slice(0, 512 * 1024).arrayBuffer());
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const ascii = (at, n) => String.fromCharCode(...b.subarray(at, at + n));
+  if (b.length >= 24 && b[0] === 0x89 && ascii(1, 3) === 'PNG') return [v.getUint32(16), v.getUint32(20)];
+  if (b.length >= 10 && ascii(0, 3) === 'GIF') return [v.getUint16(6, true), v.getUint16(8, true)];
+  if (b.length >= 26 && ascii(0, 2) === 'BM') return [Math.abs(v.getInt32(18, true)), Math.abs(v.getInt32(22, true))];
+  if (b.length >= 30 && ascii(0, 4) === 'RIFF' && ascii(8, 4) === 'WEBP') {
+    const chunk = ascii(12, 4);
+    if (chunk === 'VP8 ') return [v.getUint16(26, true) & 0x3fff, v.getUint16(28, true) & 0x3fff];
+    if (chunk === 'VP8L') return [1 + (((b[22] & 0x3f) << 8) | b[21]), 1 + (((b[24] & 0xf) << 10) | (b[23] << 2) | ((b[22] & 0xc0) >> 6))];
+    if (chunk === 'VP8X') return [1 + (b[24] | (b[25] << 8) | (b[26] << 16)), 1 + (b[27] | (b[28] << 8) | (b[29] << 16))];
+    return null;
+  }
+  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
+    // JPEG: walk the segments to the start-of-frame marker.
+    let at = 2;
+    while (at + 9 < b.length) {
+      if (b[at] !== 0xff) return null;
+      const marker = b[at + 1];
+      if (marker === 0xff) { at++; continue; }
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        return [v.getUint16(at + 7), v.getUint16(at + 5)];
+      }
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { at += 2; continue; }
+      at += 2 + v.getUint16(at + 2);
+    }
+  }
+  return null;
+}
+
+/** Decodes a Blob, preferring createImageBitmap (off the main thread). Refuses oversized pictures first. */
 async function decodeBlob(blob) {
+  const size = await imageDimensions(blob).catch(() => null);
+  if (size && size[0] * size[1] > limits.imagePixels) {
+    throw new Error(`picture too large to show (${size[0]}×${size[1]} pixels)`);
+  }
   if (typeof createImageBitmap === 'function' && blob.type !== 'image/svg+xml') {
     try {
       return await createImageBitmap(blob);
@@ -94,22 +160,36 @@ function imageEntry(loadBlob) {
     return cached;
   }
 
-  const entry = { key: loadBlob, img: null, retry: false, promise: null };
+  const entry = { key: loadBlob, img: null, retry: false, promise: null, bytes: 0, pins: 0 };
   let timer;
+  let timedOut = false;
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`timed out after ${IMAGE_TIMEOUT_MS / 1000}s`)), IMAGE_TIMEOUT_MS);
+    timer = setTimeout(() => {
+      timedOut = true;
+      reject(new Error(`timed out after ${IMAGE_TIMEOUT_MS / 1000}s`));
+    }, IMAGE_TIMEOUT_MS);
   });
   let read = false;
-  entry.promise = Promise.race([loadBlob().then((blob) => { read = true; return decodeBlob(blob); }), timeout])
+  const decode = loadBlob().then((blob) => { read = true; return decodeBlob(blob); });
+  decode.then((img) => { if (timedOut) img?.close?.(); }, () => {}); // a late picture nobody will draw
+  entry.promise = Promise.race([decode, timeout])
     .then((img) => {
       entry.img = img;
-      return img;
+      if (imageCache.get(loadBlob) === entry) {
+        const [w, h] = naturalSize(img);
+        entry.bytes = Math.max(1, w * h * 4);
+        imageBytes += entry.bytes;
+        trimImages();
+      } else {
+        release(entry); // dropped (cleared) while it was decoding
+      }
+      return entry.img;
     })
     .catch((err) => {
       console.warn('[Opendeck] Image failed to load:', err);
-      // Undecodable bytes stay undecodable; a failed read or a timeout may not.
-      entry.retry = !read || /timed out/.test(String(err?.message));
-      if (entry.retry && imageCache.get(loadBlob) === entry) imageCache.delete(loadBlob);
+      // Undecodable or oversized bytes stay so; a failed read or a timeout may not.
+      entry.retry = !read || timedOut;
+      if (entry.retry) dropImage(entry);
       return null;
     })
     .finally(() => clearTimeout(timer));
@@ -154,20 +234,33 @@ export async function preloadSlideImages(slide) {
 }
 
 /**
- * Decodes every image of a slide for one draw. Returns the images (loader → image or
- * null) and whether they are final: false if a failure may be temporary, in which case
- * the drawn slide must not be cached.
+ * Decodes every image of a slide for one draw and keeps them from being evicted until
+ * `done()` is called. `final` is false if a failure may be temporary, in which case the
+ * drawn slide must not be cached.
  */
 async function slideImages(slide) {
   const entries = collectImageLoaders(slide).map(imageEntry);
-  await Promise.all(entries.map((e) => e.promise));
+  for (const e of entries) e.pins++;
+  const done = () => {
+    for (const e of entries) {
+      e.pins--;
+      release(e);
+    }
+    trimImages();
+  };
+  try {
+    await Promise.all(entries.map((e) => e.promise));
+  } catch (err) {
+    done();
+    throw err;
+  }
   return {
     images: new Map(entries.map((e) => [e.key, e.img])),
     final: entries.every((e) => e.img || !e.retry),
+    done,
   };
 }
 
-const naturalSize = (img) => [img.naturalWidth ?? img.width, img.naturalHeight ?? img.height];
 
 /** Draws an image into (x, y, w, h), optionally cropping with fractions {l,t,r,b}. */
 function blit(ctx, img, crop, x, y, w, h) {
@@ -1053,10 +1146,54 @@ function hiddenIdsFor(slide, step) {
   return hidden;
 }
 
-const RENDER_CACHE_LIMIT = 8;
 const renderCache = new Map(); // key → finished off-screen canvas (insertion order = LRU)
+let renderPixels = 0;
 const slideIds = new WeakMap();
 let nextSlideId = 1;
+
+const canvasPixels = (c) => c.width * c.height;
+
+function dropRender(key) {
+  const off = renderCache.get(key);
+  renderCache.delete(key);
+  renderPixels -= canvasPixels(off);
+  off.width = 0; // free the backing store now
+  off.height = 0;
+}
+
+/** Keeps a finished slide, dropping the least recently used others to stay within budget. */
+function keepRender(key, off) {
+  if (renderCache.has(key)) dropRender(key);
+  renderCache.set(key, off);
+  renderPixels += canvasPixels(off);
+  for (const k of [...renderCache.keys()]) {
+    if (renderPixels <= limits.renderPixels || k === key) break;
+    dropRender(k);
+  }
+}
+
+/**
+ * Empties the image and render caches and frees their pictures (pictures a render in
+ * progress still needs are freed when it finishes). Call when another file is opened.
+ */
+export function clearCaches() {
+  for (const entry of [...imageCache.values()]) dropImage(entry);
+  for (const key of [...renderCache.keys()]) dropRender(key);
+}
+
+/**
+ * Changes the memory budgets: `imageBytes` (decoded pictures), `imagePixels` (largest
+ * picture decoded at all) and `renderPixels` (finished slides). Applies from now on.
+ */
+export function configureCaches(next) {
+  for (const k of Object.keys(limits)) if (Number.isFinite(next?.[k]) && next[k] > 0) limits[k] = next[k];
+  trimImages();
+}
+
+/** What the caches hold now: decoded picture bytes and count, finished slide pixels and count. */
+export function cacheStats() {
+  return { imageBytes, images: imageCache.size, renderPixels, renders: renderCache.size };
+}
 
 function cacheKey(slide, scale, dpr, step, invert) {
   if (!slideIds.has(slide)) slideIds.set(slide, nextSlideId++);
@@ -1163,14 +1300,15 @@ export async function renderSlide(
       if (!off) return false;
     } else {
       const decoded = await slideImages(slideModel);
-      if (signal?.aborted) return false;
-      off = drawSlideOffscreen(slideModel, scale, dpr, step, invert, decoded.images);
+      try {
+        if (signal?.aborted) return false;
+        off = drawSlideOffscreen(slideModel, scale, dpr, step, invert, decoded.images);
+      } finally {
+        decoded.done();
+      }
       final = decoded.final; // a picture that may load next time: do not keep this drawing
     }
-    if (key && final) {
-      renderCache.set(key, off);
-      while (renderCache.size > RENDER_CACHE_LIMIT) renderCache.delete(renderCache.keys().next().value);
-    }
+    if (key && final) keepRender(key, off);
   } else if (key) {
     renderCache.delete(key); // refresh LRU position
     renderCache.set(key, off);
