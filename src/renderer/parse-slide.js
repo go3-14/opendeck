@@ -5,7 +5,8 @@
 // Inheritance handled here:
 //   - placeholder geometry, fill, line, body properties and list styles flow
 //     master → layout → slide
-//   - master text styles (title / body / other) provide default text formatting
+//   - master text styles (title / body / other) and the presentation's
+//     defaultTextStyle provide default text formatting
 //   - non-placeholder master and layout shapes are drawn behind the slide
 //   - theme <p:style> references supply default fills, lines and text colour
 //
@@ -354,6 +355,8 @@ function mergeProps(base, over) {
 function levelProps(sources, level, pc) {
   let props = {};
   for (const src of sources) {
+    const def = child(src, 'defPPr'); // the source's default for every level
+    if (def) props = mergeProps(props, readPProps(def, pc));
     const lvl = child(src, `lvl${level + 1}pPr`);
     if (lvl) props = mergeProps(props, readPProps(lvl, pc));
   }
@@ -397,10 +400,12 @@ function readBodyPr(elements, defaults) {
  * Builds { bodyPr, paragraphs } from a <p:txBody>/<a:txBody>.
  *
  * @param bodyPrEls  <a:bodyPr> elements, low → high priority
+ * @param defaultEls the deck's default text styles (presentation defaultTextStyle, master
+ *                   otherStyle), low → high; below lstEls, and their colour yields to defaultColor
  * @param lstEls     list-style sources (txStyles entry, <a:lstStyle>s), low → high
  * @param defaultColor  text colour used when nothing in the chain sets one
  */
-function buildText(txBodyEl, pc, { bodyPrEls = [], lstEls = [], defaultColor, defaultBold, insets }) {
+function buildText(txBodyEl, pc, { bodyPrEls = [], defaultEls = [], lstEls = [], defaultColor, defaultBold, insets }) {
   const bodyPr = readBodyPr(bodyPrEls, insets);
   const baseColor = defaultColor || pc.theme.resolveColor('tx1');
   const paragraphs = [];
@@ -408,7 +413,10 @@ function buildText(txBodyEl, pc, { bodyPrEls = [], lstEls = [], defaultColor, de
   for (const pEl of children(txBodyEl, 'p')) {
     const pPr = child(pEl, 'pPr');
     const level = Math.max(0, Math.min(8, intAttr(pPr, 'lvl', 0)));
-    let props = levelProps(lstEls, level, pc);
+    let props = levelProps(defaultEls, level, pc);
+    // A shape's theme font colour (<p:style> fontRef) beats the deck-wide default colour.
+    if (defaultColor && props.rPr) delete props.rPr.color;
+    props = mergeProps(props, levelProps(lstEls, level, pc));
     if (pPr) props = mergeProps(props, readPProps(pPr, pc));
 
     const base = {
@@ -577,8 +585,12 @@ function parseSp(el, pc) {
   const txBody = child(el, 'txBody');
   if (txBody) {
     const kindEl = ph ? child(pc.placeholders.txStyles, txStyleKind(ph)) : null;
+    // Placeholders take their master text style (kindEl); other shapes and text boxes
+    // take the master's otherStyle. Both sit on the presentation's defaultTextStyle.
+    const defaults = pc.textDefaults || {};
     text = buildText(txBody, pc, {
       bodyPrEls: chain.map((e) => path(e, 'txBody', 'bodyPr')).filter(Boolean),
+      defaultEls: [defaults.presentation, ph ? null : defaults.other].filter(Boolean),
       lstEls: [kindEl, ...chain.map((e) => path(e, 'txBody', 'lstStyle'))].filter(Boolean),
       defaultColor: style?.fontColor,
     });
@@ -1047,6 +1059,7 @@ export function parseSlideSize(presentationXml) {
  * @param {Map<string,string>} [inherit.links]        slide hyperlink rId → target as written (untrusted)
  * @param {Map<string,string>} [inherit.layoutLinks]
  * @param {Map<string,string>} [inherit.masterLinks]
+ * @param {string|null} [inherit.presentationXml]  ppt/presentation.xml (its defaultTextStyle)
  */
 export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels = new Map(), inherit = {}) {
   const width = slideSize?.width ?? DEFAULT_WIDTH_PT;
@@ -1061,12 +1074,16 @@ export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels 
   }
 
   const slideNumber = inherit.slideNumber ?? 1;
+  const textDefaults = {
+    presentation: findFirst(parseXml(inherit.presentationXml), 'defaultTextStyle'),
+    other: child(findFirst(masterDoc, 'txStyles'), 'otherStyle'),
+  };
   const layoutPc = {
-    theme: themeCtx, media, rels: inherit.layoutImageRels || new Map(), links: inherit.layoutLinks, slideNumber, placeholders: null,
+    theme: themeCtx, media, rels: inherit.layoutImageRels || new Map(), links: inherit.layoutLinks, slideNumber, placeholders: null, textDefaults,
   };
   const masterPc = { ...layoutPc, rels: inherit.masterImageRels || new Map(), links: inherit.masterLinks };
   const slidePc = {
-    theme: themeCtx, media, rels: slideImageRels, links: inherit.links, slideNumber,
+    theme: themeCtx, media, rels: slideImageRels, links: inherit.links, slideNumber, textDefaults,
     diagrams: inherit.diagrams, charts: inherit.charts, tableStylesXml: inherit.tableStylesXml,
     placeholders: {
       layoutList: indexPlaceholders(layoutDoc),

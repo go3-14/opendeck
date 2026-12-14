@@ -138,6 +138,56 @@ async function smartArt() {
   })
 }
 
+// ─── Default text styles ──────────────────────────────────────────────────────
+
+// A text box with no formatting of its own, in an empty area of slide 7 (x 662-914 pt, y 302-374 pt).
+const plainTextBox =
+  '<p:sp><p:nvSpPr><p:cNvPr id="60" name="Text box"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>' +
+  '<p:spPr><a:xfrm><a:off x="8407400" y="3835400"/><a:ext cx="3200400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>' +
+  '<p:txBody><a:bodyPr wrap="none"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>HHHH</a:t></a:r></a:p></p:txBody></p:sp>'
+const TEXT_BOX = [662, 302, 914, 374]
+const addTextBox = (xml) => xml.replace('</p:spTree>', `${plainTextBox}</p:spTree>`)
+const defaultTextStyle = (sz, color) =>
+  `<p:defaultTextStyle><a:defPPr><a:defRPr lang="en-US"/></a:defPPr><a:lvl1pPr><a:defRPr sz="${sz}"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></a:defRPr></a:lvl1pPr></p:defaultTextStyle>`
+
+async function defaultTextStyles() {
+  await scenario('default text: a text box uses the presentation\'s default size and colour', async () => {
+    const file = await variant('default-text', {
+      'ppt/presentation.xml': (xml) => xml.replace('</p:presentation>', `${defaultTextStyle(4000, 'FF00FF')}</p:presentation>`),
+      // The fixture master's otherStyle sets 18 pt, which would win over the default: leave it empty.
+      'ppt/slideMasters/slideMaster1.xml': (xml) => xml.replace(/<p:otherStyle>.*<\/p:otherStyle>/, '<p:otherStyle/>'),
+      'ppt/slides/slide7.xml': addTextBox,
+    })
+    const { page, problems } = await openVariant(file, 'default text')
+    await within(20000, showSlide(page, 7), 'slide 7')
+    const rows = await inkRows(page, TEXT_BOX, [255, 0, 255])
+    check('default text: the text box uses defaultTextStyle\'s colour', rows != null, 'no magenta text')
+    // Capital H at 40 pt is about 28 pt tall; at the 18 pt fallback it would be about 13 pt.
+    const height = rows ? rows[1] - rows[0] : 0
+    check('default text: the text box uses defaultTextStyle\'s size', height > 22, `text is ${height.toFixed(1)} pt tall`)
+    check('default text: no console errors', problems.length === 0, problems.slice(0, 3).join(' | '))
+    await page.close()
+  })
+
+  await scenario('default text: the master\'s otherStyle wins over defaultTextStyle', async () => {
+    const file = await variant('other-style', {
+      'ppt/presentation.xml': (xml) => xml.replace('</p:presentation>', `${defaultTextStyle(4000, 'FF00FF')}</p:presentation>`),
+      'ppt/slideMasters/slideMaster1.xml': (xml) => xml.replace(/<p:otherStyle>.*<\/p:otherStyle>/,
+        '<p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"><a:solidFill><a:srgbClr val="00B050"/></a:solidFill></a:defRPr></a:lvl1pPr></p:otherStyle>'),
+      'ppt/slides/slide7.xml': addTextBox,
+    })
+    const { page } = await openVariant(file, 'other style')
+    await within(20000, showSlide(page, 7), 'slide 7')
+    const green = await inkRows(page, TEXT_BOX, [0, 176, 80])
+    const height = green ? green[1] - green[0] : 0
+    check('default text: otherStyle\'s colour is used', green != null && (await countColour(page, TEXT_BOX, [255, 0, 255], 40)) === 0)
+    check('default text: otherStyle\'s size is used', height > 8 && height < 18, `text is ${height.toFixed(1)} pt tall`)
+    // Placeholders keep their own master styles: the title is not magenta or green.
+    check('default text: the title placeholder keeps titleStyle', (await countColour(page, [36, 20, 924, 100], [255, 0, 255], 40)) === 0)
+    await page.close()
+  })
+}
+
 // ─── By-paragraph builds ──────────────────────────────────────────────────────
 
 async function paragraphBuilds() {
@@ -186,5 +236,6 @@ async function paragraphBuilds() {
 export default async function parser() {
   await freeformPoints()
   await smartArt()
+  await defaultTextStyles()
   await paragraphBuilds()
 }
