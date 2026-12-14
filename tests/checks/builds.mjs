@@ -86,11 +86,69 @@ async function model(page) {
   check('builds: clicks that change nothing are left out (emphasis, an already shown paragraph)',
     stepKeys(empty) === '[["+5:0"],["+5:1"]]', stepKeys(empty))
 
-  // A malformed range is capped instead of listing two billion paragraphs.
-  const started = Date.now()
+  // A range is cut to the paragraphs the shape has (three), not two billion.
   const huge = await parseAnimation(page, modelSlide([effect(1000, 'entr', 5, paras(0, 2000000000))]))
-  const count = huge?.clickSteps?.[0]?.length ?? 0
-  check('builds: a huge paragraph range is capped', count > 0 && count <= 1000 && Date.now() - started < 5000, `${count} paragraphs`)
+  check('builds: a huge paragraph range is cut to the shape\'s paragraphs',
+    stepKeys(huge) === '[["+5:0","+5:1","+5:2"]]', stepKeys(huge))
+  // A range on a shape with no text counts as the whole shape.
+  const noText = await parseAnimation(page, modelSlide([effect(1000, 'entr', 9, paras(0, 5))]))
+  check('builds: a paragraph range on a shape without text is the whole shape', stepKeys(noText) === '[["+9"]]', stepKeys(noText))
+
+  await hostileTiming(page)
+}
+
+/**
+ * A shape with 1000 paragraphs and 200 effects in one click, each over all of them
+ * (about 40 KB of XML). Listing every paragraph of every effect (200,000 targets) used
+ * to overflow the stack, making the slide unreadable, and took seconds.
+ */
+async function hostileTiming(page) {
+  const many = `<p:sp><p:nvSpPr><p:cNvPr id="7" name="Many"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
+    '<p:spPr><a:xfrm><a:off x="6400800" y="457200"/><a:ext cx="2286000" cy="2286000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>' +
+    `<p:txBody><a:bodyPr/><a:lstStyle/>${'<a:p/>'.repeat(1000)}</p:txBody></p:sp>`
+  const effects = Array.from({ length: 200 }, (_, k) => effect(1000 + 10 * k, 'entr', 7, paras(0, 999))).join('')
+  const xml = modelSlide([effects]).replace('</p:spTree>', `${many}</p:spTree>`)
+  const result = await page.evaluate(async (x) => {
+    const { parseSlide } = await import('/__renderer/parse-slide.js')
+    const { parseThemeChain } = await import('/__renderer/parse-theme.js')
+    const started = performance.now()
+    try {
+      const model = parseSlide(x, parseThemeChain(x, null, null, null), new Map(), { width: 960, height: 540 })
+      const targets = model.animation?.clickSteps.reduce((n, s) => n + s.length, 0) ?? 0
+      return { ms: performance.now() - started, shapes: model.shapes.length, steps: model.animation?.clickSteps.length ?? 0, targets }
+    } catch (err) {
+      return { error: String(err) }
+    }
+  }, xml)
+  check('builds: 200 effects over 1000 paragraphs each do not make the slide unreadable', !result.error && result.shapes === 3, JSON.stringify(result))
+  check('builds: such a timing list keeps its click', result.steps === 1, JSON.stringify(result))
+  check('builds: paragraph targets per slide are capped', result.targets > 0 && result.targets <= 20000, JSON.stringify(result))
+  check('builds: such a timing list parses quickly', result.ms < 1000, `${Math.round(result.ms ?? -1)} ms`)
+
+  // A timing list that cannot be read costs only the builds: the slide still parses.
+  const dropped = await page.evaluate(async (x) => {
+    const { parseSlide } = await import('/__renderer/parse-slide.js')
+    const { parseThemeChain } = await import('/__renderer/parse-theme.js')
+    const theme = parseThemeChain(x, null, null, null)
+    const real = Element.prototype.getAttribute
+    const warn = console.warn
+    console.warn = () => {} // the parser reports the failure; that is expected here
+    Element.prototype.getAttribute = function (name) {
+      if (name === 'presetClass') throw new Error('unreadable timing')
+      return real.call(this, name)
+    }
+    try {
+      const model = parseSlide(x, theme, new Map(), { width: 960, height: 540 })
+      return { shapes: model.shapes.length, animation: model.animation }
+    } catch (err) {
+      return { error: String(err) }
+    } finally {
+      Element.prototype.getAttribute = real
+      console.warn = warn
+    }
+  }, modelSlide(BY_PARAGRAPH))
+  check('builds: an animation that fails to parse drops only the animation',
+    !dropped.error && dropped.shapes === 2 && dropped.animation === null, JSON.stringify(dropped))
 }
 
 // ─── Drawing: hidden paragraphs, their place, text and the render cache ──────

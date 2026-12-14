@@ -927,8 +927,18 @@ function parseBackground(doc, pc) {
 
 // ─── Animations ───────────────────────────────────────────────────────────────
 
-// Paragraph ranges past this are ignored (a malformed <p:pRg> must not cost millions of entries).
-const MAX_BUILD_PARAGRAPHS = 1000;
+// Paragraph targets a slide may list in all its effects together. Past this, a paragraph
+// range counts as its whole shape, so a malformed or hostile timing list stays cheap.
+const MAX_PARAGRAPH_TARGETS = 10000;
+
+/** Shape id → number of paragraphs of its text, for the slide's own shapes (groups included). */
+function paragraphCounts(shapes, out = new Map()) {
+  for (const s of shapes) {
+    if (s.id != null && s.text?.paragraphs) out.set(s.id, s.text.paragraphs.length);
+    if (s.shapes) paragraphCounts(s.shapes, out);
+  }
+  return out;
+}
 
 /**
  * Reads the main animation sequence (<p:timing>) into build steps.
@@ -940,13 +950,16 @@ const MAX_BUILD_PARAGRAPHS = 1000;
  * effects that play automatically are folded into the step before them, and a
  * click that changes the visibility of nothing is dropped.
  *
+ * @param paraCounts  shape id → its number of paragraphs (paragraphCounts); a range is
+ *                    cut to the paragraphs the shape has, and a range on a shape without
+ *                    text counts as the whole shape.
  * @returns {{ initialHidden: Array<{id:number, para?:number}>,
  *             clickSteps: Array<Array<{id:number, para?:number, show:boolean}>> } | null}
  *   initialHidden: what is hidden when the slide first appears (`para` set: only that
  *   paragraph of shape `id`, counted from 0 among the shape's <a:p>).
  *   clickSteps[k]: visibility changes caused by the (k+1)-th click.
  */
-function parseAnimations(slideDoc) {
+function parseAnimations(slideDoc, paraCounts = new Map()) {
   const timing = findFirst(slideDoc, 'timing');
   const mainSeq = timing && Array.from(timing.getElementsByTagName('*'))
     .find((el) => el.localName === 'cTn' && el.getAttribute('nodeType') === 'mainSeq');
@@ -961,13 +974,18 @@ function parseAnimations(slideDoc) {
     const id = parseInt(spTgt.getAttribute('spid'), 10);
     if (Number.isNaN(id)) return [];
     const range = path(spTgt, 'txEl', 'pRg');
-    if (!range) return [{ id }];
+    const count = paraCounts.get(id) ?? 0;
+    if (!range || count === 0) return [{ id }];
     const st = Math.max(0, intAttr(range, 'st', 0));
-    const end = Math.min(intAttr(range, 'end', st), st + MAX_BUILD_PARAGRAPHS - 1);
+    const end = Math.min(intAttr(range, 'end', st), count - 1);
+    if (end < st) return [];
+    if (paraTargets + (end - st + 1) > MAX_PARAGRAPH_TARGETS) return [{ id }];
+    paraTargets += end - st + 1;
     const out = [];
     for (let para = st; para <= end; para++) out.push({ id, para });
     return out;
   };
+  let paraTargets = 0;
 
   // Effects of one step element, in document order.
   const effectsOf = (stepEl) => {
@@ -993,10 +1011,13 @@ function parseAnimations(slideDoc) {
   const all = [];
   for (const stepEl of children(child(mainSeq, 'childTnLst'), 'par')) {
     const effects = effectsOf(stepEl);
-    all.push(...effects);
+    // Loops, not push(...effects): spreading a long list overflows the call stack.
+    for (const e of effects) all.push(e);
     if (isClick(stepEl)) clickSteps.push(effects);
-    else if (clickSteps.length) clickSteps[clickSteps.length - 1].push(...effects);
-    else leadingAuto.push(...effects);
+    else {
+      const into = clickSteps.length ? clickSteps[clickSteps.length - 1] : leadingAuto;
+      for (const e of effects) into.push(e);
+    }
   }
 
   // A target whose first effect is an entrance starts hidden.
@@ -1030,6 +1051,16 @@ function parseAnimations(slideDoc) {
 
   if (!steps.length && !hidden.size) return null;
   return { initialHidden: [...hidden].map((key) => targets.get(key)), clickSteps: steps };
+}
+
+/** parseAnimations, but a timing list it cannot read only costs the builds, never the slide. */
+function safeAnimations(slideDoc, shapes) {
+  try {
+    return parseAnimations(slideDoc, paragraphCounts(shapes));
+  } catch (err) {
+    console.warn('[Opendeck] Animations could not be read; the slide is shown without builds:', err);
+    return null;
+  }
 }
 
 // ─── Transitions ──────────────────────────────────────────────────────────────
@@ -1145,7 +1176,7 @@ export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels 
 
   return {
     width, height, background, shapes,
-    animation: parseAnimations(slideDoc),
+    animation: safeAnimations(slideDoc, shapes),
     transition: parseTransition(slideDoc),
     notes: inherit.notes || '',
     // A hidden slide is still parsed and drawn; the viewer decides where to skip it.
