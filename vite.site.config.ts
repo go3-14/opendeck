@@ -1,5 +1,6 @@
+import fs from 'node:fs'
 import path from 'node:path'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -8,10 +9,22 @@ import tailwindcss from '@tailwindcss/vite'
 // completely separate from the extension build (vite.config.ts -> dist/).
 //   npm run site         dev server
 //   npm run site:build   writes docs/
+/** Ships the third-party licence notices (the same file the extension ships) with the site. */
+function licences(): Plugin {
+  return {
+    name: 'opendeck-licences',
+    apply: 'build',
+    closeBundle() {
+      const file = 'THIRD_PARTY_LICENSES.txt'
+      fs.copyFileSync(path.resolve(import.meta.dirname, 'public', file), path.resolve(import.meta.dirname, 'docs', file))
+    },
+  }
+}
+
 export default defineConfig({
   root: 'site',
   base: './',
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), licences()],
   resolve: {
     alias: { '@': path.resolve(import.meta.dirname, './src') },
   },

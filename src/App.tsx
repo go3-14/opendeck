@@ -5,6 +5,7 @@ import { FileInput } from '@/components/viewer/FileInput'
 import { StartScreen } from '@/components/viewer/StartScreen'
 import { useDocument } from '@/hooks/useDocument'
 import { useDragDrop } from '@/hooks/useDragDrop'
+import { useLaunchQueue } from '@/hooks/useLaunchQueue'
 import { useOpenFromUrl } from '@/hooks/useOpenFromUrl'
 import { useRecent } from '@/hooks/useRecent'
 
@@ -24,6 +25,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(() => new URLSearchParams(location.search).has('settings'))
   const fileInput = useRef<HTMLInputElement>(null)
   const dragging = useDragDrop(doc.openFile)
+  useLaunchQueue(doc.openFile)
 
   const chooseFile = () => fileInput.current?.click()
   const openSettings = () => setSettingsOpen(true)
