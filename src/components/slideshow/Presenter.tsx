@@ -15,6 +15,9 @@ import { useSlideRender } from '@/lib/useSlideRender'
 import { cn } from '@/lib/utils'
 import { animationStepCount } from '@/renderer/render-canvas.js'
 
+/** How long after a link is opened a loss of full screen is put down to the new tab. */
+const LINK_GRACE_MS = 1500
+
 interface Props {
   slides: Slide[]
   startIndex: number
@@ -117,10 +120,17 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
     goTo({ index: Math.max(0, Math.min(slides.length - 1, index)), step: 0 })
   }, [slides.length, goTo])
 
+  // When a link was last opened (Date.now()); see the full-screen effect below.
+  const linkOpenedAt = useRef(0)
+
   // Enter full screen, and leave the slideshow when the user leaves full screen (Esc).
+  // The browser also drops full screen when a link opens a new tab in front of this one;
+  // the slideshow then stays, window-sized, and the next click on it returns to full screen.
   useEffect(() => {
     const onFullscreenChange = () => {
-      if (!document.fullscreenElement) exit()
+      if (document.fullscreenElement) return
+      if (document.hidden || Date.now() - linkOpenedAt.current < LINK_GRACE_MS) return
+      exit()
     }
     document.addEventListener('fullscreenchange', onFullscreenChange)
     void document.documentElement.requestFullscreen?.().catch(() => {
@@ -148,9 +158,15 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   )
   useSlideshowWheel(!!(blank || grid || help), next, prev)
 
+  const isLink = (e: MouseEvent) => e.target instanceof Element && !!e.target.closest('a[href]')
+
   const onClick = (e: MouseEvent) => {
     // A click on a link opens it (in a new tab) and stays on this slide.
-    if (e.target instanceof Element && e.target.closest('a[href]')) return
+    if (isLink(e)) {
+      linkOpenedAt.current = Date.now()
+      return
+    }
+    linkOpenedAt.current = 0 // back on the slideshow: leaving full screen now ends it again
     // Full screen needs a user gesture; a slideshow that started on its own gets it from the first click.
     if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => undefined)
     if (blank) setBlank(null)
@@ -163,6 +179,7 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
     <div
       className={cn('fixed inset-0 z-50 flex items-center justify-center bg-black', hideCursor ? 'cursor-none' : pen ? 'cursor-crosshair' : 'cursor-pointer')}
       onClick={onClick}
+      onAuxClick={(e) => { if (isLink(e)) linkOpenedAt.current = Date.now() }}
       onContextMenu={(e) => { e.preventDefault(); prev() }}
       role="presentation"
     >
