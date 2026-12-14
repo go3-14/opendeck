@@ -50,114 +50,163 @@ function formatNumber(n) {
 // ─── Number formats ───────────────────────────────────────────────────────────
 
 const MAX_DECIMALS = 20;
+const MAX_FORMAT = 255; // Excel's own limit for a format code
+const isDigit = (ch) => ch === '0' || ch === '#' || ch === '?';
 
-/** Splits a format code into sections at ';' outside quotes and escapes. */
-function formatSections(code) {
-  const sections = [''];
-  for (let i = 0; i < code.length; i++) {
-    const ch = code[i];
+/**
+ * One section of a format code ("0.0%", "#,##0,\"K\"") compiled in a single pass:
+ * the literal text around the digits, and how to lay the digits out. Returns
+ * { general } for General, { date } for dates and times, { parts: [] } when empty.
+ */
+function compileSection(src) {
+  const parts = []; // strings, plus one null where the digits go
+  let pattern = '';
+  let digitsAt = -1;
+  let percent = 0;
+  let scientific = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    const inPattern = digitsAt >= 0 && digitsAt === parts.length - 1;
     if (ch === '"') {
-      const end = code.indexOf('"', i + 1);
-      const stop = end < 0 ? code.length : end;
-      sections[sections.length - 1] += code.slice(i, stop + 1);
+      const end = src.indexOf('"', i + 1);
+      const stop = end < 0 ? src.length : end;
+      parts.push(src.slice(i + 1, stop));
       i = stop;
-    } else if (ch === '\\') {
-      sections[sections.length - 1] += code.slice(i, i + 2);
+    } else if (ch === '\\') { parts.push(src[i + 1] ?? ''); i++; }
+    else if (ch === '_') { parts.push(' '); i++; }
+    else if (ch === '*') i++;
+    else if (ch === '[') {
+      const end = src.indexOf(']', i);
+      const stop = end < 0 ? src.length : end;
+      const inner = src.slice(i + 1, stop);
+      if (inner.startsWith('$')) parts.push(inner.slice(1).split('-')[0]); // [$€-407]: the symbol
+      i = stop; // colours, conditions and locales are ignored
+    } else if (isDigit(ch) || ch === '.' || ch === ',') {
+      if (digitsAt < 0) { digitsAt = parts.push(null) - 1; pattern = ch; }
+      else if (inPattern) pattern += ch;
+      else if (ch === ',') pattern += ch; // a scaling comma after text: 0" "," still scales
+      else parts.push(ch);
+    } else if ((ch === 'E' || ch === 'e') && digitsAt >= 0 && (src[i + 1] === '+' || src[i + 1] === '-')) {
+      scientific = true;
       i++;
-    } else if (ch === ';') sections.push('');
-    else sections[sections.length - 1] += ch;
+      while (isDigit(src[i + 1] ?? '')) i++;
+    } else if (/[gG]/.test(ch) && /^general/i.test(src.slice(i, i + 7))) return { general: true };
+    else if (/[dmyhs]/i.test(ch)) return { date: true };
+    else if (ch === '%') { percent++; parts.push('%'); }
+    else if (ch === '@') parts.push(null); // the text section: shows the value as General
+    else parts.push(ch);
   }
+  if (digitsAt < 0) return { parts, digitsAt };
+
+  // Commas: between digit placeholders they group thousands; a run right before the
+  // point or at the end of the pattern divides by a thousand each. One pass, no regex.
+  let int = '';
+  let frac = '';
+  let seenDot = false;
+  let thousands = false;
+  let scale = 0;
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === ',') {
+      let j = i;
+      while (pattern[j] === ',') j++;
+      const next = pattern[j];
+      if (next === undefined || next === '.') scale += j - i;
+      else if (!seenDot && int) thousands = true;
+      i = j - 1;
+    } else if (ch === '.') {
+      if (seenDot) continue;
+      seenDot = true;
+    } else if (seenDot) frac += ch;
+    else int += ch;
+  }
+  let minInt = 0;
+  for (const ch of int) if (ch === '0') minInt++;
+  let minDecimals = 0;
+  for (const ch of frac) if (ch === '0') minDecimals++;
+  return {
+    parts, digitsAt, thousands, scientific, hasDot: seenDot,
+    minInt: Math.min(minInt, MAX_FORMAT),
+    decimals: Math.min(frac.length, MAX_DECIMALS),
+    minDecimals: Math.min(minDecimals, MAX_DECIMALS),
+    multiplier: 100 ** Math.min(percent, 4) / 1000 ** Math.min(scale, 4),
+  };
+}
+
+/** Splits a format code into sections at ';' outside quotes and escapes, and compiles each. */
+function compileFormat(code) {
+  const sections = [];
+  let start = 0;
+  for (let i = 0; i <= code.length; i++) {
+    const ch = code[i];
+    if (ch === '"') { const end = code.indexOf('"', i + 1); i = end < 0 ? code.length : end; }
+    else if (ch === '\\') i++;
+    else if (ch === ';' || i >= code.length) { sections.push(compileSection(code.slice(start, i))); start = i + 1; }
+  }
+  // An unterminated quote or a trailing backslash ran past the end.
+  if (start <= code.length) sections.push(compileSection(code.slice(start)));
   return sections;
 }
 
-/** Digits of x (already scaled, not negative) laid out by a pattern such as "#,##0.00". */
-function layoutDigits(x, pattern, scientific) {
-  const dot = pattern.indexOf('.');
-  let int = dot < 0 ? pattern : pattern.slice(0, dot);
-  const frac = dot < 0 ? '' : pattern.slice(dot + 1);
-  const decimals = Math.min(MAX_DECIMALS, (frac.match(/[0#?]/g) || []).length);
-  const minDecimals = Math.min(decimals, (frac.match(/0/g) || []).length);
-  const thousands = /[0#?],+[0#?]/.test(int);
-  int = int.replace(/,/g, '');
-  const minInt = (int.match(/0/g) || []).length;
+// Compiled codes, so a chart with thousands of labels parses its format once.
+const compiled = new Map();
+function getFormat(code) {
+  let f = compiled.get(code);
+  if (!f) {
+    f = compileFormat(code);
+    if (compiled.size >= 64) compiled.delete(compiled.keys().next().value);
+    compiled.set(code, f);
+  }
+  return f;
+}
 
+/** Digits of x (already scaled, not negative) laid out by a compiled section. */
+function layoutDigits(x, f) {
   let exponent = '';
-  if (scientific) {
-    const [m, e] = x.toExponential(decimals).split('e');
+  if (f.scientific) {
+    const [m, e] = x.toExponential(f.decimals).split('e');
     x = Number(m);
     exponent = `E${e[0] === '-' ? '-' : '+'}${e.replace(/^[+-]/, '').padStart(2, '0')}`;
   }
-  let text = x.toFixed(decimals);
+  const text = x.toFixed(f.decimals);
   if (text.includes('e')) return String(x); // 1e21 and above: toFixed gives up too
   let [whole, part = ''] = text.split('.');
-  while (part.length > minDecimals && part.endsWith('0')) part = part.slice(0, -1);
-  if (whole === '0' && minInt === 0) whole = '';
-  whole = whole.padStart(minInt, '0');
-  if (thousands) whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  let keep = part.length;
+  while (keep > f.minDecimals && part[keep - 1] === '0') keep--;
+  part = part.slice(0, keep);
+  if (whole === '0' && f.minInt === 0) whole = '';
+  whole = whole.padStart(f.minInt, '0');
+  if (f.thousands) {
+    let grouped = '';
+    for (let i = 0; i < whole.length; i++) grouped += (i && (whole.length - i) % 3 === 0 ? ',' : '') + whole[i];
+    whole = grouped;
+  }
   return whole + (part ? `.${part}` : '') + exponent;
 }
 
 /**
  * A value as an Excel number format shows it, for the common codes charts use:
  * "0", "0.0", "#,##0.00", "0%", "0.0%", "$#,##0", "0.00E+00", "#,##0,\"K\"",
- * quoted text, [$€-407] currency, and positive;negative;zero sections. Dates and
- * anything unrecognised fall back to General.
+ * quoted text, [$€-407] currency, and positive;negative;zero sections (an empty
+ * section shows nothing). Dates and anything unrecognised fall back to General.
  */
 export function formatValue(n, code) {
   if (typeof n !== 'number' || !Number.isFinite(n)) return String(n ?? '');
-  if (!code || /^general$/i.test(code.trim()) || code.length > 255) return formatNumber(n);
-  const sections = formatSections(code);
-  let section = sections[0];
+  if (!code || code.length > MAX_FORMAT) return formatNumber(n);
+  const sections = getFormat(code);
+  let f = sections[0];
   let sign = n < 0 ? '-' : '';
-  if (n < 0 && sections.length > 1) { section = sections[1]; sign = ''; }
-  else if (n === 0 && sections.length > 2) section = sections[2];
-  if (/general/i.test(section)) return formatNumber(n);
+  if (n < 0 && sections.length > 1) { f = sections[1]; sign = ''; }
+  else if (n === 0 && sections.length > 2) f = sections[2];
+  if (f.general || f.date) return formatNumber(n);
+  const general = formatNumber(n);
+  if (f.digitsAt < 0) return f.parts.map((p) => p ?? general).join('');
 
-  const out = [];
-  let pattern = null;
-  let at = -1; // index of the digits in out
-  let percent = 0;
-  let scientific = false;
-  for (let i = 0; i < section.length; i++) {
-    const ch = section[i];
-    if (ch === '"') {
-      const end = section.indexOf('"', i + 1);
-      const stop = end < 0 ? section.length : end;
-      out.push(section.slice(i + 1, stop));
-      i = stop;
-    } else if (ch === '\\') { out.push(section[i + 1] ?? ''); i++; }
-    else if (ch === '_') { out.push(' '); i++; }
-    else if (ch === '*') i++;
-    else if (ch === '[') {
-      const end = section.indexOf(']', i);
-      const stop = end < 0 ? section.length : end;
-      const inner = section.slice(i + 1, stop);
-      if (inner.startsWith('$')) out.push(inner.slice(1).split('-')[0]); // [$€-407]: the symbol
-      i = stop; // colours, conditions and locales are ignored
-    } else if ('0#?.,'.includes(ch) && (at < 0 || at === out.length - 1)) {
-      if (at < 0) { pattern = ''; at = out.push('') - 1; }
-      pattern += ch;
-    } else if (ch === ',' && at >= 0) {
-      // a scaling comma after text, as in 0" "," : ignored
-    } else if ((ch === 'E' || ch === 'e') && pattern != null && /[+-]/.test(section[i + 1] ?? '')) {
-      scientific = true;
-      i++;
-      while (/[0#?]/.test(section[i + 1] ?? '')) i++;
-    } else if (/[dmyhs]/i.test(ch)) return formatNumber(n); // a date or time
-    else if (ch === '%') { percent++; out.push('%'); }
-    else if (ch === '@') out.push(formatNumber(n));
-    else out.push(ch);
-  }
-  if (pattern == null) return out.join('') || formatNumber(n);
-
-  // Commas right before the point (or the end) divide by a thousand each.
-  const scaleCommas = (/,+(?=\.|$)/.exec(pattern.replace(/\..*$/, '')) || [''])[0].length;
-  let x = Math.abs(n) * 100 ** Math.min(percent, 4) / 1000 ** Math.min(scaleCommas, 4);
-  if (!Number.isFinite(x)) return formatNumber(n);
-  const digits = layoutDigits(x, pattern.replace(/,+(?=\.|$)/, ''), scientific);
-  if (/^[0.,E+-]*$/.test(digits) && !/[1-9]/.test(digits)) sign = ''; // rounds to zero: no "-0"
-  out[at] = digits;
-  return sign + out.join('');
+  const x = Math.abs(n) * f.multiplier;
+  if (!Number.isFinite(x)) return general;
+  const digits = layoutDigits(x, f);
+  if (!/[1-9]/.test(digits)) sign = ''; // rounds to zero: no "-0"
+  return sign + f.parts.map((p, i) => (i === f.digitsAt ? digits : p ?? general)).join('');
 }
 
 const font = (px, bold = false) => `${bold ? '700 ' : ''}${px}px ${FONT}`;
@@ -306,9 +355,9 @@ function drawCartesian(ctx, chart, groups, area, fs) {
   // The axis uses its own number format, or else follows the first series' data;
   // a percent-stacked axis shows shares, so its default is "0%".
   const percentAxis = groups.some((g) => g.grouping === 'percentStacked');
-  const axisCode = chart.valueFormat && !chart.valueFormat.linked
-    ? chart.valueFormat.code
-    : percentAxis ? '0%' : groups.flatMap((g) => g.series).find((s) => s.formatCode)?.formatCode;
+  const ownCode = chart.valueFormat && !chart.valueFormat.linked ? chart.valueFormat.code : null;
+  const axisCode = ownCode
+    ?? (percentAxis ? '0%' : chart.valueFormat?.linked === false ? null : groups.flatMap((g) => g.series).find((s) => s.formatCode)?.formatCode);
   const fmt = (v) => formatValue(v, axisCode);
   /** A data label: the label's own format, or else the series' data format. */
   const labelText = (s, v) => formatValue(v, s.labels?.format && !s.labels.format.linked ? s.labels.format.code : s.formatCode);
@@ -449,7 +498,7 @@ function drawCartesian(ctx, chart, groups, area, fs) {
           const v = s.values[i];
           if (stack) {
             const [bottom, top] = stack[si][i];
-            if (v != null || g.kind === 'area') pts.push([catCenter(i), valueToPx(top), v ?? 0]);
+            if (v != null || g.kind === 'area') pts.push([catCenter(i), valueToPx(top), v]);
             if (g.kind === 'area') floor.push([catCenter(i), valueToPx(bottom)]);
           } else if (v != null) pts.push([catCenter(i), valueToPx(v), v]);
         }
@@ -489,7 +538,7 @@ function drawCartesian(ctx, chart, groups, area, fs) {
           ctx.fillStyle = TEXT;
           ctx.font = font(fs);
           ctx.textAlign = 'center';
-          for (const p of pts) ctx.fillText(labelText(s, p[2]), at(p)[0], at(p)[1] - fs * 0.8);
+          for (const p of pts) if (p[2] != null) ctx.fillText(labelText(s, p[2]), at(p)[0], at(p)[1] - fs * 0.8);
         }
       });
     }

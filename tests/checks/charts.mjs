@@ -10,7 +10,7 @@ const A_NS = 'http://schemas.openxmlformats.org/drawingml/2006/main'
 const strCache = (items) =>
   `<c:strCache><c:ptCount val="${items.length}"/>${items.map((c, i) => `<c:pt idx="${i}"><c:v>${c}</c:v></c:pt>`).join('')}</c:strCache>`
 const numCache = (items, code = 'General') =>
-  `<c:numCache><c:formatCode>${code}</c:formatCode><c:ptCount val="${items.length}"/>${items.map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join('')}</c:numCache>`
+  `<c:numCache><c:formatCode>${code}</c:formatCode><c:ptCount val="${items.length}"/>${items.map((v, i) => (v === '' ? '' : `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`)).join('')}</c:numCache>`
 const ln = (hex) => `<c:spPr><a:ln w="28575"><a:solidFill><a:srgbClr val="${hex}"/></a:solidFill></a:ln></c:spPr>`
 const fill = (hex) => `<c:spPr><a:solidFill><a:srgbClr val="${hex}"/></a:solidFill></c:spPr>`
 const showVal = (numFmt = '') =>
@@ -107,6 +107,23 @@ export default async function charts() {
       hostileFormat: chartXml('barChart', 'clustered', [
         { name: 'A', spPr: fill('FF0000'), values: [0.25, 1000], code: `${'0'.repeat(5000)}%%%%%%%%%%%%`, extra: showVal() },
       ], { valAxFmt: `<c:numFmt formatCode="${'#,'.repeat(5000)}0${'%'.repeat(400)}" sourceLinked="0"/>` }),
+      negativeStack: chartXml('lineChart', 'stacked', [
+        { name: 'A', spPr: ln('FF0000'), values: [2, 2] },
+        { name: 'B', spPr: ln('0000FF'), values: [-1, -1] },
+        { name: 'C', spPr: ln('00FF00'), values: [1, 1] },
+      ]),
+      missingArea: chartXml('areaChart', 'stacked', [
+        { name: 'A', spPr: fill('FF0000'), values: [1, '', 3], extra: showVal() },
+        { name: 'B', spPr: fill('0000FF'), values: [1, 1, 1] },
+      ]),
+      missingLine: chartXml('lineChart', 'stacked', [
+        { name: 'A', spPr: ln('FF0000'), values: [1, '', 3] },
+        { name: 'B', spPr: ln('0000FF'), values: [1, 1, 1] },
+      ]),
+      percentGeneral: chartXml('lineChart', 'percentStacked', [
+        { name: 'A', spPr: ln('FF0000'), values: [1, 3] },
+        { name: 'B', spPr: ln('0000FF'), values: [3, 1] },
+      ], { valAxFmt: '<c:numFmt formatCode="General" sourceLinked="0"/>' }),
     }
     const names = Object.keys(xml)
     const started = Date.now()
@@ -149,6 +166,32 @@ export default async function charts() {
       const b = ys(d.strokes, d.colors[1])
       check('charts: a standard line is not stacked', b.length === 3 && close(b[0], b[2]) && d.texts.includes('3') && !d.texts.includes('4'), `B ${b}; ${d.texts.join(' ')}`)
     }
+    // Negative values in a stack: B (-1) brings the total down, C (+1) back up to A.
+    {
+      const d = drawn.negativeStack
+      const [a, b, c] = d.colors.map((col) => ys(d.strokes, col))
+      check('charts: a negative series in a stack lowers the total', b.length === 2 && b[0] > a[0] && close(c[0], a[0]) && close(c[1], a[1]),
+        `A ${a} B ${b} C ${c}`)
+    }
+    // Missing values in a stack count as 0 but are not labelled.
+    {
+      const d = drawn.missingArea
+      const [a, b] = [ys(d.fills, d.colors[0]), ys(d.fills, d.colors[1])]
+      const [aFloor, bFloor] = [a.slice(3).reverse(), b.slice(3).reverse()]
+      check('charts: a missing value in a stacked area counts as 0', b.length === 6 && close(bFloor[1], aFloor[1]) && b[1] > b[0], `A ${a} B ${b}`)
+      check('charts: a missing value in a stacked area is not labelled', d.texts.filter((t) => t === '0').length === 1 && d.texts.includes('3'),
+        d.texts.join(' '))
+    }
+    {
+      const d = drawn.missingLine
+      const [a, b] = [ys(d.strokes, d.colors[0]), ys(d.strokes, d.colors[1])]
+      check('charts: a missing value in a stacked line is skipped, and the next series counts it as 0',
+        a.length === 2 && b.length === 3 && b[1] > b[0] && b[2] < b[0], `A ${a} B ${b}`)
+    }
+    {
+      const t = drawn.percentGeneral.texts
+      check('charts: a 100% stacked axis with a General format still shows percentages', t.includes('100%') && !t.includes('1'), t.join(' '))
+    }
     // Number formats.
     {
       const t = drawn.percentAxis.texts
@@ -173,19 +216,36 @@ export default async function charts() {
     }
     check('charts: drawing all test charts takes under 5 s', ms < 5000, `${ms} ms`)
 
+    // A 255-character code of commas (ending in a digit, the case a backtracking
+    // comma search takes quadratic time on) on 32,000 data labels: each code is
+    // parsed once, in one pass, so this stays fast.
+    {
+      const values = Array.from({ length: 32000 }, (_, i) => i * 1.5)
+      const flood = chartXml('barChart', 'clustered', [
+        { name: 'A', spPr: fill('FF0000'), values, extra: showVal(`<c:numFmt formatCode="${','.repeat(254)}0" sourceLinked="0"/>`) },
+      ], { valAxFmt: `<c:numFmt formatCode="0${','.repeat(254)}" sourceLinked="0"/>` })
+      const t0 = Date.now()
+      const [d] = await page.evaluate(drawAll, [flood])
+      const took = Date.now() - t0
+      check('charts: 32,000 labels with a 255-character comma format draw in under 2 s', d != null && took < 2000, `${took} ms`)
+    }
+
     // The formatter itself, for the common codes.
     const cases = [
       [0.25, '0%', '25%'], [0.255, '0.0%', '25.5%'], [1234.5, '#,##0.00', '1,234.50'], [1234.5, '"$"#,##0', '$1,235'],
       [-5, '0;(0)', '(5)'], [0, '0;-0;"zero"', 'zero'], [1234567, '#,##0,"K"', '1,235K'], [12345, '0.00E+00', '1.23E+04'],
       [1500, '[$€-407]#,##0', '€1,500'], [1500, '[Red]#,##0', '1,500'], [7, '0" units"', '7 units'], [-0.001, '0.0', '0.0'],
       [2.5, 'General', '2.5'], [2.5, null, '2.5'], [1e30, '0.00', '1e+30'], [3, '0.'.padEnd(300, '0'), '3'],
+      [1234567, '#,##0.0,,"M"', '1.2M'], [1234567, '0.0,"K"', '1234.6K'], [1234567, '0,,', '1'],
+      [0, '0;-0;;@', ''], [-5, '0;;0', ''], [5, '0;;0', '5'], [0, '0;-0;"zero"', 'zero'],
+      [-12, '_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)', ' (12)'], [7, '0" units', '7 units'],
     ]
     const got = await page.evaluate(async (list) => {
       const { formatValue } = await import('/__renderer/render-chart.js')
       return list.map(([v, code]) => formatValue(v, code))
     }, cases)
     const wrong = cases.filter((c, i) => got[i] !== c[2]).map((c) => `${c[1]}: ${got[cases.indexOf(c)]} (want ${c[2]})`)
-    check('charts: number formats ("0%", "#,##0.00", sections, currency, scaling, exponent)', wrong.length === 0, wrong.join('; '))
+    check('charts: number formats ("0%", "#,##0.00", sections and empty sections, currency, scaling before and after the point, exponent)', wrong.length === 0, wrong.join('; '))
     check('charts: no page errors', problems.length === 0, problems.slice(0, 3).join(' | '))
   } finally {
     await page.close()
