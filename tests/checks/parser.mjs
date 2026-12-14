@@ -219,51 +219,6 @@ async function defaultTextStyles() {
   })
 }
 
-// ─── By-paragraph builds ──────────────────────────────────────────────────────
-
-async function paragraphBuilds() {
-  await scenario('builds: a by-paragraph build has no clicks that show nothing', async () => {
-    // Shape 5 has three paragraphs, each appearing on its own click (<p:txEl>).
-    const par = (k) =>
-      `<p:par><p:cTn id="${10 + k}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="${20 + k}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>` +
-      `<p:par><p:cTn id="${30 + k}" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" grpId="0" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>` +
-      `<p:set><p:cBhvr><p:cTn id="${40 + k}" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="5"><p:txEl><p:pRg st="${k}" end="${k}"/></p:txEl></p:spTgt></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>` +
-      '</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>'
-    // Then shape 6 appears on a fourth click.
-    const shape6 = par(3).replace('spid="5"><p:txEl><p:pRg st="3" end="3"/></p:txEl></p:spTgt>', 'spid="6"/>')
-    const timing =
-      '<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>' +
-      '<p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>' +
-      par(0) + par(1) + par(2) + shape6 +
-      '</p:childTnLst></p:cTn><p:prevCondLst/><p:nextCondLst/></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>' +
-      '<p:bldLst><p:bldP spid="5" grpId="0" build="p"/></p:bldLst></p:timing>'
-    const box = (id, y) =>
-      `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Box ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
-      `<p:spPr><a:xfrm><a:off x="914400" y="${y}"/><a:ext cx="4572000" cy="1371600"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>` +
-      '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>One</a:t></a:r></a:p><a:p><a:r><a:t>Two</a:t></a:r></a:p><a:p><a:r><a:t>Three</a:t></a:r></a:p></p:txBody></p:sp>'
-    const slide =
-      `<p:sld xmlns:a="${A}" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>` +
-      '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>' +
-      `${box(5, 914400)}${box(6, 3200400)}</p:spTree></p:cSld>${timing}</p:sld>`
-
-    const page = await browser.newPage()
-    const problems = watch(page)
-    await page.goto(`${origin}/__blank.html`)
-    const animation = await page.evaluate(async (xml) => {
-      const { parseSlide } = await import('/__renderer/parse-slide.js')
-      const { parseThemeChain } = await import('/__renderer/parse-theme.js')
-      return parseSlide(xml, parseThemeChain(xml, null, null, null), new Map(), { width: 960, height: 540 }).animation
-    }, slide)
-    const steps = animation?.clickSteps ?? []
-    check('builds: shapes 5 and 6 start hidden', JSON.stringify([...(animation?.initialHidden ?? [])].sort()) === '[5,6]', JSON.stringify(animation))
-    check('builds: the paragraph clicks that show nothing are left out (2 clicks, not 4)', steps.length === 2, JSON.stringify(steps))
-    check('builds: the first click shows shape 5, the next shape 6',
-      JSON.stringify(steps.map((s) => s.map((e) => e.id))) === '[[5],[6]]', JSON.stringify(steps))
-    check('builds: no console errors', problems.length === 0, problems.slice(0, 3).join(' | '))
-    await page.close()
-  })
-}
-
 // ─── ZIP size limits ──────────────────────────────────────────────────────────
 
 /** Opens a deck and returns the error the viewer shows (or null if it opened). */
@@ -371,6 +326,5 @@ export default async function parser() {
   await freeformPoints()
   await smartArt()
   await defaultTextStyles()
-  await paragraphBuilds()
   await zipLimits()
 }

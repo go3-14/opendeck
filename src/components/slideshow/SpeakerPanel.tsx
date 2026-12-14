@@ -41,7 +41,8 @@ export function SpeakerPanel({ index, count, slide, nextSlide, nextIndex, screen
           ? <NextSlide slide={nextSlide} number={nextIndex + 1} width={Math.max(160, Math.round(screenWidth * 0.34 - 32))} />
           : <p className="text-sm text-white/60">End of slideshow</p>}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto">
+      {/* data-own-wheel: the wheel scrolls the notes rather than changing slide (useSlideshowWheel). */}
+      <div className="min-h-0 flex-1 overflow-auto" data-own-wheel>
         <p className="mb-1 text-xs uppercase tracking-wide text-white/50">Notes</p>
         <p className="whitespace-pre-wrap text-lg leading-snug">{slide.notes || <span className="text-white/40">No notes for this slide.</span>}</p>
       </div>

@@ -51,6 +51,27 @@ export class PdfCancelled extends Error {
 
 const dataUrl = (name: string) => new URL(`./pdfjs/${name}/`, window.location.href).href
 
+let wasmAllowed: boolean | undefined
+/**
+ * True when this page may compile WebAssembly. An extension page whose CSP lacks
+ * 'wasm-unsafe-eval' may not; pdf.js's worker runs under the same policy. pdf.js then
+ * decodes JPEG 2000, JBIG2 and CCITT images with the JavaScript copies of its decoders
+ * (public/pdfjs/wasm/*_nowasm_fallback.js). Telling it up front skips a fetch and a
+ * failed compile per decoder, and the console warnings they cause.
+ */
+function canCompileWasm(): boolean {
+  if (wasmAllowed === undefined) {
+    try {
+      // The smallest valid module: the magic number and version 1.
+      new WebAssembly.Module(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]))
+      wasmAllowed = true
+    } catch {
+      wasmAllowed = false
+    }
+  }
+  return wasmAllowed
+}
+
 async function loadLibrary() {
   const pdfjs = await import('pdfjs-dist')
   if (!pdfjs.GlobalWorkerOptions.workerSrc) {
@@ -130,6 +151,7 @@ export async function loadPdf(
     cMapPacked: true,
     standardFontDataUrl: dataUrl('standard_fonts'),
     wasmUrl: dataUrl('wasm'),
+    useWasm: canCompileWasm(),
     iccUrl: dataUrl('iccs'),
   })
   let cancelled = false

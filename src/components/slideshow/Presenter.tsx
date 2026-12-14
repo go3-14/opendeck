@@ -15,6 +15,9 @@ import { useSlideRender } from '@/lib/useSlideRender'
 import { cn } from '@/lib/utils'
 import { animationStepCount } from '@/renderer/render-canvas.js'
 
+/** How long after a link is opened a loss of full screen is put down to the new tab. */
+const LINK_GRACE_MS = 1500
+
 interface Props {
   slides: Slide[]
   startIndex: number
@@ -48,8 +51,10 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const overlayRef = useRef<HTMLCanvasElement>(null) // snapshot of the outgoing slide
   const pendingTransition = useRef<Slide['transition']>(null)
-  // Words painted on the slide; the links among them are clickable.
-  const [boxes, setBoxes] = useState<TextBox[] | null>(null)
+  // Words painted on the slide; the links among them are clickable. Kept with the slide, build
+  // step and scale they were painted at, so that while the next one is being drawn, the links
+  // of the one before cannot be clicked.
+  const [text, setText] = useState<{ slide: Slide; step: number; scale: number; boxes: TextBox[] | null } | null>(null)
 
   const posRef = useRef(pos)
   posRef.current = pos
@@ -68,12 +73,14 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   const stageW = slide.width * scale
   const stageH = slide.height * scale
 
+  const boxes = text && text.slide === slide && text.step === pos.step && text.scale === scale ? text.boxes : null
+
   useSlideRender(canvasRef, slide, scale, undefined, {
     cache: true,
     step: pos.step,
     // A slideshow shows the slides as authored, whatever the app theme.
     invert: false,
-    onText: setBoxes,
+    onText: (boxes) => setText({ slide, step: pos.step, scale, boxes }),
     onDrawn: () => {
       const t = pendingTransition.current
       pendingTransition.current = null
@@ -117,10 +124,17 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
     goTo({ index: Math.max(0, Math.min(slides.length - 1, index)), step: 0 })
   }, [slides.length, goTo])
 
+  // When a link was last opened (Date.now()); see the full-screen effect below.
+  const linkOpenedAt = useRef(0)
+
   // Enter full screen, and leave the slideshow when the user leaves full screen (Esc).
+  // The browser also drops full screen when a link opens a new tab in front of this one;
+  // the slideshow then stays, window-sized, and the next click on it returns to full screen.
   useEffect(() => {
     const onFullscreenChange = () => {
-      if (!document.fullscreenElement) exit()
+      if (document.fullscreenElement) return
+      if (document.hidden || Date.now() - linkOpenedAt.current < LINK_GRACE_MS) return
+      exit()
     }
     document.addEventListener('fullscreenchange', onFullscreenChange)
     void document.documentElement.requestFullscreen?.().catch(() => {
@@ -148,9 +162,15 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   )
   useSlideshowWheel(!!(blank || grid || help), next, prev)
 
+  const isLink = (e: MouseEvent) => e.target instanceof Element && !!e.target.closest('a[href]')
+
   const onClick = (e: MouseEvent) => {
     // A click on a link opens it (in a new tab) and stays on this slide.
-    if (e.target instanceof Element && e.target.closest('a[href]')) return
+    if (isLink(e)) {
+      linkOpenedAt.current = Date.now()
+      return
+    }
+    linkOpenedAt.current = 0 // back on the slideshow: leaving full screen now ends it again
     // Full screen needs a user gesture; a slideshow that started on its own gets it from the first click.
     if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => undefined)
     if (blank) setBlank(null)
@@ -163,6 +183,7 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
     <div
       className={cn('fixed inset-0 z-50 flex items-center justify-center bg-black', hideCursor ? 'cursor-none' : pen ? 'cursor-crosshair' : 'cursor-pointer')}
       onClick={onClick}
+      onAuxClick={(e) => { if (isLink(e)) linkOpenedAt.current = Date.now() }}
       onContextMenu={(e) => { e.preventDefault(); prev() }}
       role="presentation"
     >
