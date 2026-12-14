@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import type { Highlight } from '@/hooks/useSearch'
 import type { Slide } from '@/lib/pptx'
 import type { TextBox } from '@/lib/textBoxes'
 import { isPdfPage, renderPdfTextLayer } from '@/lib/pdf'
@@ -28,6 +29,119 @@ function toLines(boxes: TextBox[]): Line[] {
     line.words.push(b)
   }
   return [...byLine.values()].sort((p, q) => Math.round(p.top / 4) - Math.round(q.top / 4) || p.left - q.left)
+}
+
+/** A matched stretch of a word's text, from `s` to `e`; `current` marks the current match. */
+interface Range {
+  s: number
+  e: number
+  current: boolean
+}
+
+/** Lower-cases text without changing its length, so offsets in it are offsets in the original. */
+const lower = (text: string) =>
+  Array.from(text, (ch) => {
+    const l = ch.toLowerCase()
+    return l.length === ch.length ? l : ch
+  }).join('')
+
+/**
+ * Finds the query in text made of pieces (words, or pdf.js text runs) and returns, for each
+ * piece, the stretches of it to mark. Matches are counted the way search counts them
+ * (case-insensitive, left to right, not overlapping), and match `current` is the current one.
+ */
+function findRanges(pieces: string[], query: string, current: number): Range[][] {
+  const q = lower(query.trim())
+  const out: Range[][] = pieces.map(() => [])
+  if (!q) return out
+  const starts: number[] = []
+  let text = ''
+  for (const p of pieces) {
+    starts.push(text.length)
+    text += p
+  }
+  const hay = lower(text)
+  let piece = 0
+  for (let at = hay.indexOf(q), n = 0; at >= 0; at = hay.indexOf(q, at + q.length), n++) {
+    const end = at + q.length
+    while (piece + 1 < pieces.length && starts[piece + 1] <= at) piece++
+    for (let i = piece; i < pieces.length && starts[i] < end; i++) {
+      const s = Math.max(0, at - starts[i])
+      const e = Math.min(pieces[i].length, end - starts[i])
+      if (e > s) out[i].push({ s, e, current: n === current })
+    }
+  }
+  return out
+}
+
+/** Text split into plain stretches and marked ones (as React nodes or DOM nodes). */
+function split<T>(text: string, ranges: Range[], plain: (t: string) => T, mark: (t: string, current: boolean) => T): T[] {
+  const out: T[] = []
+  let at = 0
+  for (const r of ranges) {
+    if (r.s > at) out.push(plain(text.slice(at, r.s)))
+    out.push(mark(text.slice(r.s, r.e), r.current))
+    at = r.e
+  }
+  if (at < text.length) out.push(plain(text.slice(at)))
+  return out
+}
+
+const markNode = (t: string, current: boolean, key: number) => (
+  <mark key={key} data-current={current || undefined}>{t}</mark>
+)
+
+/** A word's text, with its matches marked. */
+function wordText(b: TextBox, ranges: Range[] | undefined): ReactNode {
+  const text = b.sp ? `${b.str} ` : b.str
+  if (!ranges?.length) return text
+  let k = 0
+  return split<ReactNode>(text, ranges, (t) => t, (t, current) => markNode(t, current, k++))
+}
+
+/** Scrolls the slide's scroll area (the nearest ancestor that scrolls) so the mark is in view. */
+function reveal(mark: Element | null | undefined) {
+  let area = mark?.parentElement
+  while (area && !/auto|scroll/.test(getComputedStyle(area).overflow)) area = area.parentElement
+  if (!mark || !area) return
+  const r = mark.getBoundingClientRect()
+  const v = area.getBoundingClientRect()
+  const pad = 24
+  if (r.top < v.top) area.scrollTop += r.top - v.top - pad
+  else if (r.bottom > v.bottom) area.scrollTop += r.bottom - v.bottom + pad
+  if (r.left < v.left) area.scrollLeft += r.left - v.left - pad
+  else if (r.right > v.right) area.scrollLeft += r.right - v.right + pad
+}
+
+/**
+ * Marks the query in a pdf.js text layer: the text runs are read in order (a line break
+ * after each line), matched as one text, and the matched stretches wrapped in <mark>.
+ * Earlier marks are removed first. Returns the current match's mark, if any.
+ */
+function markPdfLayer(container: HTMLElement, highlight: Highlight | null): Element | null {
+  for (const old of container.querySelectorAll('mark')) {
+    const parent = old.parentNode!
+    old.replaceWith(...old.childNodes)
+    parent.normalize()
+  }
+  if (!highlight) return null
+  const nodes = [...container.querySelectorAll('span:not(.markedContent), br')]
+  const texts = nodes.map((n) => (n.tagName === 'BR' ? '\n' : n.textContent ?? ''))
+  const ranges = findRanges(texts, highlight.query, highlight.current)
+  let current: Element | null = null
+  nodes.forEach((n, i) => {
+    if (!ranges[i].length || n.tagName === 'BR') return
+    n.replaceChildren(...split<Node>(texts[i], ranges[i], (t) => document.createTextNode(t), (t, cur) => {
+      const m = document.createElement('mark')
+      m.textContent = t
+      if (cur) {
+        m.dataset.current = 'true'
+        current ??= m
+      }
+      return m
+    }))
+  })
+  return current
 }
 
 /** Places one word where it was painted: the baseline start, moved up by about the ascent. */
@@ -66,7 +180,7 @@ function segments(words: TextBox[]): (TextBox | LinkGroup)[] {
  * A link covers its words (all painted with the same transform, being on one line), so it
  * has one focus ring and one click target. The words inside are placed relative to it.
  */
-function LinkWords({ group, focusable }: { group: LinkGroup; focusable: boolean }) {
+function LinkWords({ group, focusable, marks }: { group: LinkGroup; focusable: boolean; marks: Map<TextBox, Range[]> }) {
   const { words } = group
   const [a, bb, c, d, e, f] = words[0].m
   const x0 = words[0].x
@@ -90,7 +204,7 @@ function LinkWords({ group, focusable }: { group: LinkGroup; focusable: boolean 
           key={i}
           style={{ ...wordStyle(b), transform: `translate(${b.x - x0}px,${b.y - b.size * 0.8 - top}px)` }}
         >
-          {b.sp ? `${b.str} ` : b.str}
+          {wordText(b, marks.get(b))}
         </span>
       ))}
     </a>
@@ -105,28 +219,48 @@ function LinkWords({ group, focusable }: { group: LinkGroup; focusable: boolean 
  *
  * `linksOnly` (the slideshow) keeps just the links, which are clickable but not in the
  * tab order; the rest of the layer lets clicks through.
+ *
+ * `highlight` marks the search matches on the slide, the current one more strongly
+ * (and scrolled into view).
  */
 export function SlideTextLayer({
-  slide, zoom, boxes, linksOnly = false,
-}: { slide: Slide; zoom: number; boxes: TextBox[] | null; linksOnly?: boolean }) {
+  slide, zoom, boxes, linksOnly = false, highlight = null,
+}: { slide: Slide; zoom: number; boxes: TextBox[] | null; linksOnly?: boolean; highlight?: Highlight | null }) {
   const size = { width: slide.width * zoom, height: slide.height * zoom }
   const pdfRef = useRef<HTMLDivElement>(null)
+  const layerRef = useRef<HTMLDivElement>(null)
   const pdf = isPdfPage(slide) && !linksOnly
+  // The pdf.js text layer that is complete for this page and scale. Each render fills a
+  // new element of its own: a render that is overtaken (another page, or zoom) cannot be
+  // stopped before it has started, and would otherwise add the old page's words to the
+  // new layer. Nothing is marked until the layer matches the props.
+  const [pdfLayer, setPdfLayer] = useState<{ slide: Slide; zoom: number; el: HTMLElement } | null>(null)
+  const pdfReady = pdf && pdfLayer?.slide === slide && pdfLayer.zoom === zoom ? pdfLayer.el : null
 
   useEffect(() => {
-    const container = pdfRef.current
-    if (!pdf || !container) return
+    const host = pdfRef.current
+    if (!pdf || !host) return
+    const el = document.createElement('div')
+    host.replaceChildren(el)
     let cancel: (() => void) | undefined
     let stale = false
-    void renderPdfTextLayer(slide.page, container, zoom).then((c) => {
+    void renderPdfTextLayer(slide.page, el, zoom).then((c) => {
       if (stale) c()
-      else cancel = c
+      else {
+        cancel = c
+        setPdfLayer({ slide, zoom, el })
+      }
     })
     return () => {
       stale = true
       cancel?.()
+      el.remove()
     }
   }, [pdf, slide, zoom])
+
+  useEffect(() => {
+    if (pdfReady) reveal(markPdfLayer(pdfReady, highlight))
+  }, [pdfReady, highlight])
 
   const lines = useMemo(() => {
     if (pdf || isPdfPage(slide) || !boxes) return []
@@ -134,10 +268,34 @@ export function SlideTextLayer({
     return boxes.length <= MAX_WORDS ? toLines(boxes) : []
   }, [pdf, slide, boxes, linksOnly])
 
+  // The marked stretches of each word, for a slide's own text layer.
+  const marks = useMemo(() => {
+    const map = new Map<TextBox, Range[]>()
+    if (!highlight || linksOnly || !lines.length) return map
+    const words = lines.flatMap((l) => l.words)
+    // Lines are joined with a space, so a phrase wrapped onto the next line still matches.
+    const texts = words.map((b, i) => {
+      const t = b.sp ? `${b.str} ` : b.str
+      const lastOfLine = i + 1 < words.length && words[i + 1].line !== b.line
+      return lastOfLine && !b.sp ? `${t} ` : t
+    })
+    findRanges(texts, highlight.query, highlight.current).forEach((r, i) => {
+      // A space added between lines is not part of the word's own text.
+      const own = r.map((x) => ({ ...x, e: Math.min(x.e, words[i].sp ? words[i].str.length + 1 : words[i].str.length) })).filter((x) => x.e > x.s)
+      if (own.length) map.set(words[i], own)
+    })
+    return map
+  }, [highlight, linksOnly, lines])
+
+  useEffect(() => {
+    if (marks.size) reveal(layerRef.current?.querySelector('mark[data-current]'))
+  }, [marks])
+
   if (pdf) return <div ref={pdfRef} className="absolute left-0 top-0" style={size} data-text-layer="pdf" />
   if (!lines.length) return null
   return (
     <div
+      ref={layerRef}
       className={`slide-text absolute left-0 top-0 overflow-hidden${linksOnly ? ' slide-links' : ''}`}
       style={size}
       data-text-layer={linksOnly ? 'links' : 'slide'}
@@ -146,10 +304,10 @@ export function SlideTextLayer({
         <div key={line.id}>
           {segments(line.words).map((seg, i) =>
             'href' in seg ? (
-              <LinkWords key={i} group={seg} focusable={!linksOnly} />
+              <LinkWords key={i} group={seg} focusable={!linksOnly} marks={marks} />
             ) : (
               <span key={i} style={wordStyle(seg)}>
-                {seg.sp ? `${seg.str} ` : seg.str}
+                {wordText(seg, marks.get(seg))}
               </span>
             ),
           )}

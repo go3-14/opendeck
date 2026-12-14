@@ -105,6 +105,23 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
       />
 
       {search.open && (
+        // Enter, Shift+Enter, Prev and Next move one match at a time (several can be on a
+        // slide), so they are handled here before the search bar steps a whole slide.
+        <div
+          className="contents"
+          onKeyDownCapture={(e) => {
+            if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return
+            e.preventDefault()
+            e.stopPropagation()
+            search.step(e.shiftKey ? -1 : 1)
+          }}
+          onClickCapture={(e) => {
+            const label = (e.target as Element).closest('button')?.textContent
+            if (label !== 'Prev' && label !== 'Next') return
+            e.stopPropagation()
+            search.step(label === 'Prev' ? -1 : 1)
+          }}
+        >
         <SearchBar
           query={search.query}
           onQueryChange={search.setQuery}
@@ -114,6 +131,7 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
           onClose={() => search.setOpen(false)}
           searching={search.searching}
         />
+        </div>
       )}
 
       {doc.error && (
@@ -131,7 +149,7 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
           className="flex min-w-0 flex-1 overflow-auto bg-muted p-6"
         >
           <div className="m-auto">
-            <SlideCanvas slide={slides[index]} zoom={zoom.effectiveZoom} />
+            <SlideCanvas slide={slides[index]} zoom={zoom.effectiveZoom} highlight={search.highlight} />
           </div>
         </main>
       </div>
