@@ -662,6 +662,14 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
 let textSink = null;
 let textLineId = 0;
 
+/** Height (current-transform pixels) a text block needs in a box `w` wide, insets included. */
+function textBlockHeight(ctx, text, w, K) {
+  if (!text?.paragraphs?.length || w <= 0) return 0;
+  const { l, t, r, b } = text.bodyPr;
+  const innerW = Math.max(1, w - (l + r) * K);
+  return layoutText(ctx, text, innerW, K, 1, 0).height + (t + b) * K;
+}
+
 /** Draws a text block inside the box (x, y, w, h) in current-transform pixels. */
 function drawTextBlock(ctx, text, x, y, w, h, K) {
   if (!text?.paragraphs?.length || w <= 0) return;
@@ -826,6 +834,23 @@ function drawTable(ctx, s, K) {
   const colW = colWidths.map((cw) => cw * colScale * K);
   const rowH = rows.map((r) => r.h * K);
   const sum = (arr, from, count) => arr.slice(from, from + count).reduce((a, b) => a + b, 0);
+
+  // Like PowerPoint, a row grows to fit its text (the stored height is a minimum), which
+  // pushes the rows below it down. Cells spanning several rows grow the last row they cover.
+  const spans = [];
+  rows.forEach((row, ri) => {
+    row.cells.forEach((cell, ci) => {
+      if (cell.hMerge || cell.vMerge) return;
+      const need = textBlockHeight(ctx, cell.text, sum(colW, ci, cell.gridSpan), K);
+      const span = Math.max(1, Math.min(cell.rowSpan || 1, rows.length - ri));
+      if (span === 1) rowH[ri] = Math.max(rowH[ri], need);
+      else spans.push({ ri, span, need });
+    });
+  });
+  for (const { ri, span, need } of spans) {
+    const have = sum(rowH, ri, span);
+    if (need > have) rowH[ri + span - 1] += need - have;
+  }
 
   let rowY = s.y * K;
   rows.forEach((row, ri) => {
