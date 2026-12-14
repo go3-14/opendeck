@@ -1,0 +1,301 @@
+// tests/webapp.mjs
+// End-to-end checks of the installable web app (site/app/ -> docs/app/) and of the
+// marketing site around it. Serves docs/ the way GitHub Pages does and drives Chrome.
+//   npm run site:build && npm run test:webapp
+//
+// Checks: the app is installable and declares the file types; once installed, a .pptx
+// handed to it by the operating system renders; after the first visit it works offline and
+// opening a file makes no network request; service worker updates are all or nothing; the
+// marketing site is not taken over by the service worker.
+
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { chromium } from 'playwright-core'
+
+const root = path.resolve(import.meta.dirname, '..')
+const docs = path.join(root, 'docs')
+if (!fs.existsSync(path.join(docs, 'index.html'))) {
+  console.error('docs/ is missing: run "npm run site:build" first.')
+  process.exit(2)
+}
+
+// ─── Fixtures ─────────────────────────────────────────────────────────────────
+
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'opendeck-webapp-'))
+const deck = path.join(work, 'rich.pptx')
+execFileSync(process.execPath, [path.join(root, 'tests', 'make-fixtures.mjs'), deck], { stdio: 'pipe' })
+const pdf = path.join(work, 'test.pdf')
+execFileSync(process.execPath, [path.join(root, 'tests', 'make-pdf.mjs'), pdf], { stdio: 'pipe' })
+
+// ─── Server (like GitHub Pages: folders serve their index.html) ───────────────
+
+const MIME = {
+  '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2', '.wasm': 'application/wasm',
+}
+/** Paths the server was asked for since the last reset. */
+let served = []
+/** Rewrites docs/app/sw.js before sending it, to stage a new version of the app. */
+let swRewrite = null
+/** Paths answered with 404, to stage a broken deployment. */
+let missing = new Set()
+
+const server = http.createServer((req, res) => {
+  let pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname)
+  served.push(pathname)
+  if (pathname.endsWith('/')) pathname += 'index.html'
+  const file = path.join(docs, pathname)
+  if (missing.has(pathname) || !file.startsWith(docs) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    res.writeHead(404).end()
+    return
+  }
+  let body = fs.readFileSync(file)
+  if (pathname === '/app/sw.js' && swRewrite) body = swRewrite(body.toString())
+  res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'max-age=600' })
+  res.end(body)
+})
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+const origin = `http://127.0.0.1:${server.address().port}`
+const appUrl = `${origin}/app/`
+
+// ─── Browser ──────────────────────────────────────────────────────────────────
+
+const executablePath = [
+  process.env.CHROME_PATH,
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/google-chrome',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].filter(Boolean).find((p) => fs.existsSync(p))
+if (!executablePath) {
+  console.error('Chrome not found. Install Google Chrome or set CHROME_PATH.')
+  process.exit(2)
+}
+// A persistent context, so windows the browser opens itself (an installed app) are pages of it.
+const context = await chromium.launchPersistentContext(path.join(work, 'profile'), {
+  executablePath,
+  headless: true,
+  viewport: { width: 1200, height: 800 },
+})
+
+let failures = 0
+const check = (name, ok, detail = '') => {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok || !detail ? '' : `  (${detail})`}`)
+  if (!ok) {
+    failures++
+    if (process.env.GITHUB_ACTIONS) console.log(`::error title=Web app check failed::${name} ${detail}`.replace(/\n/g, ' '))
+  }
+}
+/** Runs one group of checks; an exception fails it instead of stopping the run. */
+async function step(name, fn) {
+  try {
+    await fn()
+  } catch (err) {
+    check(name, false, String(err?.message || err).split('\n')[0])
+  }
+}
+
+const IGNORED = [/getImageData/, /requestFullscreen/, /willReadFrequently/]
+function watch(page) {
+  const problems = []
+  page.on('pageerror', (err) => problems.push(`pageerror: ${err.message}`))
+  page.on('console', (msg) => {
+    if (msg.type() !== 'error' && msg.type() !== 'warning') return
+    if (IGNORED.some((re) => re.test(msg.text()))) return
+    problems.push(`${msg.type()}: ${msg.text()}`)
+  })
+  return problems
+}
+
+/** Requests the page made to anywhere but this server (blob: and data: URLs are local). */
+function watchForeign(page) {
+  const foreign = []
+  page.on('request', (req) => {
+    const url = req.url()
+    if (!url.startsWith(origin) && !/^(blob|data):/.test(url)) foreign.push(url)
+  })
+  return foreign
+}
+
+const cacheNames = (page) => page.evaluate(() => caches.keys())
+const swFile = path.join(docs, 'app', 'sw.js')
+const swSource = () => (fs.existsSync(swFile) ? fs.readFileSync(swFile, 'utf8') : '')
+const swVersion = () => /const VERSION = "([0-9a-f]+)"/.exec(swSource())?.[1]
+
+/** Waits until the slide list shows slide 1 (or an error) and the main canvas is drawn. */
+async function rendered(page) {
+  await page.waitForSelector('[aria-label="Slide 1"], [role=alert]', { timeout: 60000 })
+  if (await page.$('[role=alert]')) throw new Error(await page.textContent('[role=alert]'))
+  await page.waitForFunction(() => {
+    const c = document.querySelector('main canvas')
+    if (!c || c.width === 300) return false
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
+    for (let i = 0; i < d.length; i += 4 * 97) if (d[i + 3] && (d[i] < 240 || d[i + 1] < 240 || d[i + 2] < 240)) return true
+    return false
+  }, null, { timeout: 30000 })
+}
+
+// ─── Marketing site ───────────────────────────────────────────────────────────
+
+await step('marketing site loads', async () => {
+  const page = await context.newPage()
+  const problems = watch(page)
+  const foreign = watchForeign(page)
+  await page.goto(`${origin}/`)
+  await page.waitForSelector('h1')
+  check('marketing site: renders its heading', /PowerPoint and PDF/.test(await page.textContent('h1')))
+  check('marketing site: links to the web app', (await page.$('a[href="./app/"]')) !== null)
+  check('marketing site: no console errors', problems.length === 0, problems.join(' | '))
+  check('marketing site: no requests to other sites', foreign.length === 0, foreign.join(' '))
+  await page.close()
+})
+
+// ─── First visit: install the offline copy ────────────────────────────────────
+
+const page = await context.newPage()
+const problems = watch(page)
+const foreign = watchForeign(page)
+
+await step('web app: first visit', async () => {
+  await page.goto(appUrl)
+  await page.waitForSelector('input[type=file]', { state: 'attached' })
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 30000 })
+  check('web app: service worker controls the page after the first visit', true)
+  const scope = await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.scope)
+  check('web app: service worker scope is the app folder only', scope === appUrl, scope)
+  const caches1 = await cacheNames(page)
+  check('web app: one offline copy, named after the build', caches1.length === 1 && caches1[0] === `opendeck-app-${swVersion()}`, caches1.join(','))
+})
+
+await step('web app: installable', async () => {
+  const cdp = await context.newCDPSession(page)
+  const { installabilityErrors } = await cdp.send('Page.getInstallabilityErrors')
+  check('web app: Chrome reports no installability errors', installabilityErrors.length === 0, JSON.stringify(installabilityErrors))
+  const manifest = await cdp.send('Page.getAppManifest')
+  check('web app: manifest parses without errors', manifest.errors.length === 0, JSON.stringify(manifest.errors))
+  const data = JSON.parse(manifest.data)
+  const accepted = (data.file_handlers ?? []).flatMap((h) => Object.values(h.accept).flat())
+  check('web app: manifest handles .pptx, .ppsx and .pdf', ['.pptx', '.ppsx', '.pdf'].every((e) => accepted.includes(e)), accepted.join(' '))
+  await cdp.detach()
+})
+
+// ─── Offline: opening files makes no network request ──────────────────────────
+
+await step('web app: offline', async () => {
+  served = []
+  await context.setOffline(true)
+  await page.reload()
+  await page.waitForSelector('input[type=file]', { state: 'attached' })
+  check('web app: loads offline', true)
+
+  await page.setInputFiles('input[type=file]', deck)
+  await rendered(page)
+  await page.waitForSelector('[aria-label="Slide 8"]')
+  check('web app: a .pptx renders offline', true)
+
+  await page.setInputFiles('input[type=file]', pdf)
+  await page.waitForSelector('[aria-label="Slide 2"]', { timeout: 60000 })
+  await page.waitForFunction(() => !document.querySelector('[aria-label="Slide 3"]'))
+  await rendered(page)
+  check('web app: a PDF renders offline', true)
+
+  check('web app: opening files made no network request', served.length === 0, served.join(' '))
+  check('web app: no requests to other sites', foreign.length === 0, foreign.join(' '))
+  await context.setOffline(false)
+})
+
+check('web app: no console errors', problems.length === 0, problems.join(' | '))
+
+// ─── Updates: all or nothing, and only once no window runs the old version ────
+
+const oldVersion = swVersion()
+const oldCache = `opendeck-app-${oldVersion}`
+const appFiles = JSON.parse(/const FILES = (\[.*\])/.exec(swSource())?.[1] ?? '[]')
+
+await step('web app: a broken deployment is not installed', async () => {
+  swRewrite = (sw) => sw.replace(oldVersion, 'broken')
+  const script = appFiles.find((f) => f.startsWith('./assets/') && f.endsWith('.js'))
+  if (!oldVersion || !script) throw new Error('docs/app/sw.js is missing or lists no scripts')
+  missing = new Set([`/app/${script.slice(2)}`])
+  const state = await page.evaluate(async () => {
+    const reg = await navigator.serviceWorker.getRegistration()
+    await reg.update().catch(() => {})
+    const worker = reg.installing
+    if (worker) await new Promise((resolve) => worker.addEventListener('statechange', () => worker.state === 'redundant' && resolve()))
+    return { waiting: !!reg.waiting, caches: await caches.keys() }
+  })
+  check('web app: a failed update leaves no waiting version', !state.waiting)
+  check('web app: a failed update keeps only the working copy', state.caches.join() === oldCache, state.caches.join())
+  missing = new Set()
+})
+
+await step('web app: an update waits for the old windows to close', async () => {
+  swRewrite = (sw) => sw.replace(oldVersion, 'next')
+  const state = await page.evaluate(async () => {
+    const reg = await navigator.serviceWorker.getRegistration()
+    await reg.update()
+    const worker = reg.installing
+    if (worker) await new Promise((resolve) => worker.addEventListener('statechange', () => worker.state === 'installed' && resolve()))
+    return { waiting: !!reg.waiting, caches: await caches.keys() }
+  })
+  check('web app: the new version waits while a window runs the old one', state.waiting)
+  check('web app: both copies exist while the old version runs', state.caches.includes(oldCache) && state.caches.includes('opendeck-app-next'), state.caches.join())
+
+  await page.close()
+  const next = await context.newPage()
+  await next.goto(appUrl)
+  await next.waitForFunction(async () => {
+    const keys = await caches.keys()
+    return keys.length === 1 && keys[0] === 'opendeck-app-next'
+  }, null, { timeout: 15000 })
+  check('web app: after the old windows close, the new version takes over and the old copy is removed', true)
+  await next.close()
+  swRewrite = null
+})
+
+// ─── Installed app: a file from the file manager opens ────────────────────────
+
+await step('installed app: opens a .pptx', async () => {
+  // Chrome's DevTools protocol can install a web app and hand it files, as the file
+  // manager does after the user picks "Open with Opendeck".
+  const tab = await context.newPage()
+  await tab.goto(appUrl)
+  await tab.evaluate(() => navigator.serviceWorker.ready)
+  const tabCdp = await context.newCDPSession(tab)
+  const { appId } = await tabCdp.send('Page.getAppId')
+  check('installed app: the app id is the app folder', appId === appUrl, appId)
+  await tabCdp.send('PWA.install', { manifestId: appId })
+  await tabCdp.detach()
+  await tab.close()
+
+  const browserCdp = await context.browser().newBrowserCDPSession()
+  const { fileHandlers } = await browserCdp.send('PWA.getOsAppState', { manifestId: appId })
+  const accepted = (fileHandlers ?? []).flatMap((h) => h.accepts.flatMap((a) => a.fileExtensions))
+  check('installed app: registered for .pptx, .ppsx and .pdf', ['.pptx', '.ppsx', '.pdf'].every((e) => accepted.includes(e)), accepted.join(' '))
+
+  served = []
+  await context.setOffline(true)
+  const opened = context.waitForEvent('page', { timeout: 30000 })
+  await browserCdp.send('PWA.launchFilesInApp', { manifestId: appId, files: [deck] })
+  const app = await opened
+  const appProblems = watch(app)
+  const appForeign = watchForeign(app)
+  await rendered(app)
+  await app.waitForSelector('[aria-label="Slide 8"]')
+  check('installed app: a .pptx handed to the app renders (offline)', true)
+  check('installed app: opening the file made no network request', served.length === 0 && appForeign.length === 0, [...served, ...appForeign].join(' '))
+  check('installed app: no console errors', appProblems.length === 0, appProblems.join(' | '))
+  await context.setOffline(false)
+  await browserCdp.detach()
+})
+
+await context.close()
+server.close()
+fs.rmSync(work, { recursive: true, force: true })
+console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed')
+process.exit(failures ? 1 : 0)

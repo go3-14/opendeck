@@ -1,0 +1,4 @@
+/* The viewer's own styles. The build's root is site/app/, so point Tailwind at src/. */
+@import "../../src/index.css";
+
+@source "../../src";

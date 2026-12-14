@@ -39,7 +39,7 @@ const releases = [
 ]
 
 const features = [
-  ['Several ways to open files', 'Toolbar icon, drag and drop, recent files, or links you right-click. Optionally, downloads open straight in the viewer.'],
+  ['Several ways to open files', 'Toolbar icon, drag and drop, recent files, or links you right-click. Optionally, downloads open straight in the viewer. Install the web app to open files from your file manager.'],
   ['Dark mode', 'Auto, light or dark, with slide colours inverted and pictures left alone. Slides fit your window, or zoom in.'],
   ['Draws what is in the file', 'Master and layout styles, shapes, pictures, tables, charts and SmartArt. Content it cannot draw is clearly marked.'],
   ['Presenter tools', 'Laser pointer, pen, slide grid, black and white screens, jump to any slide, and mouse-wheel paging.'],
@@ -60,7 +60,7 @@ const faq = [
   ['A slide looks different from PowerPoint.', 'Opendeck draws slides itself from the file, so very unusual effects can differ. Open an issue with a small example and what you expected. Content it cannot draw is marked on the slide instead of silently dropped.'],
   ['Why did downloads not open in the viewer?', "That feature is optional. Open the extension's Settings and turn on Open downloads and links here. Your browser then asks for access to websites, which is only used to read the file you just downloaded."],
   ['Does it edit presentations?', 'No. Opendeck is a viewer: open, search, present, copy, print and export. Your files are never changed.'],
-  ['Can I double-click a file to open it in Opendeck?', 'Windows opens a double-clicked file in the app it has chosen, and an extension cannot change that. Use the toolbar button, drag the file onto the viewer or a browser tab, or for PDFs choose Open with, Edge or Chrome. For files opened in the browser, also turn on Allow access to file URLs for Opendeck on the extensions page of your browser; browsers keep that switch separate and extensions cannot turn it on for you.'],
+  ['Can I double-click a file to open it in Opendeck?', 'Yes, with the web app. Open it from this site in Chrome or Edge and choose Install in the address bar. The installed app works offline and can open .pptx, .ppsx and .pdf files from your file manager: choose Open with, Opendeck, or make it the default app for that type. Like the extension, it reads files on your device and never uploads them. An extension cannot register for double-clicks itself; with the extension, use the toolbar button, drag the file onto the viewer or a browser tab, or for PDFs choose Open with, Edge or Chrome, and turn on Allow access to file URLs for Opendeck on the extensions page of your browser.'],
   ['Can it open PDFs?', 'Yes. PDFs open in the same viewer, with search, slideshow, printing and dark mode. With "Open downloads and links here" on, links to .pdf files open in Opendeck instead of the browser\'s PDF viewer; turn it off to get that viewer back.'],
   ['Is it really free?', 'Yes. It is open source under the MIT licence, with no ads, no accounts and no paid tier.'],
 ]
@@ -68,11 +68,14 @@ const faq = [
 const privacy = [
   'Presentations are read and drawn on your device. No uploads, no analytics, no tracking.',
   'Access to websites is optional and off until you turn it on in Settings. It is used only to fetch the file you just downloaded or right-clicked, and you can remove it at any time.',
-  'Recent files are kept in your browser only, and Settings can clear them.',
+  'Recent files are kept in your browser only, and Settings can clear them. The web app keeps its own list, apart from the extension.',
+  'The web app runs the same viewer from this site. After the first visit it works offline, and opening a file makes no network request at all.',
   'This site loads no third-party scripts, fonts or trackers.',
 ]
 
 const FIREFOX_URL = 'https://addons.mozilla.org/en-US/firefox/addon/opendeck/'
+/** The installable web app (site/app/, built to docs/app/). */
+const APP_URL = './app/'
 
 function ComingSoon({ name }: { name: string }) {
   return (
@@ -147,6 +150,11 @@ function Hero() {
           <Download /> Download from GitHub
         </Button>
       </div>
+      <p className={cn(enter, 'mt-4 text-sm delay-200')}>
+        No extension?{' '}
+        <a className="underline underline-offset-4 hover:text-foreground" href={APP_URL}>Open the web app</a>
+        , and install it in Chrome or Edge to open files from your file manager.
+      </p>
       <p className={cn(enter, 'mt-4 text-sm text-muted-foreground delay-300')}>Works in Chrome, Edge, Firefox and Zen. MIT licence.</p>
       <p className={cn(enter, 'mt-2 text-sm delay-300')}>
         <a className="underline underline-offset-4 hover:text-foreground" href={`${REPO}/releases/latest`}>
