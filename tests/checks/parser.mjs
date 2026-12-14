@@ -186,6 +186,37 @@ async function defaultTextStyles() {
     check('default text: the title placeholder keeps titleStyle', (await countColour(page, [36, 20, 924, 100], [255, 0, 255], 40)) === 0)
     await page.close()
   })
+
+  // A defPPr is a source's default for every level, below level-specific properties:
+  // a layout's defPPr with buNone keeps the master bodyStyle's lvl1 bullet, while its
+  // algn (which no lvl1pPr sets) still applies.
+  await scenario('default text: a higher defPPr does not override a lower lvl1pPr', async () => {
+    const zip = await JSZip.loadAsync(fs.readFileSync(fixture))
+    const text = (p) => zip.file(p).async('string')
+    const layout = await text('ppt/slideLayouts/slideLayout1.xml')
+    const at = layout.indexOf('name="Content"')
+    const lst = layout.indexOf('<a:lstStyle/>', at)
+    if (at < 0 || lst < 0) throw new Error('layout 1 has no Content placeholder with an empty lstStyle')
+    const edited = `${layout.slice(0, lst)}<a:lstStyle><a:defPPr algn="ctr"><a:buNone/></a:defPPr></a:lstStyle>${layout.slice(lst + '<a:lstStyle/>'.length)}`
+    const parts = {
+      slide: await text('ppt/slides/slide1.xml'), layout: edited,
+      master: await text('ppt/slideMasters/slideMaster1.xml'), theme: await text('ppt/theme/theme1.xml'),
+    }
+    const page = await browser.newPage()
+    await page.goto(`${origin}/__blank.html`)
+    const para = await page.evaluate(async ({ slide, layout, master, theme }) => {
+      const { parseSlide } = await import('/__renderer/parse-slide.js')
+      const { parseThemeChain } = await import('/__renderer/parse-theme.js')
+      const model = parseSlide(slide, parseThemeChain(slide, layout, master, theme), new Map(), { width: 960, height: 540 }, new Map(), {
+        layoutXml: layout, masterXml: master, slideNumber: 1,
+      })
+      const p = model.shapes.flatMap((s) => s.text?.paragraphs ?? []).find((q) => q.runs[0]?.text.startsWith('First bullet'))
+      return p ? { bullet: p.bullet?.kind ?? null, align: p.align } : null
+    }, parts)
+    check('default text: the master\'s lvl1 bullet survives a layout defPPr with buNone', para?.bullet === 'char', JSON.stringify(para))
+    check('default text: the layout defPPr still sets what no level sets (algn)', para?.align === 'ctr', JSON.stringify(para))
+    await page.close()
+  })
 }
 
 // ─── By-paragraph builds ──────────────────────────────────────────────────────

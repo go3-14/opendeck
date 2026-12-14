@@ -351,12 +351,19 @@ function mergeProps(base, over) {
   return { ...base, ...over, rPr: { ...base.rPr, ...over.rPr } };
 }
 
-/** Merged properties for one list level across all style sources (low → high). */
+/**
+ * Merged properties for one list level across all style sources (low → high).
+ * A source's defPPr (its default for every level) is only a fallback: every
+ * source's level-specific properties win over every defPPr, so a layout's defPPr
+ * does not undo, say, the bullets of the master's lvl1pPr.
+ */
 function levelProps(sources, level, pc) {
   let props = {};
   for (const src of sources) {
-    const def = child(src, 'defPPr'); // the source's default for every level
+    const def = child(src, 'defPPr');
     if (def) props = mergeProps(props, readPProps(def, pc));
+  }
+  for (const src of sources) {
     const lvl = child(src, `lvl${level + 1}pPr`);
     if (lvl) props = mergeProps(props, readPProps(lvl, pc));
   }
