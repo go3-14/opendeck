@@ -28,8 +28,9 @@ function listFiles(dir: string, prefix = ''): string[] {
 
 /**
  * After the bundle is written: copies the data files pdf.js loads at run time (as
- * scripts/copy-pdfjs-assets.mjs does for the extension), then writes sw.js with the
- * list of every file to keep offline and a version that changes whenever any of them does.
+ * scripts/copy-pdfjs-assets.mjs does for the extension) and the third-party licence
+ * notices, then writes sw.js with every file to keep offline and its SHA-256, and a
+ * version that changes whenever any of them does.
  */
 function offline(): Plugin {
   return {
@@ -41,16 +42,17 @@ function offline(): Plugin {
         fs.cpSync(path.join(pdfjs, dir), path.join(outDir, 'pdfjs', dir), { recursive: true })
       }
 
+      fs.copyFileSync(path.join(root, 'public', 'THIRD_PARTY_LICENSES.txt'), path.join(outDir, 'THIRD_PARTY_LICENSES.txt'))
+
       const files = listFiles(outDir).filter((f) => f !== 'sw.js' && !/(^|\/)LICENSE[^/]*$/.test(f)).sort()
-      const hash = createHash('sha256')
-      for (const file of files) hash.update(file).update('\0').update(fs.readFileSync(path.join(outDir, file)))
-      const version = hash.digest('hex').slice(0, 16)
-      const urls = files.map((f) => (f === 'index.html' ? './' : `./${f}`))
+      const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
+      const entries = files.map((f) => [f === 'index.html' ? './' : `./${f}`, sha256(fs.readFileSync(path.join(outDir, f)))])
+      const version = sha256(JSON.stringify(entries)).slice(0, 16)
 
       const template = fs.readFileSync(path.join(root, 'site', 'app', 'sw.js'), 'utf8')
-      const sw = template.replace("'__VERSION__'", JSON.stringify(version)).replace('__FILES__', JSON.stringify(urls))
+      const sw = template.replace("'__VERSION__'", JSON.stringify(version)).replace('__FILES__', JSON.stringify(entries))
       fs.writeFileSync(path.join(outDir, 'sw.js'), sw)
-      console.log(`sw.js: ${urls.length} files, version ${version}`)
+      console.log(`sw.js: ${entries.length} files, version ${version}`)
     },
   }
 }

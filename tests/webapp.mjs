@@ -35,7 +35,7 @@ execFileSync(process.execPath, [path.join(root, 'tests', 'make-pdf.mjs'), pdf], 
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
   '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml',
-  '.woff2': 'font/woff2', '.wasm': 'application/wasm',
+  '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.txt': 'text/plain',
 }
 /** Paths the server was asked for since the last reset. */
 let served = []
@@ -43,6 +43,8 @@ let served = []
 let swRewrite = null
 /** Paths answered with 404, to stage a broken deployment. */
 let missing = new Set()
+/** Bodies sent instead of a file's own, by path, to stage files left over from an older deployment. */
+let stale = new Map()
 
 const server = http.createServer((req, res) => {
   let pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname)
@@ -50,11 +52,12 @@ const server = http.createServer((req, res) => {
   if (pathname.endsWith('/')) pathname += 'index.html'
   const file = path.join(docs, pathname)
   if (missing.has(pathname) || !file.startsWith(docs) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-    res.writeHead(404).end()
+    res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found')
     return
   }
   let body = fs.readFileSync(file)
   if (pathname === '/app/sw.js' && swRewrite) body = swRewrite(body.toString())
+  if (stale.has(pathname)) body = stale.get(pathname)
   res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'max-age=600' })
   res.end(body)
 })
@@ -125,6 +128,10 @@ const cacheNames = (page) => page.evaluate(() => caches.keys())
 const swFile = path.join(docs, 'app', 'sw.js')
 const swSource = () => (fs.existsSync(swFile) ? fs.readFileSync(swFile, 'utf8') : '')
 const swVersion = () => /const VERSION = "([0-9a-f]+)"/.exec(swSource())?.[1]
+const oldVersion = swVersion()
+const oldCache = `opendeck-app-${oldVersion}`
+/** [url, sha256] of every file the service worker keeps. */
+const appFiles = JSON.parse(/const FILES = (\[.*\])/.exec(swSource())?.[1] ?? '[]').map((e) => (Array.isArray(e) ? e : [e, '']))
 
 /** Waits until the slide list shows slide 1 (or an error) and the main canvas is drawn. */
 async function rendered(page) {
@@ -211,27 +218,61 @@ await step('web app: offline', async () => {
 
 check('web app: no console errors', problems.length === 0, problems.join(' | '))
 
+await step('web app: other addresses are not answered with the app', async () => {
+  const other = await context.newPage()
+  const response = await other.goto(`${appUrl}missing-page`)
+  check('web app: an unknown address under /app/ is a 404, not the app', response?.status() === 404, String(response?.status()))
+  await other.close()
+})
+
+await step('licence notices are published', async () => {
+  for (const url of [`${origin}/THIRD_PARTY_LICENSES.txt`, `${appUrl}THIRD_PARTY_LICENSES.txt`]) {
+    const res = await fetch(url)
+    const text = res.ok ? await res.text() : ''
+    const absent = ['pdfjs-dist', 'jszip', 'react ', 'react-dom', '@base-ui/react', '@fontsource-variable/geist'].filter((n) => !text.includes(n))
+    check(`licences: ${new URL(url).pathname} lists pdf.js, JSZip, React, Base UI and Geist`, res.ok && absent.length === 0, `${res.status} missing ${absent.join(' ')}`)
+  }
+  const precached = appFiles.some(([f]) => f === './THIRD_PARTY_LICENSES.txt')
+  check('licences: the web app keeps them offline', precached)
+})
+
 // ─── Updates: all or nothing, and only once no window runs the old version ────
 
-const oldVersion = swVersion()
-const oldCache = `opendeck-app-${oldVersion}`
-const appFiles = JSON.parse(/const FILES = (\[.*\])/.exec(swSource())?.[1] ?? '[]')
 
-await step('web app: a broken deployment is not installed', async () => {
-  swRewrite = (sw) => sw.replace(oldVersion, 'broken')
-  const script = appFiles.find((f) => f.startsWith('./assets/') && f.endsWith('.js'))
-  if (!oldVersion || !script) throw new Error('docs/app/sw.js is missing or lists no scripts')
-  missing = new Set([`/app/${script.slice(2)}`])
-  const state = await page.evaluate(async () => {
-    const reg = await navigator.serviceWorker.getRegistration()
-    await reg.update().catch(() => {})
-    const worker = reg.installing
-    if (worker) await new Promise((resolve) => worker.addEventListener('statechange', () => worker.state === 'redundant' && resolve()))
-    return { waiting: !!reg.waiting, caches: await caches.keys() }
+/** Offers the app a new version staged by setup(); it must not be installed. */
+async function failedUpdate(name, setup) {
+  await step(`web app: ${name}`, async () => {
+    if (!oldVersion) throw new Error('docs/app/sw.js is missing')
+    swRewrite = (sw) => sw.replace(oldVersion, 'broken')
+    setup()
+    const state = await page.evaluate(async () => {
+      const reg = await navigator.serviceWorker.getRegistration()
+      await reg.update().catch(() => {})
+      const worker = reg.installing
+      // Settles as redundant (rejected) or installed (accepted, which is the failure here).
+      if (worker && !['redundant', 'installed'].includes(worker.state)) {
+        await new Promise((resolve) => worker.addEventListener('statechange', () => ['redundant', 'installed'].includes(worker.state) && resolve()))
+      }
+      return { waiting: !!reg.waiting, caches: await caches.keys() }
+    })
+    check(`web app: ${name}: no waiting version`, !state.waiting)
+    check(`web app: ${name}: only the working copy is kept`, state.caches.join() === oldCache, state.caches.join())
+    missing = new Set()
+    stale = new Map()
+    swRewrite = null
   })
-  check('web app: a failed update leaves no waiting version', !state.waiting)
-  check('web app: a failed update keeps only the working copy', state.caches.join() === oldCache, state.caches.join())
-  missing = new Set()
+}
+
+await failedUpdate('a deployment with a missing file is not installed', () => {
+  const script = appFiles.find(([f]) => f.startsWith('./assets/') && f.endsWith('.js'))?.[0]
+  if (!script) throw new Error('docs/app/sw.js lists no scripts')
+  missing = new Set([`/app/${script.slice(2)}`])
+})
+
+// GitHub Pages can serve the new worker while index.html is still the previous one.
+await failedUpdate('a new worker with a stale index.html is not installed', () => {
+  const html = fs.readFileSync(path.join(docs, 'app', 'index.html'), 'utf8')
+  stale = new Map([['/app/index.html', html.replace(/assets\/index-[\w-]+\.js/, 'assets/index-previous.js')]])
 })
 
 await step('web app: an update waits for the old windows to close', async () => {

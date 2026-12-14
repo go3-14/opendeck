@@ -371,6 +371,7 @@ export function Site() {
             <a className="hover:text-foreground" href={REPO}>Source on GitHub</a>
             <a className="hover:text-foreground" href={`${REPO}/blob/master/PRIVACY.md`}>Privacy policy</a>
             <a className="hover:text-foreground" href={`${REPO}/blob/master/LICENSE`}>MIT licence</a>
+            <a className="hover:text-foreground" href="./THIRD_PARTY_LICENSES.txt">Third-party licences</a>
             <a className="hover:text-foreground" href={`${REPO}/releases`}>Releases</a>
           </div>
           <Separator />
