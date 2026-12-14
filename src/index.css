@@ -179,6 +179,33 @@
   cursor: text;
   user-select: text;
 }
+/* Hyperlinks in that text: a box over the linked words (the canvas draws their colour and underline). */
+.slide-text a {
+  display: block;
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  color: transparent;
+  text-decoration: none;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.slide-text a span {
+  cursor: pointer;
+}
+.slide-text a:focus-visible {
+  /* The selection blue: visible on most slide backgrounds, light or dark. */
+  outline: 2px solid rgb(59, 130, 246);
+  outline-offset: 2px;
+}
+/* The slideshow keeps only the links: clicks elsewhere reach the slide. */
+.slide-links {
+  pointer-events: none;
+}
+.slide-links a {
+  pointer-events: auto;
+}
 .slide-text ::selection,
 .textLayer ::selection {
   background: rgba(59, 130, 246, 0.4);
