@@ -36,10 +36,12 @@ The automated test cannot cover browser features that only exist in an installed
 - [ ] Toolbar icon opens the viewer; choosing a file, dragging a file and the recent-files list all open it.
 - [ ] Installing shows no warning about reading or changing data on websites (the redirect permission is `declarativeNetRequestWithHostAccess`).
 - [ ] Without website access: downloading a `.pptx` saves normally and shows the "one more step" notification once; clicking it opens Settings. Wait a minute (the service worker stops when idle), download another: no second notification.
-- [ ] Settings → **Turn on** shows Chrome's permission prompt; afterwards a downloaded `.pptx` opens in the viewer **and** completes in the downloads list.
+- [ ] Settings → checking **Open downloaded presentations and PDFs** shows Chrome's permission prompt; afterwards a downloaded `.pptx` opens in the viewer **and** completes in the downloads list.
+- [ ] **Open PDF links in Opendeck** is off until checked, including after updating from the previous version; while off, a `.pdf` link opens in the browser's viewer.
 - [ ] A download link that serves a web page instead of the file (for example a sign-in page at a `.pdf` address) completes as a normal download and opens no viewer tab.
-- [ ] Right-click a `.pptx` link: **Open in Opendeck** opens it. With access off it opens Settings instead.
-- [ ] Settings → **Turn off** removes the access again.
+- [ ] Right-click a `.pptx` link with access off: **Open in Opendeck** shows the permission prompt for that site; allowing it opens the file, refusing does nothing.
+- [ ] In `chrome://extensions` → Details, set site access to one site: that site's files still open here, others are left to the browser, and Settings says only some sites are allowed.
+- [ ] Unchecking both options removes the access again.
 - [ ] A broken or blocked download (for example a link that needs a login you do not have) leaves the normal download in place and shows the notification.
 - [ ] **Private window:** `chrome://extensions` → Details shows no "Allow in Incognito" switch. In a private window, downloading a `.pptx` or opening a `.pdf` address is handled by the browser alone: no viewer tab, no notification.
 - [ ] Optional: with "Allow access to file URLs" enabled, opening a local `.pptx` works and normally leaves no copy in the Downloads folder (a copy that finished before the cancel stays).
