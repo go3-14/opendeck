@@ -36,7 +36,7 @@ Search, slideshow with animations, dark mode, printing. Your files never leave y
 2. In `chrome://extensions` or `edge://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder.
 3. Click the Opendeck toolbar icon and open a presentation (or drop one on the page).
 
-Firefox and Zen, building from source and the optional "open downloads here" setting are covered in [Install](#install).
+Firefox and Zen, building from source and the optional settings for downloads and PDF links are covered in [Install](#install).
 
 ## Contents
 
@@ -59,7 +59,7 @@ Firefox and Zen, building from source and the optional "open downloads here" set
 - Toolbar icon, file picker, or drop a file anywhere on the page.
 - Downloads of presentation files also open in the viewer. The browser's own download is left to finish, so you keep the file whatever happens in the viewer. A file that turns out not to be a presentation or PDF (a sign-in page at a `.pdf` address, say) is left to the browser.
 - Right-click a presentation or PDF link and choose **Open in Opendeck**.
-- **PDFs:** with *Open downloads and links here* on, PDF downloads and links to `.pdf` files open in Opendeck instead of the browser's own PDF viewer (turn the setting off to get that viewer back). PDFs get the same slide list, zoom, search, slideshow, printing and dark mode. Page rendering uses [pdf.js](https://github.com/mozilla/pdf.js), loaded only when you open a PDF.
+- **PDFs:** with *Open downloaded presentations and PDFs* on, PDF downloads also open in Opendeck. With *Open PDF links in Opendeck* on (off by default), links to `.pdf` files open there instead of in the browser's own PDF viewer. A web page whose address ends in `.pdf` shows an error with a button that opens the page itself. PDFs get the same slide list, zoom, search, slideshow, printing and dark mode. Page rendering uses [pdf.js](https://github.com/mozilla/pdf.js), loaded only when you open a PDF.
 - Recent files (the last five) on the start screen and in the **More** menu. Each one can be removed on its own, and reopening it returns to the slide you last viewed. Reloading the tab reopens a file that was saved to Recents.
 - `.ppsx` shows open straight into the slideshow.
 - On a computer without the extension, or to open files from the file manager, use the installable [web app](#web-app).
@@ -122,7 +122,7 @@ Then in `chrome://extensions`:
 2. Click **Load unpacked** and select the **`dist/`** folder (not the project root).
 3. After every rebuild, click the extension's reload button and open a new viewer tab.
 
-On first install, the Settings page opens. To have downloads and right-clicked links open in the viewer, turn on **Open downloads and links here**. This grants optional access to websites, which you can remove again at any time. Everything else works without it. The extension does not run in private windows. To open files from your computer directly (double-click or `file://` links), also enable **Allow access to file URLs** for the extension on `chrome://extensions`.
+On first install, the Settings page opens. To have downloads open in the viewer, turn on **Open downloaded presentations and PDFs**; to replace the browser's PDF viewer for links, turn on **Open PDF links in Opendeck**. Either grants optional access to websites, which you can limit or remove at any time. Right-clicking a link asks for that site only. Everything else works without it. The extension does not run in private windows. To open files from your computer directly (double-click or `file://` links), also enable **Allow access to file URLs** for the extension on `chrome://extensions`.
 
 ## Using it
 
@@ -132,7 +132,7 @@ Windows hands a double-clicked file to the app it has chosen (PowerPoint, your P
 
 - the [web app](#web-app) (below), installed in Chrome or Edge: it registers for `.pptx`, `.ppsx`, `.pdf` and the other supported types, so **Open with** in the file manager (or making it the default app) opens a double-clicked file in Opendeck;
 - the toolbar button, then **Choose file**, or drag the file onto the Opendeck tab;
-- drag the file onto any browser tab, or open its `file:///…` address: a `.pptx` is caught as a download (once the viewer has read it, the browser's copy into your Downloads folder is cancelled; a copy that already finished, or a file that could not be opened, stays there) and a `.pdf` is redirected, both when *Open downloads and links here* is on and "Allow access to file URLs" is on for the extension;
+- drag the file onto any browser tab, or open its `file:///…` address: a `.pptx` is caught as a download (once the viewer has read it, the browser's copy into your Downloads folder is cancelled; a copy that already finished, or a file that could not be opened, stays there) and a `.pdf` is redirected, when the matching option is on in Settings and "Allow access to file URLs" is on for the extension;
 - for PDFs: right-click the file, **Open with**, Edge or Chrome (or make the browser your PDF app), and a double-click opens it in Opendeck.
 
 ### Web app
@@ -216,7 +216,7 @@ sequenceDiagram
   participant V as Viewer tab
   B->>SW: downloads.onCreated (and onChanged when the name arrives late)
   SW->>SW: Is it a presentation? (extension, MIME type or URL path)
-  SW->>SW: Website access granted? If not, leave the download alone and notify once
+  SW->>SW: Turned on, and this site allowed? If not, leave the download alone
   SW->>B: fetch(url) with the user's cookies
   SW->>SW: Bytes start like a PDF or ZIP? If not, stop here
   SW->>DB: store bytes under a random key
@@ -229,10 +229,11 @@ sequenceDiagram
 - **Downloads are never lost:** the browser's download of a web address is never cancelled or erased; the viewer opens a copy. Only the download of a `file://` address, which copies a file already on the computer, is cancelled once the bytes are stored, and its entry removed only if the cancel took effect. Bytes that do not start with the PDF or ZIP signature are not stored and open no viewer.
 - **Names:** the viewer gets the name from `Content-Disposition` when the server sends one, then the browser's chosen name, then the URL, so a `.ppsx` found by its MIME type alone still opens as a slideshow.
 - **Handoff:** only an opaque random key travels in the URL. Records that were never read are swept each time the worker starts, once they are an hour old.
-- **Worker restarts:** the browser stops the idle worker, so the downloads still waiting for a name and the "notified once" flag are kept in `storage.session`.
-- **PDF redirect:** `declarativeNetRequestWithHostAccess` rules redirect GET page loads of `http(s)` `.pdf` addresses, and `file://` ones, to `viewer.html?mode=url`. Forms posted to a `.pdf` address are not redirected.
+- **Worker restarts:** the browser stops the idle worker, so the downloads still waiting for a name and the "notified once" flag are kept in `storage.session`. The two settings are in `storage.local`.
+- **PDF redirect:** `declarativeNetRequestWithHostAccess` rules, present only while *Open PDF links* is on and access exists, redirect GET page loads of `http(s)` `.pdf` addresses, and `file://` ones, to `viewer.html?mode=url`. If the bytes are not a PDF, the viewer offers the original page, with a session rule that lets that tab load it. Forms posted to a `.pdf` address are not redirected.
 - **Right-click menu:** `contextMenus` adds *Open in Opendeck* for links ending in a presentation extension.
-- **Permissions:** website access is an *optional* host permission. Without it the worker does nothing to downloads; links open the Settings page instead.
+- **Permissions:** website access is an *optional* host permission, and may cover some sites only; each download is checked against the sites allowed. The right-click item asks for the link's site within the click.
+- **Firefox containers:** an extension's fetch sends the default cookies, not the container's, so a container download is not fetched again, and a right-clicked link is fetched without cookies.
 
 ### Viewer app (`src/`)
 
@@ -395,10 +396,10 @@ Text metrics depend on the fonts installed on your computer, so line breaks can 
 | --- | --- |
 | `downloads` | Notice a presentation download and open a copy in the viewer. The download itself finishes as usual. |
 | `contextMenus` | The *Open in Opendeck* item on links. |
-| `declarativeNetRequestWithHostAccess` | Redirect rules, active only while website access is on, that send page loads of `.pdf` addresses to the viewer. No install warning. |
+| `declarativeNetRequestWithHostAccess` | Redirect rules, active only while *Open PDF links* is on and access exists, that send page loads of `.pdf` addresses to the viewer. No install warning. |
 | `notifications` | Report a file that could not be opened, or how to enable opening downloads. |
-| `storage` | Session-only memory for the service worker (downloads waiting for a name, the one-time notice). |
-| Website access (optional) | Fetch the file you downloaded, right-clicked or opened as a `.pdf` address, with that site's cookies. Requested from Settings, never at install. |
+| `storage` | Session-only memory for the service worker (downloads waiting for a name, the one-time notice), and the two settings. |
+| Website access (optional) | Fetch the file you downloaded, right-clicked or opened as a `.pdf` address, with that site's cookies. Requested from Settings or the right-click item, never at install. |
 
 Presentations are never sent anywhere, and the extension does not run in private windows. Recent files (up to five, 60 MB each) stay in this browser's local database until newer files replace them or you clear them in Settings. Full details: [PRIVACY.md](PRIVACY.md).
 
@@ -436,7 +437,7 @@ The checks are grouped by area in `tests/checks/`, one file each: the renderer a
 
 `npm run test:webapp` serves the built site (`npm run site:build` first) and checks the web app in Chrome: it is installable and declares its file types, it works offline after the first visit, opening a `.pptx` or PDF makes no network request, a broken or new deployment never replaces the working copy while it runs, and an installed app renders a `.pptx` handed to it as the file manager would (through Chrome's DevTools protocol). It also checks that the marketing pages load without the service worker.
 
-`npm run test:extension` loads the built extension in Edge (or Chromium) and checks the service worker: the PDF link redirect (GET only), PDF, `.pptx` and `.ppsx` downloads (the download completes and a copy opens in one new viewer tab, a `.ppsx` straight into the slideshow; a web page at a `.pdf` address opens nothing), late file names, `Content-Disposition` names, local files, the handoff sweep and state across a worker restart, and, in a second profile without website access, the one-time notice. Downloads go to a temporary folder. Without `CHROME_PATH` it looks for Edge or Chromium and is skipped (exit 0) where none is found or the one found cannot load unpacked extensions. With `CHROME_PATH` set, the test fails (exit 1) when that browser is missing or cannot load the extension, for example branded Google Chrome 137 or later. CI runs it in the Chromium build that matches `playwright-core` (`npx playwright-core install chromium`). The rest of the extension-only behaviour (the link menu, the permission prompt, private windows) is checked by hand in the built extension; see the checklist in [store/RELEASING.md](store/RELEASING.md).
+`npm run test:extension` loads the built extension in Edge (or Chromium) and checks the service worker: the PDF link redirect (GET only), PDF, `.pptx` and `.ppsx` downloads (the download completes and a copy opens in one new viewer tab, a `.ppsx` straight into the slideshow; a web page at a `.pdf` address opens nothing), late file names, `Content-Disposition` names, local files, the two settings, access to some sites only, the link menu's permission request, the handoff sweep and state across a worker restart, and, in a second profile without website access, the one-time notice. Downloads go to a temporary folder. Without `CHROME_PATH` it looks for Edge or Chromium and is skipped (exit 0) where none is found or the one found cannot load unpacked extensions. With `CHROME_PATH` set, the test fails (exit 1) when that browser is missing or cannot load the extension, for example branded Google Chrome 137 or later. CI runs it in the Chromium build that matches `playwright-core` (`npx playwright-core install chromium`). The rest of the extension-only behaviour (the link menu, the permission prompt, private windows) is checked by hand in the built extension; see the checklist in [store/RELEASING.md](store/RELEASING.md).
 
 ### Visual regression
 

@@ -1,8 +1,8 @@
 // Loads the built extension in a real browser and checks the service worker: a .pdf URL (with a
 // query string) is redirected to the viewer, which draws both pages, and PDF and PowerPoint
 // downloads open a copy in one new viewer tab (a .ppsx straight into the slideshow) while the
-// browser's own download completes. Also: late file names, the handoff sweep, state across a
-// worker restart, and the one-time notice without website access.
+// browser's own download completes. Also: the two settings, partial site access, the link menu's
+// permission request, late file names, the handoff sweep, state across a worker restart, and the one-time notice without website access.
 // Host access is forced on in a copy of the manifest, because the optional permission needs a click.
 // Needs a browser that still allows --load-extension (Microsoft Edge, or Chromium via CHROME_PATH);
 // branded Chrome 137+ does not. Without CHROME_PATH the test is skipped when no such browser is
@@ -41,6 +41,14 @@ const mf = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'), 'utf8'))
 mf.host_permissions = ['<all_urls>'] // stand-in for the user granting the optional permission
 delete mf.optional_host_permissions
 fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(mf))
+// Keeps the onInstalled listeners, so the test can run them as an update would.
+const mainSw = path.join(ext, 'background.js')
+fs.writeFileSync(mainSw, fs.readFileSync(mainSw, 'utf8').replace("'use strict';", `'use strict';
+self.__installed = []
+{
+  const add = chrome.runtime.onInstalled.addListener.bind(chrome.runtime.onInstalled)
+  chrome.runtime.onInstalled.addListener = (fn) => { self.__installed.push(fn); add(fn) }
+}`))
 
 const pdf = path.join(tmp, 'test.pdf')
 execFileSync(process.execPath, [path.join(root, 'tests', 'make-pdf.mjs'), pdf])
@@ -73,7 +81,7 @@ const server = http.createServer((req, res) => {
     // A download link: no .pdf in the address, sent as an attachment.
     res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="report.pdf"' })
     res.end(fs.readFileSync(pdf))
-  } else if (req.url.startsWith('/page/report.pdf')) {
+  } else if (req.url.startsWith('/page/')) {
     // A web page at a .pdf address (a login or error page, say): not a document.
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end('<!doctype html><title>Sign in</title><p>Please sign in')
@@ -253,7 +261,30 @@ async function launch(extDir, name) {
     const opened = await tab.evaluate(() => performance.getEntriesByType('navigation')[0]?.name ?? '').catch(() => '')
     return { tab, opened, count: newViewers(before).length }
   }
-  return { ctx, sw, api, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff, downloadsFor, finishedDownload, newViewers, newViewerTab }
+  // The settings page, and the checkbox of one of its two options once it can be used.
+  async function openSettings() {
+    const page = await ctx.newPage()
+    await page.goto(`chrome-extension://${extId}/viewer.html?mode=manual&settings=1`)
+    const option = async (name) => {
+      const box = page.getByRole('checkbox', { name })
+      await box.waitFor()
+      for (let i = 0; i < 40 && (await box.isDisabled()); i++) await sleep(100)
+      return box
+    }
+    return { page, downloads: () => option(/^Open downloaded presentations/), pdfLinks: () => option(/^Open PDF links/) }
+  }
+  const redirectRules = () => api(() => chrome.declarativeNetRequest.getDynamicRules())
+  // Waits until there are this many redirect rules; returns how many there are.
+  async function ruleCount(expected) {
+    let count = -1
+    for (let i = 0; i < 40; i++) {
+      count = (await redirectRules()).length
+      if (count === expected) break
+      await sleep(100)
+    }
+    return count
+  }
+  return { ctx, sw, api, openSettings, redirectRules, ruleCount, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff, downloadsFor, finishedDownload, newViewers, newViewerTab }
 }
 
 const main = await launch(ext, 'profile')
@@ -267,7 +298,7 @@ if (!main) {
   console.log('SKIP  this browser did not load the extension: ' + browserPath)
   process.exit(0)
 }
-const { ctx, sw, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff, downloadsFor, finishedDownload, newViewers, newViewerTab } = main
+const { ctx, sw, api, openSettings, redirectRules, ruleCount, startDownload, stopWorker, wakeWorker, handoffKeys, putHandoff, downloadsFor, finishedDownload, newViewers, newViewerTab } = main
 /** True if the tab was opened by the service worker with a stored download. */
 const fromHandoff = (v) => !!v && /[?&]mode=intercepted&handoff=[^&]+/.test(v.opened)
 const describe = (v) => (v ? `opened ${v.opened}, now ${v.tab.url()}, ${v.count} new viewer tab(s)` : 'no viewer tab')
@@ -275,7 +306,29 @@ const describe = (v) => (v ? `opened ${v.opened}, now ${v.tab.url()}, ${v.count}
 const opensOnce = async (v, selector = SLIDE) => fromHandoff(v) && v.count === 1 && (await v.tab.locator(selector).count()) > 0
 {
   await new Promise((r) => setTimeout(r, 1500))
-  const rules = await sw.evaluate(() => chrome.declarativeNetRequest.getDynamicRules())
+  const pdfUrl = 'http://127.0.0.1:' + port + '/files/test.pdf?x=1&y=2'
+  check('PDF links are not taken over until chosen', (await redirectRules()).length === 0)
+  const untouched = await ctx.newPage()
+  await untouched.goto(pdfUrl).catch(() => undefined)
+  await sleep(1000)
+  check('a .pdf link stays in the browser by default', !untouched.url().includes('viewer.html'), untouched.url())
+
+  // Updating from the version with one switch: access that was granted keeps downloads on.
+  // This profile is a new install, so its stored choice is cleared to look like an old one.
+  await api(() => chrome.storage.local.remove('openDownloads'))
+  await sw.evaluate(() => self.__installed.forEach((fn) => fn({ reason: 'update' })))
+  await sleep(1000)
+  // Any website can send a tab to the viewer's address: with the option off, nothing is fetched.
+  const direct = await ctx.newPage()
+  await direct.goto(sw.url().replace('background.js', 'viewer.html?mode=url&src=') + pdfUrl)
+  await direct.getByText('is off in Settings').waitFor({ timeout: 10000 }).catch(() => undefined)
+  check('the viewer does not fetch a linked PDF while the option is off', (await direct.getByText('is off in Settings').count()) === 1 && (await direct.locator(SLIDE).count()) === 0)
+  const settings = await openSettings()
+  check('an update keeps downloads opening for whoever had access', await (await settings.downloads()).isChecked())
+  check('an update leaves PDF links off', !(await (await settings.pdfLinks()).isChecked()) && (await ruleCount(0)) === 0)
+  await (await settings.pdfLinks()).check()
+  await ruleCount(2)
+  const rules = await redirectRules()
   check('the PDF redirect rules are installed when website access exists', rules.length === 2, JSON.stringify(rules.map((r) => r.condition.regexFilter)))
   check('the redirect for web addresses applies to GET requests only', rules.some((r) => /https/.test(r.condition.regexFilter) && JSON.stringify(r.condition.requestMethods) === '["get"]'))
   // Private windows are left to the browser: the extension does not run there.
@@ -283,11 +336,25 @@ const opensOnce = async (v, selector = SLIDE) => fromHandoff(v) && v.count === 1
   // This permission works only where website access was granted, so it adds no warning at install.
   check('the redirect permission is declarativeNetRequestWithHostAccess', mf.permissions.includes('declarativeNetRequestWithHostAccess') && !mf.permissions.includes('declarativeNetRequest'), mf.permissions.join(', '))
   const page = await ctx.newPage()
-  await page.goto('http://127.0.0.1:' + port + '/files/test.pdf?x=1&y=2').catch(() => undefined)
+  await page.goto(pdfUrl).catch(() => undefined)
   await page.waitForSelector('aside button[aria-label^=Slide]', { timeout: 15000 }).catch(() => undefined)
   check('opening a .pdf URL redirects to the viewer', page.url().startsWith('chrome-extension://') && page.url().includes('mode=url'), page.url())
   check('the query string of the link is kept', page.url().includes('?x=1&y=2'), page.url())
   check('the viewer draws the PDF pages', (await page.locator('aside button[aria-label^=Slide]').count()) === 2)
+
+  // A web page at a .pdf address: the viewer says so and offers the page itself.
+  const webPage = await ctx.newPage()
+  await webPage.goto('http://127.0.0.1:' + port + '/page/terms.pdf?v=2').catch(() => undefined)
+  const openOriginal = webPage.getByRole('button', { name: 'Open the original page' })
+  await openOriginal.waitFor({ timeout: 15000 }).catch(() => undefined)
+  check('a web page at a .pdf address gets an error offering the page', webPage.url().includes('mode=url') && (await openOriginal.count()) === 1, webPage.url())
+  if (await openOriginal.count()) {
+    await openOriginal.click()
+    await webPage.waitForURL((u) => u.protocol === 'http:', { timeout: 15000 }).catch(() => undefined)
+    await webPage.waitForLoadState().catch(() => undefined)
+    await sleep(1000)
+  }
+  check('the original page then opens without being redirected', webPage.url().startsWith('http://') && (await webPage.getByText('Please sign in').count()) === 1, webPage.url())
 
   // Only plain page loads are redirected: a form sent with POST to a .pdf address stays on the site.
   const form = await ctx.newPage()
@@ -412,8 +479,63 @@ const opensOnce = async (v, selector = SLIDE) => fromHandoff(v) && v.count === 1
   check('the worker stopped and restarted for the sweep check', stopped && restarted)
   check('a stale handoff is swept when the worker starts', !keys.includes('test-stale'), JSON.stringify(keys))
   check('a recent handoff is kept by the sweep', keys.includes('test-fresh'), JSON.stringify(keys))
+
+  // Each option can be turned off on its own.
+  const again = await openSettings()
+  // A settings page follows changes made in another, so it cannot write old values back.
+  const other = await openSettings()
+  await (await other.pdfLinks()).uncheck()
+  await sleep(500)
+  check('an open settings page follows a change made in another', !(await (await again.pdfLinks()).isChecked()))
+  await (await other.pdfLinks()).check()
+  await ruleCount(2)
+  await sleep(500)
+  await (await again.pdfLinks()).uncheck()
+  check('turning the PDF link option off removes the redirect', (await ruleCount(0)) === 0)
+  check('turning PDF links off leaves downloads on', await (await again.downloads()).isChecked())
+  await (await again.downloads()).uncheck()
+  await sleep(500)
+  const quietUrl = 'http://127.0.0.1:' + port + '/dl?id=11'
+  const beforeQuiet = new Set(ctx.pages())
+  await startDownload(quietUrl)
+  await finishedDownload(quietUrl)
+  await sleep(2000)
+  check('with downloads turned off, a download opens no viewer tab', newViewers(beforeQuiet).length === 0)
 }
 await ctx.close()
+
+// Access to one site only (the browser lets the user limit it): that site's files open here.
+const partExt = path.join(tmp, 'ext-some-sites')
+fs.cpSync(path.join(root, 'dist'), partExt, { recursive: true })
+fs.writeFileSync(path.join(partExt, 'manifest.json'), JSON.stringify({ ...mf, host_permissions: ['http://127.0.0.1/*'] }))
+const part = await launch(partExt, 'some-sites')
+if (!part) check('the extension starts with access to one site', false)
+else {
+  const settings = await part.openSettings()
+  check('the settings say when only some sites are allowed', (await settings.page.getByText('some sites only').count()) === 1)
+  await (await settings.downloads()).check()
+  await (await settings.pdfLinks()).check()
+  check('the PDF rules are installed with access to some sites', (await part.ruleCount(2)) === 2)
+  const allowed = await part.ctx.newPage()
+  await allowed.goto('http://127.0.0.1:' + port + '/files/test.pdf').catch(() => undefined)
+  await allowed.waitForSelector(SLIDE, { timeout: 15000 }).catch(() => undefined)
+  check('a .pdf link on an allowed site opens in the viewer', (await allowed.locator(SLIDE).count()) === 2, allowed.url())
+  const other = await part.ctx.newPage()
+  await other.goto('http://localhost:' + port + '/files/test.pdf').catch(() => undefined)
+  await sleep(1000)
+  check('a .pdf link on another site stays in the browser', !other.url().includes('viewer.html'), other.url())
+  const before = new Set(part.ctx.pages())
+  await part.startDownload('http://127.0.0.1:' + port + '/dl?id=31')
+  const viewer = await part.newViewerTab(before)
+  check('a download from an allowed site opens in the viewer', !!viewer && (await viewer.tab.locator(SLIDE).count()) === 2, describe(viewer))
+  const otherUrl = 'http://localhost:' + port + '/dl?id=32'
+  const beforeOther = new Set(part.ctx.pages())
+  await part.startDownload(otherUrl)
+  const done = await part.finishedDownload(otherUrl)
+  await sleep(2000)
+  check('a download from another site is left to the browser', !!done && part.newViewers(beforeOther).length === 0)
+  await part.ctx.close()
+}
 
 // Without website access (the manifest as shipped, nothing granted): a presentation download
 // shows the "one more step" notice once per browser session, even after the worker restarts.
@@ -422,6 +544,13 @@ const plainExt = path.join(tmp, 'ext-no-access')
 fs.cpSync(path.join(root, 'dist'), plainExt, { recursive: true })
 const plainSw = path.join(plainExt, 'background.js')
 fs.writeFileSync(plainSw, fs.readFileSync(plainSw, 'utf8').replace("'use strict';", `'use strict';
+// The link menu cannot be clicked from a test: keep its listener, and note what it asks for.
+self.__asked = []
+chrome.permissions.request = (wanted) => { self.__asked.push(...wanted.origins); return Promise.resolve(false) }
+{
+  const add = chrome.contextMenus.onClicked.addListener.bind(chrome.contextMenus.onClicked)
+  chrome.contextMenus.onClicked.addListener = (fn) => { self.__menu = fn; add(fn) }
+}
 chrome.notifications.create = (id, options) => new Promise((resolve) => {
   const open = indexedDB.open('opendeck_test', 1)
   open.onupgradeneeded = () => open.result.createObjectStore('notifications', { autoIncrement: true })
@@ -456,6 +585,20 @@ else {
   await sleep(2000)
   check('the worker stopped between the two downloads', stopped)
   check('the notice is not repeated after the worker restarts', (await countNotices()) === 1, JSON.stringify(await notices()))
+  // A new install has nothing to migrate, however access is given before the next update.
+  const fresh = await plain.api(() => chrome.storage.local.get('openDownloads'))
+  check('a new install stores that downloads are not chosen yet', fresh.openDownloads === null, JSON.stringify(fresh))
+  await plain.api(() => chrome.storage.local.set({ openPdfLinks: true }))
+  await sleep(1000)
+  check('without website access there is no PDF redirect, even when chosen', (await plain.ruleCount(0)) === 0)
+  // A permission prompt appears only if it is asked for before the click handler first waits.
+  const worker = plain.ctx.serviceWorkers().at(-1)
+  const asked = await worker.evaluate(() => {
+    self.__asked.length = 0
+    self.__menu({ menuItemId: 'open-in-viewer', linkUrl: 'https://example.com:8443/a/deck.pptx' }, {})
+    return [...self.__asked]
+  })
+  check('the link menu asks for the site within the click', JSON.stringify(asked) === '["https://example.com/*"]', JSON.stringify(asked))
   await plain.ctx.close()
 }
 

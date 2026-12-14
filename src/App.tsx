@@ -19,7 +19,7 @@ import { useRecent } from '@/hooks/useRecent'
 export default function App() {
   const recent = useRecent()
   const doc = useDocument(recent.refresh)
-  useOpenFromUrl(doc)
+  const { failedLink } = useOpenFromUrl(doc)
 
   const [showThumbs, setShowThumbs] = useState(true)
   // ?settings=1 is used by the first-run page and the "allow downloads" notification
@@ -44,6 +44,7 @@ export default function App() {
         status={doc.status}
         message={doc.message}
         error={doc.error}
+        originalPage={failedLink && failedLink.error === doc.error ? failedLink.url : null}
         onDismissError={() => doc.setError(null)}
         dragging={dragging}
         recent={recent}

@@ -71,10 +71,10 @@ PowerPoint is a trademark of Microsoft Corporation. Opendeck is an independent p
 | --- | --- |
 | `downloads` | Detects when a PowerPoint or PDF file starts downloading so a copy can be opened in the viewer. The browser's download is left to finish, so the user always keeps the file. Only when the file is opened from the user's own computer is the duplicate copy into the Downloads folder cancelled. |
 | `contextMenus` | Adds the single "Open in Opendeck" item when the user right-clicks a link to a presentation or PDF file. |
-| `declarativeNetRequestWithHostAccess` | A redirect rule, active only while the user has turned on "Open downloads and links here": a page load (GET) of a .pdf address opens in the extension's viewer instead of the browser's PDF viewer. The rule only rewrites the address of the page being opened; it does not read or change any page content, it applies only to sites the user granted access to, and it is removed when the user turns the setting off. |
+| `declarativeNetRequestWithHostAccess` | A redirect rule, active only while the user has turned on "Open PDF links in Opendeck" (off by default): a page load (GET) of a .pdf address opens in the extension's viewer instead of the browser's PDF viewer. The rule only rewrites the address of the page being opened; it does not read or change any page content, it applies only to sites the user granted access to, and it is removed when the user turns the option off or takes the access away. |
 | `notifications` | Tells the user when a file could not be opened, and (once per browser session) how to turn on opening downloads. |
-| `storage` | Uses `storage.session` (memory only, cleared when the browser closes) to remember downloads that are still waiting for their file name and whether the notice above was shown, because the browser stops the idle service worker. |
-| Host access (`optional_host_permissions`, `<all_urls>`) | Optional, never requested at install. When the user turns on "Open downloads and links here" in Settings, the extension fetches the specific presentation or PDF file the user just downloaded, right-clicked or opened as a .pdf address, so it can be shown. The request carries the site's cookies, as the browser's own request does, so files that need a sign-in open too. The address can be on any website, which is why all sites are requested. It is not used to read or modify web pages, and it can be turned off at any time. |
+| `storage` | Keeps the user's two settings in `storage.local`, and uses `storage.session` (memory only, cleared when the browser closes) to remember downloads that are still waiting for their file name and whether the notice above was shown, because the browser stops the idle service worker. |
+| Host access (`optional_host_permissions`, `<all_urls>`) | Optional, never requested at install. When the user turns on one of the two options in Settings ("Open downloaded presentations and PDFs", "Open PDF links in Opendeck") or chooses "Open in Opendeck" on a link (which asks for that site only), the extension fetches the specific presentation or PDF file the user just downloaded, right-clicked or opened as a .pdf address, so it can be shown. The request carries the site's cookies, as the browser's own request does, so files that need a sign-in open too. The address can be on any website, which is why all sites are requested. It is not used to read or modify web pages, and it can be turned off at any time. |
 
 **Remote code:** No. All code ships in the package.
 
@@ -85,11 +85,11 @@ PowerPoint is a trademark of Microsoft Corporation. Opendeck is an independent p
 ```text
 No account or login is needed.
 
-1. Install and open the extension: a Settings page opens on first install. (Optional features need the "Turn on" button there; everything else works without it.)
+1. Install and open the extension: a Settings page opens on first install. (Optional features need the two checkboxes there; everything else works without them.)
 2. Click the toolbar icon, choose "Choose file", and select store/sample/Quarterly Business Review.pptx from the source repository (https://github.com/go3-14/opendeck/tree/master/store/sample), or any .pptx file.
 3. Use the slide list, Search (Ctrl+F, try "growth"), and the More menu (copy, print, export).
 4. Click Present (or press F5) for the slideshow; press S for the speaker view, ? for all shortcuts, Esc to leave.
-5. Optional feature: in Settings press "Turn on", then click a link to any .pptx file on the web; it downloads as usual and also opens in the viewer. A link to a .pdf file opens in the viewer instead of the browser's PDF viewer. Right-clicking such a link also offers "Open in Opendeck".
+5. Optional features: in Settings check "Open downloaded presentations and PDFs", then click a link to any .pptx file on the web; it downloads as usual and also opens in the viewer. Check "Open PDF links in Opendeck", and a link to a .pdf file opens in the viewer instead of the browser's PDF viewer. Right-clicking such a link also offers "Open in Opendeck".
 
 The extension sends no data anywhere. Only after the user grants the optional access does it fetch files: a presentation or PDF the user downloads, right-clicks or opens as a .pdf address. It does not run in private windows.
 ```
