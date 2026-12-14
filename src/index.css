@@ -244,6 +244,26 @@
   background: rgba(59, 130, 246, 0.4);
 }
 
+/*
+ * Search matches. The fill is see-through so the slide's text stays readable under it;
+ * the edge gives the contrast (at least 3:1 against both white and black slides, so
+ * light and dark mode). The current match is orange with a thicker edge. Inline blocks
+ * one line high, so the edge is not cut off by the word box around it.
+ */
+.slide-text mark,
+.textLayer mark {
+  display: inline-block;
+  color: transparent;
+  background: rgba(250, 204, 21, 0.4);
+  box-shadow: inset 0 0 0 1px #a16207;
+  border-radius: 2px;
+}
+.slide-text mark[data-current],
+.textLayer mark[data-current] {
+  background: rgba(249, 115, 22, 0.5);
+  box-shadow: inset 0 0 0 2px #ea580c;
+}
+
 /* The text layer of a PDF page (pdf.js fills it; these are the rules it relies on). */
 .textLayer {
   position: absolute;

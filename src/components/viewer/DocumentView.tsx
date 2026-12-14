@@ -112,6 +112,7 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
           cursor={search.cursor}
           onCursor={search.goToHit}
           onClose={() => search.setOpen(false)}
+          onStep={search.step}
           searching={search.searching}
         />
       )}
@@ -131,7 +132,7 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
           className="flex min-w-0 flex-1 overflow-auto bg-muted p-6"
         >
           <div className="m-auto">
-            <SlideCanvas slide={slides[index]} zoom={zoom.effectiveZoom} />
+            <SlideCanvas slide={slides[index]} zoom={zoom.effectiveZoom} highlight={search.highlight} onMarks={search.onMarks} />
           </div>
         </main>
       </div>
