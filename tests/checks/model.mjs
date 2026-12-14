@@ -61,14 +61,34 @@ export default async function model() {
     check('model: no console errors', problems.length === 0, problems.slice(0, 3).join(' | '))
     await page.close()
 
-    // Nothing uses the flag yet: the viewer still lists every slide.
+    // The viewer still lists every slide, and the hidden one says so.
     const file = path.join(work, 'hidden-slide.pptx')
     fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }))
     const viewer = await browser.newPage({ viewport: { width: 1400, height: 900 } })
     await openDeck(viewer, file)
     await viewer.waitForSelector('[aria-label="Slide 8"]')
     check('model: a deck with a hidden slide still lists all 8 slides', (await viewer.locator('aside button[aria-label^="Slide"]').count()) === 8)
+    check('model: the viewer reports slide 2 as hidden', (await viewer.locator('aside button[aria-label="Slide 2 (hidden)"]').count()) === 1)
     await viewer.close()
+
+    // A hidden slide that cannot be parsed becomes a placeholder, and stays hidden.
+    // Slide 7 gets a hidden flag and a cubicBezTo with one point instead of three.
+    const slide7 = 'ppt/slides/slide7.xml'
+    const xml7 = await zip.file(slide7).async('string')
+    if (!xml7.includes('<a:close/>')) throw new Error('slide 7 has no <a:close/> to break')
+    zip.file(slide7, xml7
+      .replace('<p:sld ', '<p:sld show="0" ')
+      .replace('<a:close/>', '<a:cubicBezTo><a:pt x="10" y="10"/></a:cubicBezTo><a:close/>'))
+    const broken = path.join(work, 'hidden-broken-slide.pptx')
+    fs.writeFileSync(broken, await zip.generateAsync({ type: 'nodebuffer' }))
+    const viewer2 = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+    const unreadable = []
+    viewer2.on('console', (m) => { if (/Slide 7 could not be read/.test(m.text())) unreadable.push(m.text()) })
+    await openDeck(viewer2, broken)
+    await viewer2.waitForSelector('[aria-label="Slide 8"]')
+    check('model: the broken slide 7 could not be parsed (test premise)', unreadable.length > 0)
+    check('model: a hidden slide that fails to parse stays hidden', (await viewer2.locator('aside button[aria-label="Slide 7 (hidden)"]').count()) === 1)
+    await viewer2.close()
   } catch (err) {
     check('slide model checks ran', false, String(err))
   }

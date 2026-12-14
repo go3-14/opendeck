@@ -432,6 +432,43 @@ function formatAutoNumber(n, type) {
   return `${body}.`;
 }
 
+// Chinese and Japanese text: ideographs, kana and full-width punctuation.
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\u30fc\uff00-\uffef]/u;
+// Line-breaking rules (kinsoku): characters that may not start a line…
+const NO_START = /^[)\]}>,.:;!?%、。，．：；！？）］｝〉》」』】〕〗〙〟’”｣､・ーゝゞヽヾ々〻ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶㇰ-ㇿ‐゠–〜～…‥]/u;
+// …and characters that may not end one.
+const NO_END = /[([{<（［｛〈《「『【〔〖〘〝‘“｢]$/u;
+
+const segmenter = (granularity) => (typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('ja', { granularity }) : null);
+const wordSegmenter = segmenter('word');
+const graphemeSegmenter = segmenter('grapheme');
+
+function graphemes(str) {
+  return graphemeSegmenter ? Array.from(graphemeSegmenter.segment(str), (s) => s.segment) : Array.from(str);
+}
+
+/**
+ * Offsets in a Chinese/Japanese paragraph's text where a line may break without a space:
+ * word boundaries next to a CJK character, unless the next character is closing punctuation
+ * (or the previous one opening punctuation). Latin words inside the paragraph stay whole.
+ */
+function cjkBreaks(str) {
+  const bounds = wordSegmenter
+    ? Array.from(wordSegmenter.segment(str), (s) => s.index)
+    : Array.from(str).reduce((acc, ch) => (acc.push(acc[acc.length - 1] + ch.length), acc), [0]);
+  const breaks = new Set();
+  for (const i of bounds) {
+    if (i <= 0 || i >= str.length) continue;
+    const before = graphemes(str.slice(Math.max(0, i - 2), i)).pop();
+    const after = String.fromCodePoint(str.codePointAt(i));
+    if (/\s/.test(before) || /\s/.test(after)) continue;
+    if (!CJK.test(before) && !CJK.test(after)) continue;
+    if (NO_START.test(after) || NO_END.test(before)) continue;
+    breaks.add(i);
+  }
+  return breaks;
+}
+
 /**
  * Lays out the paragraphs of a text block.
  * Returns lines positioned relative to the top of the text area.
@@ -467,23 +504,48 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
     }
 
     // Tokenize runs into words / spaces / forced breaks.
+    // Chinese and Japanese have no spaces: such paragraphs also break between words
+    // (Intl.Segmenter), and `glue` marks a token that may not start a line.
+    const cjk = p.runs.some((r) => CJK.test(r.text));
+    const breaks = cjk ? cjkBreaks(p.runs.map((r) => r.text).join('')) : null;
     const tokens = [];
+    let offset = 0; // position of the current run in the paragraph text
     for (const run of p.runs) {
       const scripted = run.baseline !== 0;
       const sizePx = run.size * fontScale * K * (scripted ? SCRIPT_SCALE : 1);
       const font = fontString(sizePx, run.bold, run.italic, run.font);
       ctx.font = font;
+      const push = (str, space, glue) => tokens.push({
+        str, space, w: ctx.measureText(str).width, glue,
+        font, size: sizePx, color: run.color, underline: run.underline, strike: run.strike,
+        dy: scripted ? -run.baseline * run.size * fontScale * K : 0,
+      });
+      let at = offset;
       run.text.split('\n').forEach((part, i) => {
-        if (i > 0) tokens.push({ br: true, size: sizePx });
+        if (i > 0) {
+          tokens.push({ br: true, size: sizePx });
+          at += 1;
+        }
         for (const piece of part.split(/(\s+)/)) {
           if (!piece) continue;
-          tokens.push({
-            str: piece, space: /^\s+$/.test(piece), w: ctx.measureText(piece).width,
-            font, size: sizePx, color: run.color, underline: run.underline, strike: run.strike,
-            dy: scripted ? -run.baseline * run.size * fontScale * K : 0,
-          });
+          const space = /^\s+$/.test(piece);
+          if (!breaks || space) {
+            push(piece, space, false);
+          } else {
+            // Split the word at break opportunities; the first piece is glued to a
+            // preceding non-space token unless a break is allowed there.
+            let from = 0;
+            for (let k = 1; k <= piece.length; k++) {
+              if (k < piece.length && !breaks.has(at + k)) continue;
+              const start = at + from;
+              push(piece.slice(from, k), false, start > 0 && !breaks.has(start));
+              from = k;
+            }
+          }
+          at += piece.length;
         }
       });
+      offset += run.text.length;
     }
 
     const firstSize = (tokens.find((t) => !t.br) || { size: p.endSize * fontScale * K }).size;
@@ -497,7 +559,20 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
     const newLine = () => ({ tokens: [], w: 0, size: 0, hasWord: false });
     let cur = newLine();
     const availFor = (isFirst) => Math.max(1, innerW - (isFirst ? textStartFirst : marL));
-    for (const tok of tokens) {
+    const wraps = text.bodyPr.wrap !== false;
+    const breakLine = () => {
+      while (cur.tokens.length && cur.tokens[cur.tokens.length - 1].space) cur.w -= cur.tokens.pop().w;
+      paraLines.push(cur);
+      cur = newLine();
+    };
+    const add = (tok) => {
+      cur.tokens.push(tok);
+      cur.w += tok.w;
+      cur.hasWord = true;
+      cur.size = Math.max(cur.size, tok.size);
+    };
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
       if (tok.br) {
         cur.size = Math.max(cur.size, tok.size);
         paraLines.push(cur);
@@ -511,16 +586,49 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
         }
         continue;
       }
-      const wraps = text.bodyPr.wrap !== false;
-      if (wraps && cur.hasWord && cur.w + tok.w > availFor(paraLines.length === 0)) {
-        while (cur.tokens.length && cur.tokens[cur.tokens.length - 1].space) cur.w -= cur.tokens.pop().w;
-        paraLines.push(cur);
-        cur = newLine();
+      // A word and the tokens glued to it (only in Chinese/Japanese paragraphs) move as one.
+      let end = i + 1;
+      let clusterW = tok.w;
+      while (end < tokens.length && tokens[end].glue && !tokens[end].br && !tokens[end].space) clusterW += tokens[end++].w;
+      if (wraps && cur.hasWord && cur.w + clusterW > availFor(paraLines.length === 0)) breakLine();
+      const cluster = tokens.slice(i, end);
+      i = end - 1;
+      if (!(cjk && wraps && clusterW > availFor(paraLines.length === 0))) {
+        cluster.forEach(add);
+        continue;
       }
-      cur.tokens.push(tok);
-      cur.w += tok.w;
-      cur.hasWord = true;
-      cur.size = Math.max(cur.size, tok.size);
+      // Wider than a whole line: split between characters. Closing punctuation that
+      // does not fit takes the character before it to the next line; if there is none,
+      // it hangs past the edge rather than start a line.
+      for (const t of cluster) {
+        ctx.font = t.font;
+        const emit = (gs) => {
+          if (!gs.length) return;
+          const str = gs.join('');
+          add({ ...t, str, w: ctx.measureText(str).width });
+        };
+        let piece = [];
+        for (const g of graphemes(t.str)) {
+          const fits = cur.w + ctx.measureText(piece.join('') + g).width <= availFor(paraLines.length === 0);
+          if (fits || (!piece.length && !cur.hasWord)) {
+            piece.push(g);
+            continue;
+          }
+          let k = piece.length;
+          if (NO_START.test(g)) {
+            k = piece.length - 1;
+            while (k > 0 && NO_START.test(piece[k])) k--;
+          }
+          if (k > 0 || (k === 0 && cur.hasWord && !NO_START.test(piece[0] ?? g))) {
+            emit(piece.slice(0, k));
+            breakLine();
+            piece = [...piece.slice(k), g];
+          } else {
+            piece.push(g);
+          }
+        }
+        emit(piece);
+      }
     }
     paraLines.push(cur);
 
