@@ -206,30 +206,41 @@ async function cacheLimits() {
     }
     const open = bitmaps.filter((b) => b.width > 0).length
 
-    // An image larger than the per-image limit is refused before it is decoded.
+    // A picture larger than the per-image limit is decoded straight to a reduced size
+    // (aspect ratio kept). The size is read from the file header: PNG, JPEG and WebP.
     mod.configureCaches({ imagePixels: 1e6 })
-    // The size is read from the file header: PNG, JPEG and WebP (lossy and lossless).
+    const half = async (type) => {
+      // 2000×1000: red left half, blue right half.
+      const c = new OffscreenCanvas(2000, 1000)
+      const g = c.getContext('2d')
+      g.fillStyle = '#ff0000'
+      g.fillRect(0, 0, 1000, 1000)
+      g.fillStyle = '#0000ff'
+      g.fillRect(1000, 0, 1000, 1000)
+      const blob = await c.convertToBlob({ type, quality: 1 })
+      return () => Promise.resolve(blob)
+    }
     const before = bitmaps.length
-    const huge = []
-    for (const type of ['image/png', 'image/jpeg', 'image/webp']) huge.push(await png(1500, 1500, '#ff0000', type))
-    const lossless = new OffscreenCanvas(1500, 1500)
-    lossless.getContext('2d').fillRect(0, 0, 1500, 1500)
-    const losslessBlob = await lossless.convertToBlob({ type: 'image/webp', quality: 1 })
-    huge.push(() => Promise.resolve(losslessBlob))
-    const refused = await render(slide(huge.map((loadBlob, i) => ({ type: 'image', x: i * 100, y: 0, w: 100, h: 300, rot: 0, loadBlob, crop: null, line: null }))))
-    const decodedHuge = bitmaps.length - before
-    // A picture under the limit still decodes.
-    const small = await png(900, 900, '#0000ff', 'image/jpeg')
-    const allowed = await render(slide([{ type: 'image', x: 0, y: 0, w: 400, h: 300, rot: 0, loadBlob: small, crop: null, line: null }]))
-    const allowedPixel = rgb(allowed.canvas, 200, 150)
-
+    const types = ['image/png', 'image/jpeg', 'image/webp']
+    const big = []
+    for (const type of types) big.push(await half(type))
+    // Each picture drawn twice: whole, and cropped to its right half (which must be blue).
+    const shapes = big.flatMap((loadBlob, i) => [
+      { type: 'image', x: i * 130, y: 0, w: 120, h: 60, rot: 0, loadBlob, crop: null, line: null },
+      { type: 'image', x: i * 130, y: 100, w: 120, h: 120, rot: 0, loadBlob, crop: { l: 0.5, t: 0, r: 0, b: 0 }, line: null },
+    ])
+    const reduced = await render(slide(shapes))
+    const made = sizes.slice(before)
+    const drawn = types.map((_, i) => ({
+      left: rgb(reduced.canvas, i * 130 + 30, 30), right: rgb(reduced.canvas, i * 130 + 90, 30), crop: rgb(reduced.canvas, i * 130 + 10, 160),
+    }))
     mod.clearCaches()
     const cleared = mod.cacheStats()
     const stillOpen = bitmaps.filter((b) => b.width > 0).length
     window.createImageBitmap = real
     return {
-      peakImages, peakRender, wrong, open, decodedHuge, cleared, stillOpen, IMAGE_BYTES, RENDER_PIXELS,
-      refusedOk: refused.ok, refusedPixel: rgb(refused.canvas, 50, 150), refusedPixel2: rgb(refused.canvas, 350, 150), allowedPixel,
+      peakImages, peakRender, wrong, open, cleared, stillOpen, IMAGE_BYTES, RENDER_PIXELS,
+      made, drawn,
     }
   })
   if (r.missing) {
@@ -240,9 +251,10 @@ async function cacheLimits() {
   check('canvas: decoded images stay within the image byte budget', r.peakImages <= r.IMAGE_BYTES, JSON.stringify(r))
   check('canvas: cached slides stay within the render pixel budget', r.peakRender > 0 && r.peakRender <= r.RENDER_PIXELS, JSON.stringify(r))
   check('canvas: evicted pictures are closed', r.open <= Math.floor(r.IMAGE_BYTES / 4e6), JSON.stringify(r))
-  check('canvas: an oversized picture is refused before decoding, and the slide still draws',
-    r.decodedHuge === 0 && r.refusedOk && near(r.refusedPixel, [255, 255, 255], 4) && near(r.refusedPixel2, [255, 255, 255], 4), JSON.stringify(r))
-  check('canvas: a picture under the size limit is still drawn', near(r.allowedPixel, [0, 0, 255]), JSON.stringify(r.allowedPixel))
+  check('canvas: an oversized picture is decoded at a reduced size with its aspect ratio',
+    r.made.length === 3 && r.made.every(([w, h]) => w * h <= 1e6 && Math.abs(w / h - 2) < 0.01), JSON.stringify(r.made))
+  check('canvas: a reduced picture draws whole and cropped like the original',
+    r.drawn.every((d) => near(d.left, [255, 0, 0], 40) && near(d.right, [0, 0, 255], 40) && near(d.crop, [0, 0, 255], 40)), JSON.stringify(r.drawn))
   check('canvas: clearCaches() empties both caches and closes the pictures',
     r.cleared.imageBytes === 0 && r.cleared.renderPixels === 0 && r.stillOpen === 0, JSON.stringify(r))
   await page.close()

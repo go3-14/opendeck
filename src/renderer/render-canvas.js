@@ -55,7 +55,7 @@ const naturalSize = (img) => [img.naturalWidth ?? img.width, img.naturalHeight ?
 // so a single slide may exceed the budget while it is drawn.
 const limits = {
   imageBytes: 512 * 1024 * 1024, // decoded pictures kept; the least recently used go first
-  imagePixels: 100e6, // a bigger picture is refused before it is decoded
+  imagePixels: 100e6, // a bigger picture is decoded at a reduced size
   renderPixels: 72e6, // finished slides kept (about eight full-screen slides on a 2× display)
 };
 const IMAGE_TIMEOUT_MS = 30000; // never hang a render on a broken image
@@ -123,17 +123,29 @@ async function imageDimensions(blob) {
   return null;
 }
 
-/** Decodes a Blob, preferring createImageBitmap (off the main thread). Refuses oversized pictures first. */
+/** Size [w, h] that keeps a w×h picture's aspect ratio within `limits.imagePixels`, or null if it fits. */
+function reducedSize(w, h) {
+  if (!(w > 0 && h > 0) || w * h <= limits.imagePixels) return null;
+  const k = Math.sqrt(limits.imagePixels / (w * h));
+  return [Math.max(1, Math.floor(w * k)), Math.max(1, Math.floor(h * k))];
+}
+
+/**
+ * Decodes a Blob, preferring createImageBitmap (off the main thread). A picture larger
+ * than `limits.imagePixels` (size read from its header) is decoded straight to a reduced
+ * size with the same aspect ratio; crops are fractions, so they still draw correctly.
+ */
 async function decodeBlob(blob) {
   const size = await imageDimensions(blob).catch(() => null);
-  if (size && size[0] * size[1] > limits.imagePixels) {
-    throw new Error(`picture too large to show (${size[0]}×${size[1]} pixels)`);
-  }
+  const reduced = size && reducedSize(size[0], size[1]);
   if (typeof createImageBitmap === 'function' && blob.type !== 'image/svg+xml') {
     try {
-      return await createImageBitmap(blob);
-    } catch {
-      // fall through to <img>, which handles more formats
+      if (!reduced) return await createImageBitmap(blob);
+      return await createImageBitmap(blob, { resizeWidth: reduced[0], resizeHeight: reduced[1], resizeQuality: 'high' });
+    } catch (err) {
+      // An <img> would decode an oversized picture at full size: give up instead.
+      if (reduced) throw new Error(`picture too large to decode (${size[0]}×${size[1]} pixels): ${err}`);
+      // otherwise fall through to <img>, which handles more formats
     }
   }
   const url = URL.createObjectURL(blob);
@@ -141,6 +153,9 @@ async function decodeBlob(blob) {
     const img = new Image();
     img.src = url;
     await img.decode();
+    // Size unknown until decoded (no recognised header): reduce it now if it is too large.
+    const late = typeof createImageBitmap === 'function' && reducedSize(img.naturalWidth, img.naturalHeight);
+    if (late) return await createImageBitmap(img, { resizeWidth: late[0], resizeHeight: late[1], resizeQuality: 'high' });
     return img;
   } finally {
     URL.revokeObjectURL(url);
@@ -187,7 +202,7 @@ function imageEntry(loadBlob) {
     })
     .catch((err) => {
       console.warn('[Opendeck] Image failed to load:', err);
-      // Undecodable or oversized bytes stay so; a failed read or a timeout may not.
+      // Undecodable bytes stay so; a failed read or a timeout may not.
       entry.retry = !read || timedOut;
       if (entry.retry) dropImage(entry);
       return null;
@@ -1183,7 +1198,7 @@ export function clearCaches() {
 
 /**
  * Changes the memory budgets: `imageBytes` (decoded pictures), `imagePixels` (largest
- * picture decoded at all) and `renderPixels` (finished slides). Applies from now on.
+ * picture decoded at full size) and `renderPixels` (finished slides). Applies from now on.
  */
 export function configureCaches(next) {
   for (const k of Object.keys(limits)) if (Number.isFinite(next?.[k]) && next[k] > 0) limits[k] = next[k];
