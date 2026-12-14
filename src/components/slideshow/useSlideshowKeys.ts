@@ -3,6 +3,7 @@ import type { Slide } from '@/lib/pptx'
 import { animationStepCount } from '@/renderer/render-canvas.js'
 import type { Position } from './Presenter'
 import { firstShown, lastShown } from './shownSlides'
+import { targetElement } from './usePresenterWindow'
 
 const GOTO_TIMEOUT_MS = 3000
 
@@ -17,7 +18,10 @@ export interface Overlays {
   setGrid: Setter<boolean>
   help: boolean
   setHelp: Setter<boolean>
-  setSpeaker: Setter<boolean>
+  /** S: the speaker view beside the slide (or, while the presenter window is open, that window). */
+  toggleSpeaker: () => void
+  /** O: the separate presenter window. Called within the key press, so the pop-up is allowed. */
+  openPresenterWindow: () => void
   pen: boolean
   setPen: Setter<boolean>
   laser: boolean
@@ -37,10 +41,12 @@ interface Navigation {
 /**
  * Keyboard control of the slideshow. The shortcut list shown by ? is in HelpOverlay.tsx.
  * Returns the slide number being typed (digits then Enter), shown on screen while typed.
+ *
+ * Keys work the same in the presenter window, `presenterDoc`, while it is open.
  */
-export function useSlideshowKeys(o: Overlays, { slides, next, prev, jumpTo, goTo, clearPen, exit }: Navigation) {
+export function useSlideshowKeys(o: Overlays, { slides, next, prev, jumpTo, goTo, clearPen, exit }: Navigation, presenterDoc: Document | null = null) {
   const [typed, setTyped] = useState('')
-  const { blank, setBlank, grid, setGrid, help, setHelp, setSpeaker, pen, setPen, laser, setLaser } = o
+  const { blank, setBlank, grid, setGrid, help, setHelp, toggleSpeaker, openPresenterWindow, pen, setPen, laser, setLaser } = o
 
   // Typing digits builds a slide number; it clears itself if you stop.
   useEffect(() => {
@@ -70,7 +76,7 @@ export function useSlideshowKeys(o: Overlays, { slides, next, prev, jumpTo, goTo
       }
 
       // In the grid, Enter and Space belong to the focused thumbnail: they open that slide.
-      if (grid && (key === 'Enter' || key === ' ') && e.target instanceof Element && e.target.closest('[data-slide-grid] button')) return
+      if (grid && (key === 'Enter' || key === ' ') && targetElement(e.target)?.closest('[data-slide-grid] button')) return
 
       switch (key) {
         case 'ArrowRight': case 'ArrowDown': case 'PageDown': case ' ': case 'Enter': case 'n':
@@ -93,7 +99,9 @@ export function useSlideshowKeys(o: Overlays, { slides, next, prev, jumpTo, goTo
         case 'g': case 'G':
           setGrid((v) => !v); break
         case 's': case 'S':
-          setSpeaker((v) => !v); break
+          toggleSpeaker(); break
+        case 'o': case 'O':
+          openPresenterWindow(); break
         case 'l': case 'L':
           setLaser((v) => !v); setPen(false); break
         case 'd': case 'D':
@@ -112,10 +120,11 @@ export function useSlideshowKeys(o: Overlays, { slides, next, prev, jumpTo, goTo
           break
       }
     }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [blank, typed, help, grid, pen, laser, next, prev, jumpTo, goTo, clearPen, exit, slides,
-    setBlank, setGrid, setHelp, setSpeaker, setPen, setLaser])
+    const docs = presenterDoc ? [document, presenterDoc] : [document]
+    for (const d of docs) d.addEventListener('keydown', onKey)
+    return () => { for (const d of docs) d.removeEventListener('keydown', onKey) }
+  }, [blank, typed, help, grid, pen, laser, next, prev, jumpTo, goTo, clearPen, exit, slides, presenterDoc,
+    setBlank, setGrid, setHelp, toggleSpeaker, openPresenterWindow, setPen, setLaser])
 
   return { typed }
 }
