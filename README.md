@@ -93,6 +93,10 @@ Firefox and Zen, building from source and the optional settings for downloads an
 
 ## Install
 
+### Edge
+
+Get it from [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/opendeck/dfeeabopdkikcakgifphbknbiegnachn).
+
 ### From a GitHub release (no build needed)
 
 1. Download `opendeck-<version>.zip` from the [Releases page](https://github.com/go3-14/opendeck/releases) and unzip it into a folder you will keep.
