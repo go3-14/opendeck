@@ -67,7 +67,7 @@ const faq = [
 
 const privacy = [
   'Presentations are read and drawn on your device. No uploads, no analytics, no tracking.',
-  'Access to websites is optional and off until you turn it on in Settings. It is used only to fetch the file you download, right-click or open as a .pdf address, with the cookies your browser holds for that site, and you can remove it at any time. Downloads still finish as usual, and the extension does not run in private windows.',
+  'Access to websites is optional and off until you allow it, in Settings or when you first use Open in Opendeck on a link. It is used only to fetch the file you download, right-click or open as a .pdf address, with the cookies your browser holds for that site, and you can remove it at any time. Downloads still finish as usual, and the extension does not run in private windows.',
   'Recent files are kept in your browser only, and Settings can clear them. The web app keeps its own list, apart from the extension.',
   'The web app runs the same viewer from this site. After the first visit it works offline, and opening a file makes no network request at all.',
   'This site loads no third-party scripts, fonts or trackers.',
