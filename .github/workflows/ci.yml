@@ -48,6 +48,13 @@ jobs:
           path: tests/output
           if-no-files-found: ignore
 
+      # Branded Chrome cannot load unpacked extensions, so this test runs in the Chromium
+      # build that matches playwright-core. It runs headless, so no display is needed.
+      - name: Extension test in Chromium
+        run: |
+          npx playwright-core install chromium
+          CHROME_PATH="$(node -p "require('playwright-core').chromium.executablePath()")" npm run test:extension
+
       - name: Build the website
         run: npm run site:build
 
