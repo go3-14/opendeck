@@ -51,8 +51,10 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const overlayRef = useRef<HTMLCanvasElement>(null) // snapshot of the outgoing slide
   const pendingTransition = useRef<Slide['transition']>(null)
-  // Words painted on the slide; the links among them are clickable.
-  const [boxes, setBoxes] = useState<TextBox[] | null>(null)
+  // Words painted on the slide; the links among them are clickable. Kept with the slide, build
+  // step and scale they were painted at, so that while the next one is being drawn, the links
+  // of the one before cannot be clicked.
+  const [text, setText] = useState<{ slide: Slide; step: number; scale: number; boxes: TextBox[] | null } | null>(null)
 
   const posRef = useRef(pos)
   posRef.current = pos
@@ -71,12 +73,14 @@ export default function Presenter({ slides, startIndex, onExit }: Props) {
   const stageW = slide.width * scale
   const stageH = slide.height * scale
 
+  const boxes = text && text.slide === slide && text.step === pos.step && text.scale === scale ? text.boxes : null
+
   useSlideRender(canvasRef, slide, scale, undefined, {
     cache: true,
     step: pos.step,
     // A slideshow shows the slides as authored, whatever the app theme.
     invert: false,
-    onText: setBoxes,
+    onText: (boxes) => setText({ slide, step: pos.step, scale, boxes }),
     onDrawn: () => {
       const t = pendingTransition.current
       pendingTransition.current = null
