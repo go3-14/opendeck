@@ -4,6 +4,7 @@ import { ErrorAlert } from '@/components/viewer/ErrorAlert'
 import { RecentList } from '@/components/viewer/RecentFiles'
 import type { Status } from '@/hooks/useDocument'
 import type { RecentState } from '@/hooks/useRecent'
+import { openOriginalPage } from '@/lib/originalPage'
 import { permissionsSupported } from '@/lib/permissions'
 import type { RecentEntry } from '@/lib/recent'
 import { cn } from '@/lib/utils'
@@ -13,6 +14,8 @@ interface Props {
   message: string
   error: string | null
   onDismissError: () => void
+  /** The web address of the link that caused the error, to open as it is; otherwise null. */
+  originalPage: string | null
   dragging: boolean
   recent: RecentState
   onOpenRecent: (entry: RecentEntry) => void
@@ -23,7 +26,7 @@ interface Props {
 }
 
 /** What shows before a document is open: the loading message, or the file picker and recent files. */
-export function StartScreen({ status, message, error, onDismissError, dragging, recent, onOpenRecent, onChooseFile, onOpenSettings, children }: Props) {
+export function StartScreen({ status, message, error, onDismissError, originalPage, dragging, recent, onOpenRecent, onChooseFile, onOpenSettings, children }: Props) {
   return (
     <div className={cn('flex h-screen flex-col items-center justify-center gap-4 p-6', dragging && 'bg-accent')}>
       {children}
@@ -38,6 +41,11 @@ export function StartScreen({ status, message, error, onDismissError, dragging, 
             </p>
           </div>
           {error && <ErrorAlert error={error} onDismiss={onDismissError} className="max-w-md" />}
+          {originalPage && (
+            <Button variant="outline" size="sm" onClick={() => void openOriginalPage(originalPage)}>
+              Open the original page
+            </Button>
+          )}
           <Button onClick={onChooseFile}>Choose file</Button>
           {permissionsSupported && (
             <Button variant="ghost" size="sm" onClick={onOpenSettings}>

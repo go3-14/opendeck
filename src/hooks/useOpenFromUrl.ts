@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { consumeHandoff } from '@/lib/idb'
+import { looksLikePdf } from '@/lib/pdf'
 import { MAX_FILE_BYTES, loadRecent } from '@/lib/recent'
 import type { DocumentState } from './useDocument'
 
@@ -55,6 +56,9 @@ function fileNameOf(url: URL) {
  *   switches to this URL once a file is saved to Recents, so reloading the page reopens it.
  */
 export function useOpenFromUrl({ openBytes, startLoading, fail, setError, begin, isCurrent }: Opener) {
+  // A web link that could not be opened, with the error it produced.
+  const [failedLink, setFailedLink] = useState<{ url: string; error: string } | null>(null)
+
   // Opened from an intercepted download: the service worker stored the bytes.
   const handoffStarted = useRef(false)
   useEffect(() => {
@@ -103,6 +107,7 @@ export function useOpenFromUrl({ openBytes, startLoading, fail, setError, begin,
       .then(async (res) => {
         if (!res.ok) throw new Error(`The server answered ${res.status}`)
         const bytes = await res.arrayBuffer()
+        if (!looksLikePdf(bytes)) throw new Error('It is not a PDF file')
         if (isCurrent(ticket)) await openBytes(bytes, fileNameOf(url), { ticket, remember: false })
       })
       .catch((err) => {
@@ -110,8 +115,11 @@ export function useOpenFromUrl({ openBytes, startLoading, fail, setError, begin,
         console.error('[Opendeck] Could not fetch the linked file:', err)
         const hint = url.protocol === 'file:'
           ? 'Turn on "Allow access to file URLs" for this extension on the extensions page to open files from your computer.'
-          : 'You can turn off "Open downloads and links here" in Settings to use the browser\'s own PDF viewer.'
-        fail(`Could not open ${src}: ${err?.message || err}. ${hint}`)
+          : 'You can turn off "Open PDF links in Opendeck" in Settings to use the browser\'s own PDF viewer.'
+        const error = `Could not open ${src}: ${err?.message || err}. ${hint}`
+        // An extension page cannot open a local file again, so only web links are offered.
+        if (url.protocol !== 'file:') setFailedLink({ url: src, error })
+        fail(error)
       })
   }, [openBytes, startLoading, fail, setError, begin, isCurrent])
 
@@ -144,4 +152,6 @@ export function useOpenFromUrl({ openBytes, startLoading, fail, setError, begin,
         if (isCurrent(ticket)) fail(`Could not reopen the file: ${err?.message || err}`)
       })
   }, [openBytes, startLoading, fail, setError, begin, isCurrent])
+
+  return { failedLink }
 }
