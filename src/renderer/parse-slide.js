@@ -11,7 +11,7 @@
 //   - theme <p:style> references supply default fills, lines and text colour
 //
 // SlideModel = { width, height, background: Fill, shapes: Shape[], animation }
-// animation = null | { initialHidden: id[], clickSteps: [[{id, show}]] }  (see parseAnimations)
+// animation = null | { initialHidden: [{id, para?}], clickSteps: [[{id, para?, show}]] }  (see parseAnimations)
 // transition = null | { type, dir, ms }; notes = speaker notes text
 // hidden = true when the slide is hidden in PowerPoint (show="0" on <p:sld>)
 // Fill  = {type:'none'} | {type:'solid', color} |
@@ -927,17 +927,23 @@ function parseBackground(doc, pc) {
 
 // ─── Animations ───────────────────────────────────────────────────────────────
 
+// Paragraph ranges past this are ignored (a malformed <p:pRg> must not cost millions of entries).
+const MAX_BUILD_PARAGRAPHS = 1000;
+
 /**
  * Reads the main animation sequence (<p:timing>) into build steps.
  *
- * Only what decides whether a shape is visible is modelled: entrance effects
- * show a shape, exit effects hide it, everything else (emphasis, motion,
- * timing, easing) is ignored. Each click starts a new step; effects that play
- * automatically are folded into the step before them, and a click that changes
- * no shape's visibility is dropped.
+ * Only what decides whether something is visible is modelled: entrance effects
+ * show it, exit effects hide it, everything else (emphasis, motion, timing,
+ * easing) is ignored. A target is a whole shape, or one paragraph of a shape's
+ * text (<p:txEl><p:pRg>, a build by paragraph). Each click starts a new step;
+ * effects that play automatically are folded into the step before them, and a
+ * click that changes the visibility of nothing is dropped.
  *
- * @returns {{ initialHidden: number[], clickSteps: Array<Array<{id:number, show:boolean}>> } | null}
- *   initialHidden: shape ids hidden when the slide first appears.
+ * @returns {{ initialHidden: Array<{id:number, para?:number}>,
+ *             clickSteps: Array<Array<{id:number, para?:number, show:boolean}>> } | null}
+ *   initialHidden: what is hidden when the slide first appears (`para` set: only that
+ *   paragraph of shape `id`, counted from 0 among the shape's <a:p>).
  *   clickSteps[k]: visibility changes caused by the (k+1)-th click.
  */
 function parseAnimations(slideDoc) {
@@ -946,17 +952,35 @@ function parseAnimations(slideDoc) {
     .find((el) => el.localName === 'cTn' && el.getAttribute('nodeType') === 'mainSeq');
   if (!mainSeq) return null;
 
+  const keyOf = ({ id, para }) => (para === undefined ? `${id}` : `${id}:${para}`);
+
+  // What one <p:spTgt> points at: the whole shape, or some of its paragraphs.
+  // Other sub-targets (the shape's background, character ranges, chart parts) count
+  // as the whole shape.
+  const targetsOf = (spTgt) => {
+    const id = parseInt(spTgt.getAttribute('spid'), 10);
+    if (Number.isNaN(id)) return [];
+    const range = path(spTgt, 'txEl', 'pRg');
+    if (!range) return [{ id }];
+    const st = Math.max(0, intAttr(range, 'st', 0));
+    const end = Math.min(intAttr(range, 'end', st), st + MAX_BUILD_PARAGRAPHS - 1);
+    const out = [];
+    for (let para = st; para <= end; para++) out.push({ id, para });
+    return out;
+  };
+
   // Effects of one step element, in document order.
   const effectsOf = (stepEl) => {
     const out = [];
     for (const cTn of stepEl.getElementsByTagName('*')) {
       const cls = cTn.localName === 'cTn' ? cTn.getAttribute('presetClass') : null;
       if (cls !== 'entr' && cls !== 'exit') continue;
-      const ids = new Set();
+      const targets = new Map();
       for (const t of cTn.getElementsByTagName('*')) {
-        if (t.localName === 'spTgt') ids.add(parseInt(t.getAttribute('spid'), 10));
+        if (t.localName !== 'spTgt') continue;
+        for (const target of targetsOf(t)) targets.set(keyOf(target), target);
       }
-      for (const id of ids) if (!Number.isNaN(id)) out.push({ id, show: cls === 'entr' });
+      for (const target of targets.values()) out.push({ ...target, show: cls === 'entr' });
     }
     return out;
   };
@@ -975,36 +999,37 @@ function parseAnimations(slideDoc) {
     else leadingAuto.push(...effects);
   }
 
-  // A shape whose first effect is an entrance starts hidden.
-  const hidden = new Set();
-  const seen = new Set();
-  for (const { id, show } of all) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    if (show) hidden.add(id);
+  // A target whose first effect is an entrance starts hidden.
+  const targets = new Map(); // key → target
+  const hidden = new Set(); // keys
+  for (const effect of all) {
+    const key = keyOf(effect);
+    if (targets.has(key)) continue;
+    targets.set(key, effect.para === undefined ? { id: effect.id } : { id: effect.id, para: effect.para });
+    if (effect.show) hidden.add(key);
   }
-  for (const { id, show } of leadingAuto) {
-    if (show) hidden.delete(id);
-    else hidden.add(id);
+  for (const effect of leadingAuto) {
+    if (effect.show) hidden.delete(keyOf(effect));
+    else hidden.add(keyOf(effect));
   }
 
-  // Only whole shapes are shown and hidden, so a click that changes nothing is left out.
-  // Builds by paragraph (<p:txEl>) are the usual case: every paragraph after the first
-  // targets a shape its first click already showed, and would cost a click that shows nothing.
-  const visible = new Set(all.map((e) => e.id).filter((id) => !hidden.has(id)));
+  // A click that changes nothing (say, an emphasis effect, or a chart built by series,
+  // which is shown and hidden whole) is left out, so no click shows nothing.
+  const visible = new Set([...targets.keys()].filter((key) => !hidden.has(key)));
   const steps = clickSteps.filter((effects) => {
     let changed = false;
-    for (const { id, show } of effects) {
-      if (visible.has(id) === show) continue;
+    for (const effect of effects) {
+      const key = keyOf(effect);
+      if (visible.has(key) === effect.show) continue;
       changed = true;
-      if (show) visible.add(id);
-      else visible.delete(id);
+      if (effect.show) visible.add(key);
+      else visible.delete(key);
     }
     return changed;
   });
 
   if (!steps.length && !hidden.size) return null;
-  return { initialHidden: [...hidden], clickSteps: steps };
+  return { initialHidden: [...hidden].map((key) => targets.get(key)), clickSteps: steps };
 }
 
 // ─── Transitions ──────────────────────────────────────────────────────────────

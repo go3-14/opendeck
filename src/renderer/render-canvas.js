@@ -813,6 +813,7 @@ function layoutText(ctx, text, innerW, K, fontScale, lnReduction) {
         avail: availFor(isFirst),
         align: p.align,
         last: li === paraLines.length - 1,
+        para: pi,
         bullet: isFirst && bulletLabel ? { label: bulletLabel, x: bulletX, def: p.bullet, run: p.runs[0], size: firstSize } : null,
       });
       y += box;
@@ -838,8 +839,12 @@ function textBlockHeight(ctx, text, w, K) {
   return layoutText(ctx, text, innerW, K, 1, 0).height + (t + b) * K;
 }
 
-/** Draws a text block inside the box (x, y, w, h) in current-transform pixels. */
-function drawTextBlock(ctx, text, x, y, w, h, K) {
+/**
+ * Draws a text block inside the box (x, y, w, h) in current-transform pixels.
+ * Paragraphs whose index is in `hiddenParas` (a build step not yet played) keep their
+ * place in the layout but are not painted, so revealing them never moves the others.
+ */
+function drawTextBlock(ctx, text, x, y, w, h, K, hiddenParas = null) {
   if (!text?.paragraphs?.length || w <= 0) return;
   const { l, t, r, b, anchor, autofit, fontScale: given, lnSpcReduction } = text.bodyPr;
   const innerW = Math.max(1, w - (l + r) * K);
@@ -876,6 +881,7 @@ function drawTextBlock(ctx, text, x, y, w, h, K) {
   }
 
   for (const line of layout.lines) {
+    if (hiddenParas?.has(line.para)) continue;
     const base = top + line.baseline;
     const lineId = textLineId++;
 
@@ -973,7 +979,7 @@ function drawShape(ctx, s, K) {
   if (s.line) strokeLine(ctx, s.line, path.points, K);
   ctx.restore();
 
-  if (s.text) drawTextBlock(ctx, s.text, -w / 2, -h / 2, w, h, K);
+  if (s.text) drawTextBlock(ctx, s.text, -w / 2, -h / 2, w, h, K, s.id != null ? hiddenNow?.paras.get(s.id) : null);
   ctx.restore();
 }
 
@@ -1082,13 +1088,13 @@ function drawGroup(ctx, s, K) {
   ctx.restore();
 }
 
-// Ids of animated shapes that are hidden in the build step being drawn.
-// Set only for the duration of one (synchronous) slide draw.
+// What the build step being drawn hides (see hiddenFor). Set only for the duration of
+// one (synchronous) slide draw.
 let hiddenNow = null;
 
 function drawShapeDispatch(ctx, s, K) {
   if (!s) return;
-  if (s.id != null && hiddenNow?.has(s.id)) return;
+  if (s.id != null && hiddenNow?.shapes.has(s.id)) return;
   try {
     switch (s.type) {
       case 'shape': drawShape(ctx, s, K); break;
@@ -1144,20 +1150,32 @@ export function animationStepCount(slide) {
 }
 
 /**
- * Ids of the shapes hidden after `step` clicks (0 = slide just appeared).
- * `step` undefined means "no animation": everything is shown, like a static view.
+ * What is hidden after `step` clicks (0 = slide just appeared): `shapes`, the ids of
+ * hidden shapes, and `paras`, shape id → indexes of its hidden paragraphs (builds by
+ * paragraph). `step` undefined means "no animation": everything is shown, as in a
+ * static view, print, export and thumbnails.
  */
-function hiddenIdsFor(slide, step) {
+function hiddenFor(slide, step) {
   const anim = slide.animation;
   if (!anim || step === undefined) return null;
-  const hidden = new Set(anim.initialHidden);
-  for (const effects of anim.clickSteps.slice(0, step)) {
-    for (const { id, show } of effects) {
-      if (show) hidden.delete(id);
-      else hidden.add(id);
+  const shapes = new Set();
+  const paras = new Map();
+  const set = ({ id, para }, hide) => {
+    if (para === undefined) {
+      if (hide) shapes.add(id);
+      else shapes.delete(id);
+      return;
     }
+    let ofShape = paras.get(id);
+    if (!ofShape) paras.set(id, (ofShape = new Set()));
+    if (hide) ofShape.add(para);
+    else ofShape.delete(para);
+  };
+  for (const target of anim.initialHidden) set(target, true);
+  for (const effects of anim.clickSteps.slice(0, step)) {
+    for (const effect of effects) set(effect, !effect.show);
   }
-  return hidden;
+  return { shapes, paras };
 }
 
 const renderCache = new Map(); // key → finished off-screen canvas (insertion order = LRU)
@@ -1238,7 +1256,7 @@ function drawSlideOffscreen(slide, scale, dpr, step, invert, images) {
     return off;
   }
   imagesNow = images;
-  hiddenNow = hiddenIdsFor(slide, step);
+  hiddenNow = hiddenFor(slide, step);
   textSink = [];
   textLineId = 0;
   try {
