@@ -38,7 +38,7 @@ export function DocumentView({ doc, recent, showThumbs, setShowThumbs, dragging,
   const { slides, index, go } = doc
 
   const zoom = useZoom(slides[index], [showThumbs])
-  useWheelNavigation(zoom.mainRef, { active: true, index, go, changeZoom: zoom.changeZoom, layout: [showThumbs] })
+  useWheelNavigation(zoom.mainRef, { active: true, index, count: slides.length, go, changeZoom: zoom.changeZoom, layout: [showThumbs] })
   const search = useSearch(doc)
   const { notice, showNotice } = useNotice()
   const exports = useExports({ ...doc, showNotice })
