@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import JSZip from 'jszip'
 import { browser, check, closeMenu, fixture, menuItem, near, openDeck, openMenu, pdfFixture as pdfIn, settle, watch, work } from '../harness.mjs'
+import { makeStressDeck } from '../make-stress-deck.mjs'
 
 /**
  * The fixture deck with slide 2 hidden (show="0", as PowerPoint saves it). Slide 2 also
@@ -165,7 +166,40 @@ async function notesAndHiddenChecks() {
   await doc.close()
 }
 
+/** A long deck prints to the end: every page is prepared, and every Blob URL is revoked afterwards. */
+async function longDeckPrintChecks() {
+  const file = path.join(work, 'long.pptx')
+  fs.writeFileSync(file, await makeStressDeck(200))
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+  const problems = watch(page)
+  await openDeck(page, file)
+  await page.waitForSelector('[aria-label="Slide 200"]', { state: 'attached', timeout: 60000 })
+  await stubPrint(page)
+  await openMenu(page)
+  await menuItem(page, 'Print…').click()
+  await page.waitForFunction(() => window.__printCalls > 0, null, { timeout: 180000 })
+  const srcs = await page.locator('.print-pages img').evaluateAll((imgs) => imgs.map((i) => i.src))
+  const loaded = await page.locator('.print-pages img').evaluateAll((imgs) => imgs.filter((i) => i.naturalWidth > 0).length)
+  check('print a 200-slide deck: every page is prepared as a Blob URL image',
+    srcs.length === 200 && loaded === 200 && srcs.every((s) => s.startsWith('blob:')), `${srcs.length} pages, ${loaded} loaded`)
+  await page.emulateMedia({ media: 'print' })
+  const sheets = ((await page.pdf({ preferCSSPageSize: true })).toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) || []).length
+  check('print a 200-slide deck: one sheet per slide', sheets === 200, `${sheets} sheets`)
+  await page.emulateMedia({ media: 'screen' })
+  check('print a 200-slide deck: no console errors', problems.length === 0, problems.join(' | '))
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+  await page.waitForSelector('.print-pages', { state: 'detached' })
+  const live = await page.evaluate((list) => Promise.all(list.map((s) => fetch(s).then(() => 1, () => 0))), srcs)
+  check('print a 200-slide deck: every Blob URL is revoked after printing', live.every((ok) => !ok), `${live.filter(Boolean).length} still live`)
+  await page.close()
+}
+
 export default async function exportChecks() {
+  try {
+    await longDeckPrintChecks()
+  } catch (err) {
+    check('200-slide print checks ran', false, String(err).split('\n')[0])
+  }
   try {
     await notesAndHiddenChecks()
   } catch (err) {
