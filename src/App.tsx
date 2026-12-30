@@ -5,7 +5,7 @@ import { DocumentView } from '@/components/viewer/DocumentView'
 import { FileInput } from '@/components/viewer/FileInput'
 import { StartScreen } from '@/components/viewer/StartScreen'
 import { RecoveryPrompt } from '@/components/viewer/RecoveryPrompt'
-import { useDocument } from '@/hooks/useDocument'
+import { useDocument, type DocumentState } from '@/hooks/useDocument'
 import { useDragDrop } from '@/hooks/useDragDrop'
 import { useLaunchQueue } from '@/hooks/useLaunchQueue'
 import { useOpenFromUrl } from '@/hooks/useOpenFromUrl'
@@ -23,6 +23,17 @@ const WordView = lazy(() => import('@/word/WordView'))
 export default function App() {
   const recent = useRecent()
   const doc = useDocument(recent.refresh)
+  return (
+    <>
+      <Screens doc={doc} recent={recent} />
+      {/* Beside the screens, so that it asks once per start and not on every change of screen. */}
+      <RecoveryPrompt onRecover={(copy) => void doc.openBytes(copy.bytes, copy.name, { remember: false, recovery: copy.id })} />
+    </>
+  )
+}
+
+/** The start screen, or the screen for the kind of document that is open. */
+function Screens({ doc, recent }: { doc: DocumentState; recent: ReturnType<typeof useRecent> }) {
   const { failedLink } = useOpenFromUrl(doc)
 
   const [showThumbs, setShowThumbs] = useState(true)
@@ -38,7 +49,6 @@ export default function App() {
     <>
       <FileInput inputRef={fileInput} onFile={(file) => void doc.openFile(file)} />
       <PasswordDialog request={doc.passwordRequest} />
-      <RecoveryPrompt onRecover={(copy) => void doc.openBytes(copy.bytes, copy.name, { remember: false, recovery: copy.id })} />
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onClearRecent={recent.clear} />
     </>
   )

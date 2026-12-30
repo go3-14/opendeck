@@ -69,7 +69,8 @@ export function useRecovery({ name, recoveryId, file }: RecoveryOptions) {
     const { state, revision, editor: current } = latest.current
     if (stopped.current || (state !== 'changed' && state !== 'saving') || revision === kept.current || !current) return
     let failed = false
-    const bytes = await current.save()
+    // The editor can refuse to save, for example while a form field holds an invalid value.
+    const bytes = await current.save().catch(() => null)
     if (!bytes) {
       failed = true
     } else if (bytes.byteLength > MAX_COPY_BYTES) {
