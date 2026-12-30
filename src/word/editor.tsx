@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { packagedFonts } from '@docx-editor.dev/fonts'
 import {
   DocxEditor, useDocumentOutline, useDocumentSearch, useDocxEditor, useEditorEvent, useEditorState, useFonts, useZoom,
@@ -27,17 +27,54 @@ export function WordEditor({ bytes, mode, dark, children }: EditorProps) {
   // The library may keep the array it is given; the viewer's copy must stay as it was opened.
   const document = useMemo(() => new Uint8Array(bytes.slice(0)), [bytes])
   return (
-    <DocxEditor.Root document={document} fonts={fonts} mode={mode} colorMode={dark ? 'dark' : 'light'} zoomMode="auto" popups={{ contextMenu: false }}>
-      {children}
-    </DocxEditor.Root>
+    <WordEditingContext.Provider value={mode === 'edit'}>
+      <DocxEditor.Root document={document} fonts={fonts} mode={mode} colorMode={dark ? 'dark' : 'light'} zoomMode="auto" popups={{ contextMenu: false }}>
+        {children}
+      </DocxEditor.Root>
+    </WordEditingContext.Provider>
   )
+}
+
+// Whether the document is open for editing. Kept beside the editor so menus can read it without
+// a prop chain through the header.
+const WordEditingContext = createContext(false)
+/** True while the document is in editing mode (not reading mode). */
+export const useWordEditing = () => useContext(WordEditingContext)
+
+/**
+ * In reading mode a click on a link inside the document (a contents entry, a cross-reference)
+ * goes to its place. The library only does that for a contents entry when Ctrl is held.
+ */
+function useWordLinkJump() {
+  const editor = useDocxEditor()
+  const editing = useWordEditing()
+  useEffect(() => {
+    if (!editor || editing) return
+    const onClick = (e: MouseEvent) => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+      // The click lands on the page layer, not the link, so the link is found under the pointer.
+      const under = document.elementsFromPoint(e.clientX, e.clientY)
+      const link = under.find((el) => el.matches('a.docx-hyperlink[data-docx-link]'))
+      const surface = editor.surface
+      const anchor = link && surface?.hyperlinks.linkById(link.getAttribute('data-docx-link') ?? '')
+      if (!anchor || anchor.kind !== 'internal' || !anchor.anchor) return
+      e.preventDefault()
+      surface?.navigation.goToBookmark(anchor.anchor)
+    }
+    document.addEventListener('click', onClick, true)
+    return () => document.removeEventListener('click', onClick, true)
+  }, [editor, editing])
 }
 
 /** The scrolling page area. */
 export function WordPages() {
+  useWordLinkJump()
   return (
     <DocxEditor.Viewport className="opendeck-word-pages" style={{ flex: 1, minHeight: 0 }}>
       <DocxEditor.Content />
+      {/* The header or footer label while one is open, and the footnote or endnote label. */}
+      <DocxEditor.HeaderFooterChrome />
+      <DocxEditor.NotesChrome />
       {/* Popovers the library does not mount by itself: the link editor and the row and column menu. */}
       <DocxEditor.HyperLink />
       <DocxEditor.TableMenu />
