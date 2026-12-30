@@ -65,7 +65,7 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
   const [outlineOpen, setOutlineOpen] = useState(() => window.innerWidth >= 700)
   const [searchOpen, setSearchOpen] = useState(false)
   const locked = useWordProtected()
-  const file = useWordFile({ opened: bytes, name: doc.filename, recovered: doc.recoveryId !== null, onSaved: doc.markSaved })
+  const file = useWordFile({ opened: bytes, name: doc.filename, recovered: doc.recoveryId !== null, handle: doc.original?.handle ?? null, onSaved: doc.markSaved })
   const { discard } = useRecovery({ name: doc.filename, recoveryId: doc.recoveryId, file })
   const { print, preparing, pages } = useWordPrint({ bytes, edited: file.revision > 0, onError: doc.setError })
   const unsaved = file.state === 'changed' || file.state === 'saving'

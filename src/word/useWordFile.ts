@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { mimeFor, saveBlob } from '@/lib/download'
 import { useWordChange, useWordEditor } from '@/word/editor'
-import { SaveError, canPick, changedOnDisk, checkBytes, pickFile, writeFile, type SaveTarget } from '@/word/save'
+import { SaveError, allowWrite, canPick, changedOnDisk, checkBytes, pickFile, writeFile, type SaveTarget } from '@/word/save'
 import { asDocument, savedName } from '@/word/template'
 
 /** What the header shows about the file. A failed save goes back to 'changed' with an error. */
@@ -32,6 +32,8 @@ export interface WordFileOptions {
   name: string
   /** True for a document opened from a recovery copy: it has unsaved changes from the start. */
   recovered: boolean
+  /** The file the document was opened from, with the size and time it had when read: the first save goes there. */
+  handle: SaveTarget | null
   onSaved: (bytes: ArrayBuffer, name: string) => void
 }
 
@@ -48,6 +50,9 @@ interface Prepared {
 }
 
 const UNKNOWN = 'The document could not be saved. Your changes are still open.'
+
+/** Only a Word document is saved back to its file: a template is never written over. */
+const keepHandle = (handle: SaveTarget | null, name: string) => (/\.docx$|\.docm$/i.test(name) ? handle : null)
 
 /** The save state of the open document. */
 export function useWordFile(options: WordFileOptions): WordFile {
@@ -69,7 +74,8 @@ export function useWordFile(options: WordFileOptions): WordFile {
   const editorRef = useRef(editor)
   editorRef.current = editor
   const revisionRef = useRef(0)
-  const target = useRef<SaveTarget | null>(null)
+  // Where the next save goes: the file it was opened from, if any, until a save picks another.
+  const target = useRef<SaveTarget | null>(keepHandle(options.handle, options.name))
   // The bytes a new save is checked against: the file as opened, then as last written.
   const base = useRef(options.opened)
   const running = useRef<Promise<boolean> | null>(null)
@@ -140,6 +146,8 @@ export function useWordFile(options: WordFileOptions): WordFile {
     update(() => setError(null))
     let dest: FileSystemFileHandle | null = null
     try {
+      // Permission for the file it goes to first: asking for it needs the click that started this.
+      if (canPick() && !asNew && target.current) await allowWrite(target.current.handle)
       update(() => setSaving(true))
       const ready = await prepare()
 

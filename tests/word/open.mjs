@@ -119,3 +119,39 @@ export const breakEditor = (page, bytes) => page.evaluate((base64) => {
     return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)).buffer
   }
 }, Buffer.from(bytes).toString('base64'))
+
+/**
+ * Gives the page a window.launchQueue, as an installed web app has. Call it before the page
+ * opens; launchFile() then hands the page a file as the operating system would.
+ */
+export const stubLaunchQueue = (page) => page.addInitScript(() => {
+  // Chrome has its own launchQueue, a read-only property: replace it.
+  Object.defineProperty(window, 'launchQueue', { configurable: true, value: { setConsumer: (consumer) => { window.__launch = consumer } } })
+})
+
+/**
+ * Puts bytes on the pretend disk and hands the page a handle to that file, as opening a file
+ * from the file manager does. `permission` answers the handle's permission questions:
+ * { query, request } with the states to give, or null for granted.
+ */
+export async function launchFile(page, name, bytes, { permission = null } = {}) {
+  // The app registers its consumer once its first effects have run.
+  await page.waitForFunction(() => typeof window.__launch === 'function')
+  await page.evaluate(async ({ name, base64, permission }) => {
+    const data = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+    const disk = window.__disk
+    // The picker only makes the handle; the pretend dialog is not counted as a dialog.
+    const { pick, picks } = disk
+    disk.pick = name
+    const handle = await window.showSaveFilePicker({ suggestedName: name })
+    disk.pick = pick
+    picks.length = picks.length - 1
+    // After the pretend dialog, which empties the file it is given.
+    disk.files[name] = { bytes: data, modified: Date.now() - 1000 }
+    if (permission) {
+      handle.queryPermission = async () => permission.query
+      handle.requestPermission = async () => permission.request
+    }
+    await window.__launch({ files: [handle] })
+  }, { name, base64: Buffer.from(bytes).toString('base64'), permission })
+}

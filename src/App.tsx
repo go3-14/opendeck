@@ -1,5 +1,6 @@
 import { Suspense, lazy, useRef, useState } from 'react'
 import { PasswordDialog } from '@/components/PasswordDialog'
+import { Button } from '@/components/ui/button'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { DocumentView } from '@/components/viewer/DocumentView'
 import { FileInput } from '@/components/viewer/FileInput'
@@ -10,9 +11,25 @@ import { useDragDrop } from '@/hooks/useDragDrop'
 import { useLaunchQueue } from '@/hooks/useLaunchQueue'
 import { useOpenFromUrl } from '@/hooks/useOpenFromUrl'
 import { useRecent } from '@/hooks/useRecent'
+import type { WordViewProps } from '@/word/WordView'
 
 // The Word screen and its editor are a separate download, fetched when a Word file opens.
-const WordView = lazy(() => import('@/word/WordView'))
+// If they cannot be loaded (offline before the first use, or files of an older version
+// gone from the server), the page says so instead of staying empty.
+const WordView = lazy(() => import('@/word/WordView').catch((err) => {
+  console.error('[Opendeck] Could not load the Word editor:', err)
+  return { default: WordLoadFailed }
+}))
+
+/** Shown in place of the Word screen when its code cannot be loaded. Nothing is open yet, so nothing is lost. */
+function WordLoadFailed(_props: WordViewProps) {
+  return (
+    <div role="alert" className="m-auto flex max-w-md flex-col items-start gap-4 p-6">
+      <p className="text-sm">Opendeck could not load its Word editor. Check your connection and reload the page. If that does not help, close every Opendeck window and open it again.</p>
+      <Button onClick={() => window.location.reload()}>Reload</Button>
+    </div>
+  )
+}
 
 /**
  * The viewer page. Each area keeps its state in its own hook (src/hooks/) and draws
