@@ -68,9 +68,43 @@ function useWordLinkJump() {
   }, [editor, editing])
 }
 
+/**
+ * Keeps Shift+End inside its paragraph. On a paragraph's last line the library also selects
+ * the paragraph's end, so typing next joined two paragraphs, and in a table cell the
+ * selection grew to the whole cell, so the next letter replaced everything in it.
+ */
+function useShiftEndInParagraph() {
+  const editor = useDocxEditor()
+  const editing = useWordEditing()
+  useEffect(() => {
+    const surface = editor?.surface
+    if (!editor || !surface || !editing) return
+    const isShiftEnd = (e: KeyboardEvent) =>
+      e.shiftKey && !e.ctrlKey && !e.altKey && ((e.key === 'End' && !e.metaKey) || (e.key === 'ArrowRight' && e.metaKey))
+    let before: ReturnType<typeof surface.state>['selection'] | null = null
+    const onBefore = (e: KeyboardEvent) => { before = isShiftEnd(e) ? surface.state().selection : null }
+    // The library has moved the selection by the time the key reaches the window.
+    const onAfter = (e: KeyboardEvent) => {
+      if (!before || !isShiftEnd(e)) return
+      const { anchor, head } = before
+      const now = surface.state().selection
+      if (!now || (now.head.paragraphId === head.paragraphId && now.anchor.paragraphId === anchor.paragraphId && now.anchor.offset === anchor.offset)) return
+      const end = editor.getParagraphText(head.paragraphId)?.text.length
+      if (end !== undefined) surface.setSelection({ anchor, head: { paragraphId: head.paragraphId, offset: end } })
+    }
+    window.addEventListener('keydown', onBefore, true)
+    window.addEventListener('keydown', onAfter)
+    return () => {
+      window.removeEventListener('keydown', onBefore, true)
+      window.removeEventListener('keydown', onAfter)
+    }
+  }, [editor, editing])
+}
+
 /** The scrolling page area. */
 export function WordPages() {
   useWordLinkJump()
+  useShiftEndInParagraph()
   return (
     <DocxEditor.Viewport className="opendeck-word-pages" style={{ flex: 1, minHeight: 0 }}>
       <DocxEditor.Content />

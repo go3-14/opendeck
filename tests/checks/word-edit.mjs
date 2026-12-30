@@ -446,6 +446,27 @@ export default async function run() {
 
   // ── Network and console ────────────────────────────────────────────────────
   check('word edit: no request to another origin during the editing checks', outside.length === 0, [...new Set(outside)].slice(0, 3).join(' '))
+  // Shift+End selects to the end of the line's own paragraph. It must not take the paragraph's
+  // end with it (typing would join two paragraphs) or, in a table, the whole cell.
+  for (const [file, where, kept] of [
+    ['01-plain.docx', 'EDITME', 'EDITME'],
+    ['04-tables.docx', 'Inner B2', 'Inner'],
+    ['23-resume.docx', 'project repository', 'Ada Lovelace'],
+  ]) {
+    await open(file)
+    const line = page.locator('.opendeck-word-pages .docx-line', { hasText: where }).first()
+    await line.click()
+    await page.keyboard.press('End')
+    for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('Shift+End')
+    await page.keyboard.type('Q')
+    await page.waitForTimeout(400)
+    const now = await save(page)
+    check(`word keys: Shift+End and a letter in ${file} replaces only the end of the line`,
+      paragraphs(now) === paragraphs(start) && (await pageText(page)).includes(kept) && Math.abs(xmlText(now).length - xmlText(start).length) < 400,
+      `${paragraphs(start)} paragraphs before, ${paragraphs(now)} after`)
+  }
+
   const unexpected = problems.filter((p) => !EXPECTED.test(p))
   check('word edit: no console errors except the expected ones', unexpected.length === 0, unexpected.slice(0, 3).join(' | '))
 
