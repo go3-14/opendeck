@@ -5,7 +5,7 @@ import { MonitorIcon, MoonIcon, SunIcon } from '@/components/ui/icons'
 import { Separator } from '@/components/ui/separator'
 import type { RecentEntry } from '@/lib/recent'
 import { nextTheme, setTheme, useTheme } from '@/lib/theme'
-import { useWordEditor, useWordStatus, useWordZoom } from '@/word/editor'
+import { useWordEditor, useWordLayingOut, useWordStatus, useWordZoom } from '@/word/editor'
 import { WordMenu } from '@/word/WordMenu'
 import { useWordShortcuts } from '@/word/useWordShortcuts'
 
@@ -32,9 +32,10 @@ export function WordHeader({
   const zoom = useWordZoom()
   // Documents open at 100%, or smaller when the window is narrow: a fit with an upper limit.
   const fitted = zoom.mode.type === 'fit' && zoom.mode.maxZoom !== 1
-  const { pages } = useWordStatus()
+  const { pages, opening } = useWordStatus()
+  const layingOut = useWordLayingOut()
   const [jumping, setJumping] = useState(false)
-  const settled = useSettledTotal(pages)
+  const settled = opening || layingOut ? null : pages
   const editor = useWordEditor()
   const page = useViewportPage(editor, [pages, zoom.zoom])
 
@@ -67,8 +68,10 @@ export function WordHeader({
           settled={settled}
           jumping={jumping}
           setJumping={setJumping}
-          // Pages not drawn yet are laid out by the library first, so the jump still lands.
-          goTo={(n) => editor?.scrollToPage(n)}
+          goTo={(n) => {
+            // A page that is not laid out yet is scrolled to by the library once it is.
+            editor?.scrollToPage(Math.max(1, settled === null ? n : Math.min(settled, n)))
+          }}
         />
         <Separator orientation="vertical" className="mx-2 h-5" />
         <Tip label="Zoom out (−)">
@@ -136,22 +139,6 @@ function useViewportPage(editor: ReturnType<typeof useWordEditor>, deps: unknown
   return page
 }
 
-/**
- * The page total once it stops changing. The library lays out long documents in the
- * background, so the total grows at first. It is shown after one quiet second; a change of
- * more than one page after that goes back to unknown until it settles again.
- */
-function useSettledTotal(total: number): number | null {
-  const [settled, setSettled] = useState<number | null>(null)
-  useEffect(() => {
-    setSettled((s) => (s !== null && Math.abs(total - s) > 1 ? null : s))
-    if (total <= 0) return
-    const timer = window.setTimeout(() => setSettled(total), 1000)
-    return () => window.clearTimeout(timer)
-  }, [total])
-  return settled
-}
-
 interface PageNumberProps {
   page: number
   pages: number
@@ -200,7 +187,7 @@ function PageNumber({ page, pages, settled, jumping, setJumping, goTo }: PageNum
       pages={pages}
       onDone={(n) => {
         // Enter or Escape: close and give the keyboard back to the counter.
-        if (n !== null) goTo(Math.max(1, Math.min(Math.max(1, pages), n)))
+        if (n !== null) goTo(n)
         refocus.current = true
         setJumping(false)
       }}

@@ -15,7 +15,7 @@ export default async function run() {
   const problems = watch(page)
 
   const counterText = () => page.locator(COUNTER).innerText()
-  // The total is shown after it has been quiet for a second.
+  // The total is shown once every page is laid out.
   const settled = () => page.waitForFunction((sel) => /\/ \d+/.test(document.querySelector(sel)?.textContent || ''), COUNTER, { timeout: 30000 })
   const pct = () => page.getByText(/^\d+%$/).innerText()
   const pageWidth = () => page.evaluate(() => document.querySelector('.docx-page').getBoundingClientRect().width)
@@ -52,6 +52,31 @@ export default async function run() {
   await page.keyboard.type('3')
   await page.keyboard.press('Escape')
   check('header: Escape cancels the page field', !(await fieldOpen()) && (await counterText()).startsWith(`${longTotal} /`))
+
+  // On a slow computer the total must stay unknown until it is final, and a jump made
+  // meanwhile must still land on the page asked for.
+  const slow = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+  await slow.addInitScript((sel) => {
+    window.__seen = new Set()
+    const look = () => {
+      const text = document.querySelector(sel)?.textContent
+      if (text) window.__seen.add(text.split('/')[1].trim())
+      requestAnimationFrame(look)
+    }
+    look()
+  }, COUNTER)
+  const cdp = await slow.context().newCDPSession(slow)
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 })
+  await openWord(slow, sample('25-long-report.docx'))
+  await slow.keyboard.press('Control+g')
+  await slow.keyboard.type('150')
+  const early = await slow.evaluate((sel) => document.querySelector(sel)?.parentElement.textContent, PAGE_FIELD)
+  await slow.keyboard.press('Enter')
+  const landed = await slow.waitForFunction((sel) => /^150 \/ \d/.test(document.querySelector(sel)?.textContent || ''), COUNTER, { timeout: 40000 }).then(() => true, () => false)
+  check('header: a jump while pages are being laid out lands', landed, `total then: ${early}; now ${await slow.locator(COUNTER).innerText().catch(() => 'no counter')}`)
+  const seen = await slow.evaluate(() => [...window.__seen])
+  check('header: no unfinished total is shown', seen.every((t) => t === '…' || t === longTotal), seen.join(', '))
+  await slow.close()
 
   await page.click(COUNTER)
   await page.keyboard.type('7')

@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import { check, browser, watch, work, finish } from '../harness.mjs'
+import { check, browser, watch, work } from '../harness.mjs'
 import { openWord, wordSamples } from '../word/open.mjs'
 
 const NOTICE = 'Not shown here:'
