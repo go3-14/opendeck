@@ -15,8 +15,8 @@ const Code = ({ children }: { children: ReactNode }) => (
 )
 
 const parts = [
-  { name: 'Service worker', file: 'public/background.js', text: 'Runs in the background of the extension. Notices presentation and PDF downloads and right-clicked links, fetches the file and hands it over.' },
-  { name: 'Viewer app', file: 'src/', text: 'The page you see: slide list, slide, search, slideshow, settings, printing and export. Built with React.' },
+  { name: 'Service worker', file: 'public/background.js', text: 'Runs in the background of the extension. Notices presentation, PDF and Word downloads and right-clicked links, fetches the file and hands it over.' },
+  { name: 'Viewer app', file: 'src/', text: 'The page you see: slide list, slide, search, slideshow, settings, printing and export. Built with React. It also holds the Word screen, which edits and saves Word files.' },
   { name: 'Renderer', file: 'src/renderer/', text: 'Turns the bytes of a presentation into slides and draws them on a canvas. Plain JavaScript with no dependency on the interface.' },
 ]
 
@@ -55,6 +55,13 @@ const stages: { title: string; file: string; text: ReactNode }[] = [
   },
 ]
 
+const wordSteps = [
+  { title: 'Read', text: 'The pages are laid out by an open-source editor library, loaded only for Word files' },
+  { title: 'Edit', text: 'Changes are made on the page; unsaved changes are kept on this device' },
+  { title: 'Check', text: 'Before a write, every part of the original must still be there, or nothing is written' },
+  { title: 'Save', text: 'The file you chose is written and read back to check its size' },
+]
+
 const details = [
   ['A slide never appears in pieces', 'If you page on before a slide is finished, the stale drawing is thrown away and the canvas is not touched. Finished slides are cached so paging back is instant.'],
   ['Dark mode without extra drawing code', 'Every colour is flipped in lightness as it is set, keeping hue and transparency. Pictures are drawn as they are. PDF pages use a canvas filter.'],
@@ -69,6 +76,7 @@ const support: [string, string, string][] = [
   ['Shapes', 'Many presets, freeform paths, groups, rotation, connectors, shadows', 'Glow, reflection, 3D'],
   ['Pictures', 'PNG, JPEG, GIF, BMP, WebP, SVG, with cropping', 'EMF, WMF'],
   ['Tables', 'Table styles, banding, merged cells, borders and fills', ''],
+  ['Word documents', 'Text and styles, lists, tables, pictures, text boxes, headers and footers, notes, contents, form controls, common charts; editing and saving', 'Editing comments and tracked changes, spelling check, .doc, .odt, .rtf'],
   ['Charts', 'Column, bar, line, area, pie, doughnut; clustered and stacked', 'Scatter, bubble, radar, stock, 3D, secondary axes'],
   ['SmartArt', 'Drawn from the copy PowerPoint saves in the file', 'Diagrams saved without one'],
   ['Animation', 'Entrance and exit, by shape or paragraph', 'Emphasis, motion paths, timing, triggers'],
@@ -132,6 +140,13 @@ export function HowItWorks() {
               </li>
             ))}
           </ol>
+        </div>
+      </section>
+
+      <section className={section}>
+        <div className={wrap}>
+          <SectionHead eyebrow="Word documents" title="Editing without Office" sub="The editor library is loaded only when a Word file is opened. Nothing is uploaded, and saving checks the file before it is written." />
+          <Reveal><Chain steps={wordSteps} /></Reveal>
         </div>
       </section>
 
