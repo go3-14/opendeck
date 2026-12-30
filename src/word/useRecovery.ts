@@ -15,7 +15,11 @@ const QUIET_MS = 5000
 /** ...and at the latest this long after the first edit that is not in a copy yet. */
 const MAX_WAIT_MS = 30000
 
-/** Keeps a recovery copy of the open document while it has unsaved changes. */
+/**
+ * Keeps a recovery copy of the open document while it has unsaved changes. The copy goes when
+ * the document is saved, or when it is replaced after `discard` was called. If the screen goes
+ * away for any other reason, such as an error, the copy stays and is offered on the next start.
+ */
 export function useRecovery({ name, recoveryId, file }: RecoveryOptions) {
   const editor = useWordEditor()
   // One ID per open document; a document opened from a copy keeps the copy's ID.
@@ -37,6 +41,8 @@ export function useRecovery({ name, recoveryId, file }: RecoveryOptions) {
   // Set when the document is replaced: no copy is written after that.
   const stopped = useRef(false)
   const warned = useRef(false)
+  // Set when the user chose to lose the changes, until the next edit.
+  const discarded = useRef(false)
 
   const queue = (task: () => Promise<void>) => {
     chain.current = chain.current.then(task).catch(() => {})
@@ -100,6 +106,11 @@ export function useRecovery({ name, recoveryId, file }: RecoveryOptions) {
   })
 
   useEffect(() => {
+    // The other file may have failed to open: editing goes on, and so does keeping copies.
+    discarded.current = false
+  }, [file.revision])
+
+  useEffect(() => {
     if (file.state === 'saved') {
       clearTimers()
       dropSaved()
@@ -119,9 +130,12 @@ export function useRecovery({ name, recoveryId, file }: RecoveryOptions) {
       release()
       stopped.current = true
       clearTimers()
-      // The document was replaced, so its copy goes. React's StrictMode runs this cleanup and
-      // the effect again at once: the drop waits a tick, and the remount above cancels it.
+      if (!discarded.current) return
+      // React's StrictMode runs this cleanup and the effect again at once: the drop waits a
+      // tick, and the remount above cancels it.
       dropTimer.current = setTimeout(() => queue(() => dropCopy(id)), 0)
     }
   }, [id])
+
+  return { discard: () => { discarded.current = true } }
 }

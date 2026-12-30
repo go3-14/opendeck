@@ -66,7 +66,7 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
   const [searchOpen, setSearchOpen] = useState(false)
   const locked = useWordProtected()
   const file = useWordFile({ opened: bytes, name: doc.filename, recovered: doc.recoveryId !== null, onSaved: doc.markSaved })
-  useRecovery({ name: doc.filename, recoveryId: doc.recoveryId, file })
+  const { discard } = useRecovery({ name: doc.filename, recoveryId: doc.recoveryId, file })
   const { print, preparing, pages } = useWordPrint({ bytes, edited: file.revision > 0, onError: doc.setError })
   const unsaved = file.state === 'changed' || file.state === 'saving'
 
@@ -74,12 +74,15 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
   // asks before the tab closes.
   const [leaving, setLeaving] = useState<((leave: boolean) => void) | null>(null)
   const { setLeaveCheck } = doc
+  const discardCopy = useRef(discard)
+  useEffect(() => { discardCopy.current = discard })
   const latest = useRef(file)
   useEffect(() => { latest.current = file })
   useEffect(() => {
     setLeaveCheck(async () => !latest.current.hasUnsaved() || await new Promise<boolean>((resolve) => {
       setLeaving(() => (leave: boolean) => {
         setLeaving(null)
+        if (leave) discardCopy.current()
         resolve(leave)
       })
     }))
