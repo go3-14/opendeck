@@ -9,6 +9,7 @@ import { WordEditor, WordPages, useWordStatus, type OpenFailure } from '@/word/e
 import { WordHeader } from '@/word/WordHeader'
 import { WordNotice } from '@/word/WordNotice'
 import { WordOutline } from '@/word/WordOutline'
+import { useWordPrint } from '@/word/WordPrint'
 import { WordSearchBar } from '@/word/WordSearchBar'
 
 export interface WordViewProps {
@@ -49,6 +50,7 @@ function WordScreen({ doc, bytes, recent, dragging, onChooseFile, onOpenSettings
   const { opening, failure } = useWordStatus()
   const [outlineOpen, setOutlineOpen] = useState(true)
   const [searchOpen, setSearchOpen] = useState(false)
+  const { print, preparing, pages } = useWordPrint({ bytes, onError: doc.setError })
 
   useEffect(() => {
     document.title = `${doc.filename} – Opendeck`
@@ -69,7 +71,10 @@ function WordScreen({ doc, bytes, recent, dragging, onChooseFile, onOpenSettings
         onOpenRecent={(entry) => void doc.openRecent(entry)}
         onChooseFile={onChooseFile}
         onOpenSettings={onOpenSettings}
+        onPrint={() => void print()}
       />
+      {preparing && <p role="status" className="border-b bg-muted px-4 py-2 text-sm">Preparing the pages to print…</p>}
+      {pages}
       {searchOpen && <WordSearchBar onClose={() => setSearchOpen(false)} />}
       {doc.error && (
         <ErrorAlert error={doc.error} onDismiss={() => doc.setError(null)} className="rounded-none border-x-0 border-t-0" />

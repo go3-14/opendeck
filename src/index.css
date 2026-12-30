@@ -141,6 +141,11 @@
   margin: 0;
 }
 
+/* Word pages, painted for printing only (src/word/print.ts sets each sheet's size). */
+.word-print {
+  display: none;
+}
+
 @media print {
   html,
   body {
@@ -295,4 +300,47 @@
 }
 .textLayer .markedContent {
   display: contents;
+}
+
+@media print {
+  /* Paper is white: the app's dark colours must not reach the pages. */
+  .word-print {
+    display: block;
+    color: #000;
+    color-scheme: light;
+  }
+
+  /* Anything before the first page, even without height, would add an empty sheet. */
+  body:has(> .word-print > *) > :not(.word-print) {
+    display: none;
+  }
+
+  .word-print .docx-pages {
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    transform: none !important;
+  }
+
+  .word-print .docx-page {
+    position: relative !important;
+    inset: auto !important;
+    margin: 0 !important;
+    overflow: hidden;
+    border: 0 !important;
+    box-shadow: none !important;
+    break-after: page;
+    break-inside: avoid;
+    print-color-adjust: exact;
+  }
+
+  .dark .word-print .docx-drawing-placeholder-card:not([data-docx-customized]) {
+    border-color: #c8c8c8;
+    background: #f3f4f6;
+    color: #6b7280;
+  }
+
+  .word-print .docx-page:last-child {
+    break-after: auto;
+  }
 }

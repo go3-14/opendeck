@@ -12,6 +12,7 @@ export interface WordHeaderProps {
   onOpenRecent: (entry: RecentEntry) => void
   onChooseFile: () => void
   onOpenSettings: () => void
+  onPrint: () => void
 }
 
 /** The toolbar above an open Word document. */
