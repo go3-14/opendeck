@@ -7,6 +7,7 @@ import { REPORT_URL } from '@/components/viewer/MoreMenu'
 import { mimeFor, saveBlob } from '@/lib/download'
 import type { RecentEntry } from '@/lib/recent'
 import { setInvertSlides, useTheme } from '@/lib/theme'
+import { useWordEditing, useWordEditor } from '@/word/editor'
 
 interface Props {
   original: { bytes: ArrayBuffer; name: string } | null
@@ -37,6 +38,7 @@ export function WordMenu({ original, recent, onOpenRecent, onChooseFile, onNewWo
         <DropdownMenuItem onClick={onNewWord}>New Word document</DropdownMenuItem>
         <RecentMenuGroup recent={recent} onOpen={onOpenRecent} />
         {onSaveAs && <DropdownMenuItem onClick={onSaveAs}>Save as…</DropdownMenuItem>}
+        <UpdateContentsItem />
         <DropdownMenuItem onClick={onPrint}>Print…</DropdownMenuItem>
         <DropdownMenuItem disabled={!original} onClick={downloadOriginal}>Download original</DropdownMenuItem>
         <DropdownMenuCheckboxItem checked={invertSlides} onCheckedChange={setInvertSlides}>
@@ -49,4 +51,16 @@ export function WordMenu({ original, recent, onOpenRecent, onChooseFile, onNewWo
       </DropdownMenuContent>
     </DropdownMenu>
   )
+}
+
+/**
+ * Refreshes the contents table's titles and page numbers. Shown only while editing a document
+ * that has one. It is a child of the menu so it is checked each time the menu opens.
+ */
+function UpdateContentsItem() {
+  const editor = useWordEditor()
+  const editing = useWordEditing()
+  const surface = editor?.surface
+  if (!editing || !surface?.hasTableOfContents()) return null
+  return <DropdownMenuItem onClick={() => surface.refreshToc(undefined, 'entire')}>Update table of contents</DropdownMenuItem>
 }
