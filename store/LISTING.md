@@ -96,7 +96,7 @@ No account or login is needed.
 
 1. Install and open the extension: a Settings page opens on first install. (Optional features need the two checkboxes there; everything else works without them.)
 2. Click the toolbar icon, choose "Choose file", and select store/sample/Quarterly Business Review.pptx from the source repository (https://github.com/go3-14/opendeck/tree/master/store/sample), or any .pptx file.
-3. Use the slide list, Search (Ctrl+F, try "growth"), and the More menu (copy, print, export). For Word: open any .docx file (or choose New Word document in the More menu), choose Edit, type, and press Ctrl+S. Chrome and Edge ask where to save; Firefox downloads a copy.
+3. Use the slide list, Search (Ctrl+F, try "growth"), and the More menu (copy, print, export). For Word: open any .docx file (or choose New Word document on the start screen), choose Edit, type, and press Ctrl+S. Chrome and Edge ask where to save; Firefox downloads a copy.
 4. Click Present (or press F5) for the slideshow; press S for the speaker view, ? for all shortcuts, Esc to leave.
 5. Optional features: in Settings check "Open downloaded presentations and PDFs", then click a link to any .pptx file on the web; it downloads as usual and also opens in the viewer. "Open downloaded Word files" does the same for .docx files and is a separate setting. Check "Open PDF links in Opendeck", and a link to a .pdf file opens in the viewer instead of the browser's PDF viewer. Right-clicking such a link also offers "Open in Opendeck".
 

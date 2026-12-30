@@ -168,7 +168,7 @@ const tile = ({ w, h, big }) => `
 <div class="copy">
   <div class="icon">${icon}</div>
   <h1>Opendeck</h1>
-  <p>${big ? 'Open PowerPoint files in your browser.<br>Private by design.' : 'Open presentations in your browser.'}</p>
+  <p>${big ? 'PowerPoint, Word and PDF files in your browser.<br>Private by design.' : 'Presentations, Word and PDF files.'}</p>
 </div>
 <div class="shot"><img src="${screenshot}" alt=""></div>`
 
