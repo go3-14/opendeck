@@ -1,8 +1,10 @@
 import {
   openDocumentForExport, openFontBackedDocumentForExport, type FontBackedExportCapabilities, type FontRequest,
 } from '@docx-editor.dev/core/export'
-import { paintSemanticLayout } from '@docx-editor.dev/core/output'
+import { observeUnsupportedElements, paintSemanticLayout, type UnsupportedElementHost } from '@docx-editor.dev/core/output'
+import { openHeadlessDocument } from '@docx-editor.dev/core/store'
 import { packagedFonts } from '@docx-editor.dev/fonts'
+import { altText, archiveOnce, loadChart, paintChart, PX_PER_PT } from './chartSource'
 import type { WordEditorInstance } from './editor'
 
 // Printing a Word document. The editor only draws the pages near the one in view, so the
@@ -11,9 +13,11 @@ import type { WordEditorInstance } from './editor'
 // The layout measures text with the open editor's own measurer, which also knows the fonts
 // installed on this computer, so the printed pages break where the ones on screen do.
 
-/** Pages at 100%: one point is 96/72 CSS pixels. */
-const SCALE = 96 / 72
+/** Charts are pictures on paper too; this many pixels per point is 300 per inch. */
+const CHART_DENSITY = 300 / 72
 
+type View = Extract<ReturnType<typeof openHeadlessDocument>, { ok: true }>['view']
+type XmlNode = ReturnType<View['part']>['root']
 type Layout = Awaited<ReturnType<FontBackedExportCapabilities['layout']>>
 type ImageRecord = Parameters<FontBackedExportCapabilities['validatedImageBytes']>[0]
 
@@ -49,6 +53,49 @@ async function loadFonts(session: FontBackedExportCapabilities, added: FontFace[
   return names
 }
 
+/** Finds the XML element and the part a painted drawing came from. */
+function sourceLookup(view: View) {
+  const found = new Map<string, { node: XmlNode; part: string }>()
+  for (const part of view.currentPackage().parts.values()) {
+    const stack: XmlNode[] = [part.root]
+    while (stack.length) {
+      const node = stack.pop()!
+      if (node.localName === 'drawing') found.set(node.id, { node, part: part.name })
+      for (const child of node.children) if ('children' in child) stack.push(child as XmlNode)
+    }
+  }
+  return found
+}
+
+/** Draws the charts over the library's "not shown" boxes. A chart that cannot be drawn keeps its box. */
+async function drawCharts(root: HTMLElement, bytes: ArrayBuffer) {
+  const hosts = await new Promise<readonly UnsupportedElementHost[]>((resolve) => {
+    let stop: (() => void) | undefined
+    stop = observeUnsupportedElements(root, (list) => {
+      resolve(list)
+      queueMicrotask(() => stop?.())
+    })
+  })
+  const archive = archiveOnce(bytes)
+  await Promise.all(hosts.map(async (host) => {
+    const { graphicKind, source, ownerPartName, bounds } = host.unsupported
+    if (graphicKind !== 'chart' || !source || !bounds) return
+    try {
+      const chart = await loadChart(archive, source, ownerPartName.replace(/^\//, ''))
+      if (!chart) return
+      const canvas = document.createElement('canvas')
+      canvas.setAttribute('role', 'img')
+      canvas.setAttribute('aria-label', chart.title || altText(source) || 'Chart')
+      canvas.style.cssText = 'display:block;width:100%;height:100%'
+      paintChart(canvas, chart, bounds.width, bounds.height, CHART_DENSITY)
+      host.slot.replaceChildren(canvas)
+      host.setCustomized(true)
+    } catch (err) {
+      console.warn('A chart could not be printed:', err)
+    }
+  }))
+}
+
 export interface PrintedDocument {
   pages: number
   /** Removes the pages and everything made for them. */
@@ -70,10 +117,11 @@ export async function paintForPrint(
   // other lays out the pages and hands out their pictures.
   const fontSession = await openFontBackedDocumentForExport(new Uint8Array(bytes.slice(0)), { fonts: packagedFonts(), signal })
   if (!fontSession.ok) throw refused(fontSession.reason)
-  const opened = openDocumentForExport(new Uint8Array(bytes.slice(0)), { measurer: editor.surface?.textMeasurer?.(), producer: 'opendeck-print', signal })
-  if (!opened.ok) {
+  const parsed = openHeadlessDocument(new Uint8Array(bytes.slice(0)))
+  const opened = parsed.ok ? openDocumentForExport(parsed.view, { measurer: editor.surface?.textMeasurer?.(), producer: 'opendeck-print', signal }) : parsed
+  if (!parsed.ok || !opened.ok) {
     fontSession.session.dispose()
-    throw refused(opened.reason)
+    throw refused(parsed.ok ? (opened as { reason: string }).reason : parsed.reason)
   }
   const { session } = opened
   const dispose = () => {
@@ -89,13 +137,16 @@ export async function paintForPrint(
     const names = await loadFonts(fontSession.session, fonts)
     signal?.throwIfAborted()
     const images = pictures(layout)
+    const sources = sourceLookup(parsed.view)
     const root = document.createElement('div')
     root.className = 'docx-pages'
     container.replaceChildren(root)
     paintSemanticLayout(root, layout, {
-      scale: SCALE,
+      scale: PX_PER_PT,
       ariaHidden: true,
       fieldShading: 'never',
+      unsupportedSource: (id) => sources.get(id)?.node ?? null,
+      unsupportedOwnerPartName: (id) => sources.get(id)?.part ?? parsed.view.part().name,
       fontAlias: (family) => names.get(family.toLowerCase()),
       imageUrlPort: {
         create(handle, mime) {
@@ -109,6 +160,7 @@ export async function paintForPrint(
         revoke: (url) => URL.revokeObjectURL(url),
       },
     })
+    if (root.querySelector('.docx-drawing-placeholder-card')) await drawCharts(root, bytes)
     // One named page per sheet size, so mixed portrait and landscape sections print right.
     const sizes = new Map<string, string>()
     layout.pages.forEach((page, i) => {

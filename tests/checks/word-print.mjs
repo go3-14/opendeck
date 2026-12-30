@@ -41,7 +41,7 @@ export default async function run() {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, colorScheme: 'dark' })
   const problems = watch(page)
 
-  for (const file of ['04-tables.docx', '07-images.docx', '19-sections.docx']) {
+  for (const file of ['04-tables.docx', '07-images.docx', '19-sections.docx', '26-charts.docx']) {
     await openWord(page, path.join(dir, file))
     await page.waitForTimeout(500)
     const expected = await pagesOnScreen(page)
@@ -50,6 +50,15 @@ export default async function run() {
       const blank = await page.evaluate(() => [...document.querySelectorAll('.word-print img')].filter((i) => !i.naturalWidth).length)
       const count = await page.locator('.word-print img').count()
       check('word print: pictures are loaded', count > 0 && blank === 0, `${count} pictures, ${blank} blank`)
+    }
+    if (file === '26-charts.docx') {
+      const drawn = await page.locator('.word-print canvas[role=img]').evaluateAll((all) => all.map((c) => {
+        const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height)
+        let ink = 0
+        for (let i = 0; i < data.length; i += 4) if (data[i] < 200) ink++
+        return ink
+      }))
+      check('word print: charts are drawn on paper', drawn.length === 4 && drawn.every((ink) => ink > 500), JSON.stringify(drawn))
     }
     if (file === '04-tables.docx') {
       // The page runs in dark mode: ordinary text must still be black on paper.
