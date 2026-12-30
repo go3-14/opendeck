@@ -25,6 +25,8 @@ const DROPPABLE = [
   /^word\/media\//,
   /^word\/embeddings\//,
   /^word\/charts\//,
+  /^word\/(diagrams|ink|activeX|drawings)\//,
+  /^word\/(afchunk|altChunk)/i,
   /^word\/comments[^/]*\.xml$/,
   /^word\/(footnotes|endnotes)\.xml$/,
   /^word\/(header|footer)[^/]*\.xml$/,
@@ -122,7 +124,7 @@ export async function changedOnDisk(target: SaveTarget): Promise<boolean> {
   } catch (err) {
     // A file that was deleted is written again; the user chose that location.
     if (err instanceof DOMException && err.name === 'NotFoundError') return false
-    throw err
+    throw writeError(err)
   }
 }
 

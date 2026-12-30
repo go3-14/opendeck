@@ -118,11 +118,14 @@ export function useWordFile(options: WordFileOptions): WordFile {
         }
       }
 
-      // The revision is noted as the bytes are taken: edits after this are not in the write.
-      const rev = revisionRef.current
+      let rev = 0
       let bytes: ArrayBuffer | null
       try {
-        bytes = (await editorRef.current?.save()) ?? null
+        // The bytes are the document at the moment of this call, which first commits letters
+        // still waiting to be typed. So the revision is read after it: later edits are not in.
+        const taken = editorRef.current?.save()
+        rev = revisionRef.current
+        bytes = (await taken) ?? null
       } catch (err) {
         console.error('[Opendeck] The editor could not produce the document:', err)
         throw new SaveError(UNKNOWN)

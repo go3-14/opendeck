@@ -87,6 +87,11 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
     }
   }, [unsaved, setLeaveCheck])
 
+  // Asked during a save that then finished: there is nothing left to ask about.
+  useEffect(() => {
+    if (leaving && !unsaved) leaving(true)
+  }, [leaving, unsaved])
+
   // Ctrl+S must never offer to save the web page.
   const save = useRef(file.save)
   useEffect(() => { save.current = file.save })

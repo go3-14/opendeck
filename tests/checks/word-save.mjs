@@ -95,7 +95,7 @@ export default async function run() {
     // Done keeps the document as it is, and a reload shows what was saved.
     await page.getByRole('button', { name: 'Done', exact: true }).click()
     check('save: Done goes back to reading', await page.getByRole('button', { name: 'Edit', exact: true }).count() === 1)
-    await page.waitForFunction(() => /recent=/.test(location.search))
+    await page.waitForFunction(() => /mode=recent&id=/.test(location.search))
     await page.waitForTimeout(500)
     await page.reload()
     await page.waitForFunction(() => document.querySelector('.opendeck-word-pages')?.textContent.includes('EDITME'), null, { timeout: 30000 })
