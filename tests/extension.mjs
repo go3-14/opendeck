@@ -41,14 +41,20 @@ const mf = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'), 'utf8'))
 mf.host_permissions = ['<all_urls>'] // stand-in for the user granting the optional permission
 delete mf.optional_host_permissions
 fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(mf))
-// Keeps the onInstalled listeners, so the test can run them as an update would.
+// Keeps the onInstalled listeners, so the test can run them as an update would; records the
+// link menu items; and exposes the ZIP reader, which is tested directly.
 const mainSw = path.join(ext, 'background.js')
 fs.writeFileSync(mainSw, fs.readFileSync(mainSw, 'utf8').replace("'use strict';", `'use strict';
 self.__installed = []
 {
   const add = chrome.runtime.onInstalled.addListener.bind(chrome.runtime.onInstalled)
   chrome.runtime.onInstalled.addListener = (fn) => { self.__installed.push(fn); add(fn) }
-}`))
+}
+self.__menus = []
+{
+  const create = chrome.contextMenus.create.bind(chrome.contextMenus)
+  chrome.contextMenus.create = (options, callback) => { self.__menus.push(options); return create(options, callback) }
+}`) + '\nself.__zip = { zipEntryNames, zipDocumentKind }\n')
 
 const pdf = path.join(tmp, 'test.pdf')
 execFileSync(process.execPath, [path.join(root, 'tests', 'make-pdf.mjs'), pdf])
@@ -61,6 +67,22 @@ const ppsx = await JSZip.loadAsync(deck).then(async (zip) => {
   zip.file('[Content_Types].xml', types.replace('presentationml.presentation.main+xml', 'presentationml.slideshow.main+xml'))
   return zip.generateAsync({ type: 'nodebuffer' })
 })
+
+// Word samples from the editor's test set: a plain document (its marker words must show in the
+// viewer), the same package as a macro-enabled template, and a ZIP that is no document.
+const wordDir = path.join(tmp, 'word')
+execFileSync(process.execPath, [path.join(root, 'tests', 'word', 'make-samples.mjs'), wordDir])
+const markers = JSON.parse(fs.readFileSync(path.join(wordDir, 'markers.json'), 'utf8'))
+const docx = fs.readFileSync(path.join(wordDir, '01-plain.docx'))
+const WORD_MARKER = markers['01-plain.docx'][0]
+const dotm = await JSZip.loadAsync(docx).then(async (zip) => {
+  const types = await zip.file('[Content_Types].xml').async('string')
+  zip.file('[Content_Types].xml', types.replace(/application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document\.main\+xml/, 'application/vnd.ms-word.template.macroEnabledTemplate.main+xml'))
+  return zip.generateAsync({ type: 'nodebuffer' })
+})
+const plainZip = await new JSZip().file('notes.txt', 'just a zip').generateAsync({ type: 'nodebuffer' })
+const WORD_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+const DOTM_MIME = 'application/vnd.ms-word.template.macroenabled.12'
 
 const SLIDESHOW_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.slideshow'
 // The viewer's full-screen slideshow, which .ppsx files open straight into.
@@ -107,6 +129,21 @@ const server = http.createServer((req, res) => {
     // A slideshow at an address that ends in .ppsx.
     res.writeHead(200, { 'content-type': SLIDESHOW_MIME })
     res.end(ppsx)
+  } else if (req.url.startsWith('/word/letter.docx')) {
+    // A Word file at a .docx address.
+    res.writeHead(200, { 'content-type': WORD_MIME })
+    res.end(docx)
+  } else if (req.url.startsWith('/word-octet')) {
+    // A Word file sent with a generic media type: only the Content-Disposition name says what it is.
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="Octet letter.docx"' })
+    res.end(docx)
+  } else if (req.url.startsWith('/word/template.dotm')) {
+    res.writeHead(200, { 'content-type': DOTM_MIME })
+    res.end(dotm)
+  } else if (req.url.startsWith('/word/plain-zip')) {
+    // A ZIP that is no document, offered under its own name.
+    res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="plain.zip"' })
+    res.end(plainZip)
   } else if (req.url === '/start') {
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end('<!doctype html><title>start</title>')
@@ -304,6 +341,33 @@ const fromHandoff = (v) => !!v && /[?&]mode=intercepted&handoff=[^&]+/.test(v.op
 const describe = (v) => (v ? `opened ${v.opened}, now ${v.tab.url()}, ${v.count} new viewer tab(s)` : 'no viewer tab')
 /** True when the viewer tab opened from a download shows the file in one new tab. */
 const opensOnce = async (v, selector = SLIDE) => fromHandoff(v) && v.count === 1 && (await v.tab.locator(selector).count()) > 0
+// The ZIP reader on real packages, a plain ZIP, cut-off and random bytes: it names the kind of a
+// Word or PowerPoint package, and never throws.
+{
+  const b64 = (buf) => Buffer.from(buf).toString('base64')
+  const random = Buffer.alloc(4096)
+  for (let i = 0; i < random.length; i++) random[i] = (i * 7919 + 13) & 0xff
+  const got = await sw.evaluate((cs) => {
+    const bytes = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0)).buffer
+    const out = {}
+    for (const [k, b] of Object.entries(cs)) out[k] = self.__zip.zipDocumentKind(bytes(b))
+    out.names = self.__zip.zipEntryNames(bytes(cs.docx))
+    return out
+  }, {
+    docx: b64(docx), deck: b64(deck), dotm: b64(dotm), plainZip: b64(plainZip), random: b64(random), empty: '',
+    headerOnly: b64(docx.subarray(0, 40)), noEnd: b64(docx.subarray(0, docx.length - 30)), tail: b64(docx.subarray(0, docx.length - 1)),
+  })
+  check('the ZIP reader names a Word package from its word/ parts', got.docx === 'docx' && got.names.includes('word/document.xml'), JSON.stringify(got.names?.slice(0, 4)))
+  check('the ZIP reader names a presentation from its ppt/ parts', got.deck === 'pptx', String(got.deck))
+  check('a macro-enabled Word template is read as a Word package', got.dotm === 'docx', String(got.dotm))
+  check('a plain ZIP is no document', got.plainZip === null, String(got.plainZip))
+  check('cut-off ZIPs and empty bytes are no document', got.headerOnly === null && got.noEnd === null && got.tail === null && got.empty === null, JSON.stringify([got.headerOnly, got.noEnd, got.tail, got.empty]))
+  check('random bytes are no document, and nothing throws', got.random === null, String(got.random))
+  // The link menu is built at install with the Word types too, and no .zip or .doc links.
+  const firstMenu = await sw.evaluate(() => self.__menus[0]?.targetUrlPatterns ?? [])
+  check('the link menu covers Word links at install', ['*://*/*.docx', '*://*/*.dotm', 'file:///*.docm'].every((p) => firstMenu.includes(p)), JSON.stringify(firstMenu.slice(0, 4)))
+  check('the link menu leaves out .zip and .doc links', !firstMenu.some((p) => /\.zip|\.doc(\?\*)?$/.test(p)))
+}
 {
   await new Promise((r) => setTimeout(r, 1500))
   const pdfUrl = 'http://127.0.0.1:' + port + '/files/test.pdf?x=1&y=2'
@@ -504,6 +568,162 @@ const opensOnce = async (v, selector = SLIDE) => fromHandoff(v) && v.count === 1
 }
 await ctx.close()
 
+// Word files: each kind has its own switch, and a Word download does nothing unless its switch is on.
+const word = await launch(ext, 'word')
+if (!word) check('the extension starts for the Word checks', false)
+else {
+  const WORD = 'main[aria-busy=false] .opendeck-word-pages'
+  const wordText = async (v) => (v ? (await v.tab.locator(WORD).allTextContents()).join(' ') : '')
+  const wordUrl = (id) => 'http://127.0.0.1:' + port + '/word/letter.docx?id=' + id
+  const setStored = (values) => word.api((v) => chrome.storage.local.set(v), values)
+  const lastWorker = () => word.sw
+  const fresh = await word.api(() => chrome.storage.local.get(['openWordDownloads']))
+  check('a new install stores that Word files are not chosen yet', fresh.openWordDownloads === null, JSON.stringify(fresh))
+
+  // Off: a Word download is left to the browser, and presentations still open.
+  await setStored({ openDownloads: true })
+  await sleep(500)
+  let before = new Set(word.ctx.pages())
+  await word.startDownload(wordUrl(1))
+  const offDone = await word.finishedDownload(wordUrl(1))
+  await sleep(2000)
+  check('a Word download does nothing while its setting is not chosen', word.newViewers(before).length === 0 && !!offDone && offDone.exists, JSON.stringify(await word.downloadsFor(wordUrl(1))))
+  before = new Set(word.ctx.pages())
+  await word.startDownload('http://127.0.0.1:' + port + '/octet?id=2')
+  const deckWhileWordOff = await word.newViewerTab(before)
+  check('presentations still open while Word files are off', await opensOnce(deckWhileWordOff), describe(deckWhileWordOff))
+
+  // On: a .docx opens once, shows its text and also completes as a normal download.
+  await setStored({ openWordDownloads: true })
+  await sleep(500)
+  before = new Set(word.ctx.pages())
+  await word.startDownload(wordUrl(3))
+  const docViewer = await word.newViewerTab(before, WORD)
+  const shown = await wordText(docViewer)
+  check('a .docx download opens once and shows its text', (await opensOnce(docViewer, WORD)) && shown.includes(WORD_MARKER), describe(docViewer) + ' ' + WORD_MARKER)
+  const docDone = await word.finishedDownload(wordUrl(3))
+  check('a .docx download also completes as a normal download', !!docDone && docDone.exists, JSON.stringify(await word.downloadsFor(wordUrl(3))))
+
+  // A generic media type: only the Content-Disposition name says it is a Word file.
+  before = new Set(word.ctx.pages())
+  await word.startDownload('http://127.0.0.1:' + port + '/word-octet?id=4')
+  const named = await word.newViewerTab(before, WORD)
+  check('a Word file with a generic media type is found by its Content-Disposition name', await opensOnce(named, WORD), describe(named))
+
+  before = new Set(word.ctx.pages())
+  await word.startDownload('http://127.0.0.1:' + port + '/word/template.dotm?id=5')
+  const template = await word.newViewerTab(before, WORD)
+  check('a macro-enabled .dotm template opens once', await opensOnce(template, WORD), describe(template))
+
+  // A Word file opened from the computer: the copy the browser makes is cancelled, or kept if it had finished.
+  const localDocx = path.join(tmp, 'local-letter.docx')
+  fs.writeFileSync(localDocx, docx)
+  before = new Set(word.ctx.pages())
+  await (await word.ctx.newPage()).goto(pathToFileURL(localDocx).href).catch(() => undefined)
+  const local = await word.newViewerTab(before, WORD)
+  check('a local .docx (file://) opens in the viewer', await opensOnce(local, WORD), describe(local))
+  await sleep(500)
+  const localEntries = await word.downloadsFor(pathToFileURL(localDocx).href)
+  check('a local .docx copy is cancelled, or kept if it had already finished', localEntries.length === 0 || (localEntries.length === 1 && localEntries[0].state === 'complete' && localEntries[0].exists), JSON.stringify(localEntries))
+
+  // Word on, presentations off; then the reverse.
+  await setStored({ openDownloads: false })
+  await sleep(500)
+  before = new Set(word.ctx.pages())
+  await word.startDownload(wordUrl(6))
+  const wordOnly = await word.newViewerTab(before, WORD)
+  check('with presentations off, a .docx still opens', await opensOnce(wordOnly, WORD), describe(wordOnly))
+  before = new Set(word.ctx.pages())
+  await word.startDownload('http://127.0.0.1:' + port + '/octet?id=7')
+  await sleep(2000)
+  check('with presentations off, a presentation opens no viewer tab', word.newViewers(before).length === 0)
+
+  await setStored({ openDownloads: true, openWordDownloads: false })
+  await sleep(500)
+  before = new Set(word.ctx.pages())
+  await word.startDownload(wordUrl(8))
+  await sleep(2000)
+  check('with Word files off, a .docx opens no viewer tab', word.newViewers(before).length === 0)
+  before = new Set(word.ctx.pages())
+  await word.startDownload('http://127.0.0.1:' + port + '/octet?id=9')
+  const deckOnly = await word.newViewerTab(before)
+  check('with Word files off, a presentation still opens', await opensOnce(deckOnly), describe(deckOnly))
+
+  // An update from 1.5.0 (one switch, PDF links set, no Word key): Word stays off, the rest as they were.
+  await setStored({ openDownloads: true, openPdfLinks: true })
+  await word.api(() => chrome.storage.local.remove('openWordDownloads'))
+  await word.sw.evaluate(() => self.__installed.forEach((fn) => fn({ reason: 'update' })))
+  await sleep(1000)
+  const afterUpdate = await word.api(() => chrome.storage.local.get(['openDownloads', 'openWordDownloads', 'openPdfLinks']))
+  check('an update leaves Word files off and the other settings as they were', afterUpdate.openWordDownloads === undefined && afterUpdate.openDownloads === true && afterUpdate.openPdfLinks === true, JSON.stringify(afterUpdate))
+  before = new Set(word.ctx.pages())
+  await word.startDownload(wordUrl(10))
+  await sleep(2000)
+  check('after an update a .docx still opens no viewer tab', word.newViewers(before).length === 0)
+  // The update rebuilds the link menu, so an updated extension has the Word types too.
+  await sleep(500)
+  const updatedMenu = await lastWorker().evaluate(() => self.__menus.at(-1)?.targetUrlPatterns ?? [])
+  check('the link menu covers Word links after an update', ['*://*/*.docx', '*://*/*.docx?*', 'file:///*.dotm'].every((p) => updatedMenu.includes(p)), JSON.stringify(updatedMenu.slice(0, 4)))
+  check('the link menu still leaves out .zip and .doc links after an update', !updatedMenu.some((p) => /\.zip|\.doc(\?\*)?$/.test(p)))
+
+  // A plain ZIP opens nothing, with both kinds on.
+  await setStored({ openWordDownloads: true, openDownloads: true })
+  await sleep(500)
+  const zipUrl = 'http://127.0.0.1:' + port + '/word/plain-zip?id=11'
+  before = new Set(word.ctx.pages())
+  await word.startDownload(zipUrl)
+  const zipDone = await word.finishedDownload(zipUrl)
+  await sleep(2000)
+  check('a plain .zip opens nothing and downloads as usual', word.newViewers(before).length === 0 && !!zipDone && zipDone.exists)
+
+  // The settings page: a change made in another page is followed, and all three off gives access back.
+  const extId = new URL(word.sw.url()).host
+  const settingsPage = async () => {
+    const page = await word.ctx.newPage()
+    await page.addInitScript(() => {
+      window.__removed = []
+      const remove = chrome.permissions.remove.bind(chrome.permissions)
+      chrome.permissions.remove = (...args) => { window.__removed.push(JSON.stringify(args)); return remove(...args) }
+    })
+    await page.goto(`chrome-extension://${extId}/viewer.html?mode=manual&settings=1`)
+    return page
+  }
+  const option = async (page, name) => {
+    const box = page.getByRole('checkbox', { name })
+    await box.waitFor()
+    for (let i = 0; i < 40 && (await box.isDisabled()); i++) await sleep(100)
+    return box
+  }
+  const wordName = /^Open downloaded Word files/
+  const deckName = /^Open downloaded presentations/
+  const pdfName = /^Open PDF links/
+  const first = await settingsPage()
+  const second = await settingsPage()
+  const wordHere = await option(first, wordName)
+  const wordElsewhere = await option(second, wordName)
+  check('the settings show the Word switch on when it is on', await wordHere.isChecked())
+  await wordElsewhere.uncheck()
+  await sleep(500)
+  check('an open settings page follows a Word change made in another', !(await wordHere.isChecked()))
+  await wordElsewhere.check()
+  await sleep(500)
+  check('the Word switch can be turned on again from another page', await wordHere.isChecked())
+  const removedCount = () => first.evaluate(() => window.__removed.length)
+  await (await option(first, pdfName)).uncheck()
+  await sleep(500)
+  await (await option(second, wordName)).uncheck()
+  await sleep(500)
+  check('access stays while presentations are still on', (await removedCount()) === 0)
+  await (await option(first, deckName)).uncheck()
+  await sleep(500)
+  const removed = await first.evaluate(() => window.__removed.slice())
+  check('turning all three off gives website access back', removed.length === 1 && removed[0].includes('origins'), JSON.stringify(removed))
+  check('all three switches show off after that', !(await (await option(first, deckName)).isChecked()) && !(await (await option(first, wordName)).isChecked()) && !(await (await option(first, pdfName)).isChecked()))
+  await first.close()
+  await second.close()
+  await word.ctx.close()
+}
+
 // Access to one site only (the browser lets the user limit it): that site's files open here.
 const partExt = path.join(tmp, 'ext-some-sites')
 fs.cpSync(path.join(root, 'dist'), partExt, { recursive: true })
@@ -572,6 +792,11 @@ else {
     }
   }))
   const countNotices = async () => (await notices()).filter((id) => id === 'pptx-needs-access').length
+  const wordUrl = 'http://127.0.0.1:' + port + '/word/letter.docx?id=23'
+  await plain.startDownload(wordUrl)
+  await plain.finishedDownload(wordUrl)
+  await sleep(1500)
+  check('a Word download with its setting off shows no notice at all', (await notices()).length === 0, JSON.stringify(await notices()))
   const firstUrl = 'http://127.0.0.1:' + port + '/dl?id=21'
   await plain.startDownload(firstUrl)
   const firstDone = await plain.finishedDownload(firstUrl)
@@ -599,6 +824,13 @@ else {
     return [...self.__asked]
   })
   check('the link menu asks for the site within the click', JSON.stringify(asked) === '["https://example.com/*"]', JSON.stringify(asked))
+  // A right-click is an explicit choice: a Word link asks for access whatever the Word setting says.
+  const askedWord = await worker.evaluate(() => {
+    self.__asked.length = 0
+    self.__menu({ menuItemId: 'open-in-viewer', linkUrl: 'https://example.com/a/letter.docx' }, {})
+    return [...self.__asked]
+  })
+  check('a right-clicked Word link asks for the site whatever the Word setting', JSON.stringify(askedWord) === '["https://example.com/*"]', JSON.stringify(askedWord))
   await plain.ctx.close()
 }
 
