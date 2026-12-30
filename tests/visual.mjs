@@ -7,10 +7,15 @@
 //   npm run test:visual -- --update        (re)write the reference images
 //   npm run test:visual -- --allow-missing don't fail when a reference is missing
 //                                          (new images go to tests/output/new/ instead)
+//   npm run test:visual -- --word-only     only the Word pages (with --update: only their references)
 //
 // Fonts differ between operating systems, so references are kept per platform
 // (tests/baseline/win32, linux, darwin). A slide fails when more than 1% of its
 // pixels differ; a diff image is written to tests/output/diff/ for inspection.
+//
+// Word pages (word-*.png) are pictures of one .docx page element. They are taken on linux
+// only, in a Chrome that sees just the fonts Opendeck bundles (see wordFontConfig), so the
+// result does not depend on what the computer has installed.
 
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -31,6 +36,7 @@ if (!fs.existsSync(path.join(dist, 'viewer.html'))) {
 
 const update = process.argv.includes('--update')
 const allowMissing = process.argv.includes('--allow-missing')
+const wordOnly = process.argv.includes('--word-only')
 const MAX_DIFF = 0.01 // fraction of pixels allowed to differ
 
 const baselineDir = path.join(root, 'tests', 'baseline', process.platform)
@@ -62,7 +68,90 @@ let failed = 0
 let missing = 0
 let passed = 0
 
-for (const [name, file] of decks) {
+/** Compares one picture with its reference (or writes it, with --update). Same rules as the slides. */
+function judge(id, actual) {
+  const ref = path.join(baselineDir, `${id}.png`)
+  if (update) {
+    fs.mkdirSync(baselineDir, { recursive: true })
+    fs.writeFileSync(ref, actual)
+    console.log(`wrote  ${id}`)
+    return
+  }
+  if (!fs.existsSync(ref)) {
+    missing++
+    fs.mkdirSync(path.join(outDir, 'new'), { recursive: true })
+    fs.writeFileSync(path.join(outDir, 'new', `${id}.png`), actual)
+    console.log(`${allowMissing ? 'NEW ' : 'FAIL'}  ${id}  (no reference image)`)
+    if (!allowMissing) failed++
+    return
+  }
+  const a = decode(actual)
+  const b = decode(fs.readFileSync(ref))
+  if (a.width !== b.width || a.height !== b.height) {
+    console.log(`FAIL  ${id}  (size ${a.width}x${a.height}, expected ${b.width}x${b.height})`)
+    failed++
+    return
+  }
+  const diff = new PNG({ width: a.width, height: a.height })
+  const bad = pixelmatch(a.data, b.data, diff.data, a.width, a.height, { threshold: 0.1 })
+  const ratio = bad / (a.width * a.height)
+  if (ratio > MAX_DIFF) {
+    fs.mkdirSync(path.join(outDir, 'diff'), { recursive: true })
+    fs.writeFileSync(path.join(outDir, 'diff', `${id}.png`), PNG.sync.write(diff))
+    fs.writeFileSync(path.join(outDir, 'diff', `${id}-actual.png`), actual)
+    console.log(`FAIL  ${id}  (${(ratio * 100).toFixed(2)}% of pixels differ)`)
+    failed++
+  } else {
+    passed++
+    console.log(`PASS  ${id}  (${(ratio * 100).toFixed(2)}%)`)
+  }
+}
+
+// ─── Word pages ───────────────────────────────────────────────────────────────
+
+/** The Word samples pictured: [sample, 'first' page or 'all' pages]. */
+const WORD_PAGES = [
+  ['02-styles', 'first'],
+  ['04-tables', 'first'],
+  ['05-textboxes', 'first'],
+  ['06-tabs', 'first'],
+  ['08-headers-footers', 'first'],
+  ['09-footnotes-endnotes', 'first'],
+  ['10-toc', 'first'],
+  ['18-form-controls', 'first'],
+  ['19-sections', 'all'],
+  ['23-resume', 'first'],
+  ['26-charts', 'first'],
+]
+
+/**
+ * A fontconfig file that lists only the fonts Opendeck bundles, plus the names the samples
+ * use (Verdana, Georgia, Arial, ...) mapped to the bundled font with the same metrics. Without
+ * it, a name the computer has installed (Verdana, Consolas) would be drawn in that font.
+ */
+function wordFontConfig(fontsDir, cacheDir) {
+  const alias = (from, to) => `  <alias binding="same"><family>${from}</family><prefer><family>${to}</family></prefer></alias>`
+  return [
+    '<?xml version="1.0"?>',
+    '<!DOCTYPE fontconfig SYSTEM "fonts.dtd">',
+    '<fontconfig>',
+    `  <dir>${fontsDir}</dir>`,
+    `  <cachedir>${cacheDir}</cachedir>`,
+    alias('Arial', 'Liberation Sans'),
+    alias('Helvetica', 'Liberation Sans'),
+    alias('Verdana', 'Liberation Sans'),
+    alias('Times New Roman', 'Liberation Serif'),
+    alias('Georgia', 'Liberation Serif'),
+    alias('Courier New', 'Liberation Mono'),
+    alias('Consolas', 'Liberation Mono'),
+    alias('Calibri', 'Carlito'),
+    alias('Cambria', 'Caladea'),
+    '</fontconfig>',
+    '',
+  ].join('\n')
+}
+
+for (const [name, file] of wordOnly ? [] : decks) {
   await page.goto(`${server.url}/viewer.html?mode=manual`)
   await page.setInputFiles('input[type=file]', file)
   await page.waitForSelector('[aria-label="Slide 1"]', { timeout: 60000 })
@@ -113,6 +202,41 @@ for (const [name, file] of decks) {
       console.log(`PASS  ${id}  (${(ratio * 100).toFixed(2)}%)`)
     }
   }
+}
+
+if (process.platform !== 'linux') {
+  console.log('\nSKIP  Word pages: their references are kept for linux only')
+} else {
+  const wordDir = path.join(work, 'word')
+  execFileSync(process.execPath, [path.join(root, 'tests', 'word', 'make-samples.mjs'), wordDir], { stdio: 'pipe' })
+  const fontsConf = path.join(work, 'fonts.conf')
+  fs.mkdirSync(path.join(work, 'fc-cache'), { recursive: true })
+  fs.writeFileSync(fontsConf, wordFontConfig(path.join(root, 'node_modules', '@docx-editor.dev', 'fonts', 'assets'), path.join(work, 'fc-cache')))
+  const wordBrowser = await launchChrome({ env: { ...process.env, FONTCONFIG_FILE: fontsConf } })
+  // Tall enough for a whole Letter page (1056 px at 100%): an element screenshot cannot go past the viewport.
+  const wordPage = await wordBrowser.newPage({ viewport: { width: 1400, height: 1300 }, deviceScaleFactor: 1 })
+  const totalOf = () => wordPage.getAttribute('button[aria-label^="Go to page"]', 'aria-label').then((label) => Number(label.match(/ of (\d+)$/)?.[1] ?? 0))
+
+  for (const [sample, which] of WORD_PAGES) {
+    await wordPage.goto(`${server.url}/viewer.html`)
+    await wordPage.setInputFiles('input[type=file]', path.join(wordDir, `${sample}.docx`))
+    // The page count is shown once every page is laid out; the fonts must be in before the pictures.
+    await wordPage.waitForFunction(() => /of \d+$/.test(document.querySelector('button[aria-label^="Go to page"]')?.getAttribute('aria-label') || ''), null, { timeout: 120000 })
+    await wordPage.evaluate(() => document.fonts.ready)
+    await wordPage.mouse.move(0, 0)
+    await wordPage.waitForTimeout(800)
+    const total = await totalOf()
+    const count = which === 'all' ? total : 1
+    await wordPage.waitForFunction((n) => document.querySelectorAll('.docx-page').length >= n, count, { timeout: 60000 })
+    const zoom = (await wordPage.locator('header').innerText()).match(/\d+%/)?.[0] ?? '?'
+    console.log(`      ${sample}: ${total} pages, zoom ${zoom}`)
+
+    for (let n = 1; n <= count; n++) {
+      const actual = await wordPage.locator('.docx-page').nth(n - 1).screenshot()
+      judge(`word-${sample}-${String(n).padStart(2, '0')}`, actual)
+    }
+  }
+  await wordBrowser.close()
 }
 
 await browser.close()
