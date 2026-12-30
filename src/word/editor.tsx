@@ -103,6 +103,24 @@ export function useWordLayingOut() {
   return layingOut
 }
 
+/**
+ * Makes the selection fit for a link. Shift+End at the end of a paragraph also selects the
+ * paragraph's end, which reaches into the next one, and the library refuses a link over two
+ * paragraphs. Returns a function to call before the link box opens.
+ */
+export function useFitSelectionForLink() {
+  const editor = useDocxEditor()
+  return () => {
+    const surface = editor?.surface
+    const selection = surface?.state().selection
+    if (!editor || !surface || !selection || /\n./s.test(surface.selectedText())) return
+    const { anchor, head } = selection
+    if (anchor.paragraphId === head.paragraphId || head.offset !== 0) return
+    const length = editor.getParagraphText(anchor.paragraphId)?.text.length ?? 0
+    if (length > anchor.offset) surface.setSelection({ anchor, head: { paragraphId: anchor.paragraphId, offset: length } })
+  }
+}
+
 /** The library's toolbar parts (Bold, FontFamily, ...). WordToolbar arranges them. */
 export const WordFormatting = DocxEditor.Toolbar
 

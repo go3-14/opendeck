@@ -174,7 +174,12 @@ export default async function run() {
     await p.goto(base)
     await p.getByRole('button', { name: NEW, exact: true }).click()
     await p.waitForSelector(PAGE)
-    const box = await p.locator(PAGE).boundingBox()
+    // The page is drawn again once its fonts are in, so read it when it has a size.
+    const size = await p.waitForFunction((selector) => {
+      const r = document.querySelector(selector)?.getBoundingClientRect()
+      return r && r.height > 0 && r.width > 0 ? { height: r.height, width: r.width } : null
+    }, PAGE)
+    const box = await size.jsonValue()
     await ctx.close()
     return paperRatio(box)
   }

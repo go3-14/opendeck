@@ -90,7 +90,13 @@ export default async function run() {
     return true
   }
   /** Whether the document, as saved now, differs from `base`. */
-  const differs = async (base) => damage(base, await save(page))
+  const differs = async (base) => {
+    // Undo leaves the definition of a list and the address of a link behind, for Redo. They
+    // are unused, and fine, only when the text itself is back to what it was.
+    const found = damage(base, await save(page))
+    if (found.some((d) => d.startsWith('word/document.xml:'))) return found
+    return found.filter((d) => !/numbering.*(gained|part added)|^\[Content_Types\]\.xml: gained .*numbering|^word\/_rels\/document\.xml\.rels: gained .*(relationships\/hyperlink|relationships\/numbering)/.test(d))
+  }
   /** Puts the selection on the whole EDITME line. */
   const selectLine = async (text = 'EDITME') => {
     const line = page.locator('.opendeck-word-pages .docx-line', { hasText: text }).first()
@@ -195,6 +201,15 @@ export default async function run() {
   check('word edit: undo after link brings back the original', linkLeft.length === 0, linkLeft.slice(0, 2).join('; '))
   if (linkLeft.length) await open('01-plain.docx')
   await noteMenus()
+
+  // The same with Ctrl+K.
+  await selectLine()
+  await page.keyboard.press('Control+k')
+  await page.getByPlaceholder('https://example.com').fill('https://example.com/key')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(400)
+  check('word edit: Ctrl+K links a whole selected line', /<w:hyperlink[\s\S]*?EDITME/.test(part(await save(page), 'word/document.xml')))
+  await undo()
 
   await edit('picture', async () => {
     await endOfLine()
