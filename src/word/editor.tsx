@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { packagedFonts } from '@docx-editor.dev/fonts'
 import {
-  DocxEditor, useDocumentOutline, useDocumentSearch, useDocxEditor, useEditorEvent, useEditorState, useFonts, useZoom,
+  DocxEditor, LocaleProvider, useDocumentOutline, useDocumentSearch, useDocxEditor, useEditorEvent, useEditorState, useFonts, useZoom,
+  type LocaleProviderProps,
 } from '@docx-editor.dev/react'
 import '@docx-editor.dev/core/styles/editor.css'
 
@@ -18,20 +19,32 @@ interface EditorProps {
   bytes: ArrayBuffer
   mode: 'view' | 'edit'
   dark: boolean
+  /** The file's name, for the name the document has for screen readers. */
+  name?: string
   children: ReactNode
 }
 
+// The library's own labels that are not good enough for a screen reader. The page is named
+// after its file, so it is not just "Document content".
+type LabelCatalog = NonNullable<LocaleProviderProps['i18n']>
+const wordLabels = (name?: string): LabelCatalog => ({
+  editor: { documentContent: name ? `Document, ${name}` : 'Document' },
+} as LabelCatalog)
+
 /** Owns one open Word document. The hooks below work in components rendered inside it. */
-export function WordEditor({ bytes, mode, dark, children }: EditorProps) {
+export function WordEditor({ bytes, mode, dark, name, children }: EditorProps) {
   const fonts = useFonts(FONTS)
   // The library may keep the array it is given; the viewer's copy must stay as it was opened.
   const document = useMemo(() => new Uint8Array(bytes.slice(0)), [bytes])
+  const labels = useMemo(() => wordLabels(name), [name])
   return (
-    <WordEditingContext.Provider value={mode === 'edit'}>
-      <DocxEditor.Root document={document} fonts={fonts} mode={mode} colorMode={dark ? 'dark' : 'light'} zoomMode="auto" popups={{ contextMenu: false }}>
-        {children}
-      </DocxEditor.Root>
-    </WordEditingContext.Provider>
+    <LocaleProvider i18n={labels}>
+      <WordEditingContext.Provider value={mode === 'edit'}>
+        <DocxEditor.Root document={document} fonts={fonts} mode={mode} colorMode={dark ? 'dark' : 'light'} zoomMode="auto" popups={{ contextMenu: false }}>
+          {children}
+        </DocxEditor.Root>
+      </WordEditingContext.Provider>
+    </LocaleProvider>
   )
 }
 
@@ -101,10 +114,43 @@ function useShiftEndInParagraph() {
   }, [editor, editing])
 }
 
+/**
+ * F6 moves between the document and the other parts of the screen: the toolbar while editing,
+ * otherwise the header. The library has no key that leaves the page, and Tab types a tab in
+ * it, so without this a keyboard user could not get out.
+ */
+function useRegionKey() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'F6' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+      const here = document.activeElement
+      if (!(here instanceof HTMLElement) || here.closest('[role=dialog], [role=menu]')) return
+      if (here.closest('.opendeck-word-pages')) {
+        // The toolbar while editing; the header when reading.
+        const target = document.querySelector<HTMLElement>('[data-word-region=toolbar] button:not([disabled])')
+          ?? document.querySelector<HTMLElement>('[data-word-region=header] button:not([disabled]):not([aria-disabled=true])')
+        if (!target) return
+        e.preventDefault()
+        e.stopPropagation()
+        target.focus()
+      } else if (here.closest('[data-word-region]')) {
+        const page = document.querySelector<HTMLElement>('.opendeck-word-pages [role=textbox]')
+        if (!page) return
+        e.preventDefault()
+        e.stopPropagation()
+        page.focus()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+}
+
 /** The scrolling page area. */
 export function WordPages() {
   useWordLinkJump()
   useShiftEndInParagraph()
+  useRegionKey()
   return (
     <DocxEditor.Viewport className="opendeck-word-pages" style={{ flex: 1, minHeight: 0 }}>
       <DocxEditor.Content />
