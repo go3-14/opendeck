@@ -53,7 +53,7 @@ export default async function run() {
 
   // Choosing not to save still removes the copy.
   if (back) {
-    await page.setInputFiles('input[type=file]', path.join(dir, '02-lists.docx')).catch(() => {})
+    await page.setInputFiles('input[type=file][accept*=".pptx"]', path.join(dir, '03-lists.docx'))
     await page.getByRole('button', { name: 'Don’t save' }).click({ timeout: 8000 })
     check('safety: choosing not to save removes the copy', await waitForCopy(page, 0))
   }

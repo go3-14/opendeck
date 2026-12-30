@@ -151,7 +151,7 @@ async function rendered(page) {
 await step('marketing site loads', async () => {
   const links = new Set()
   for (const [name, url, heading] of [
-    ['home', '/', /PowerPoint and PDF/],
+    ['home', '/', /PowerPoint, Word and PDF/],
     ['how it works', '/how-it-works/', /How Opendeck works/],
     ['privacy', '/privacy/', /Your files are yours/],
   ]) {
