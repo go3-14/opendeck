@@ -106,9 +106,9 @@ function offline(): Plugin {
       const entry = (f: string) => [f === 'index.html' ? './' : `./${f}`, sha256(fs.readFileSync(path.join(outDir, f)))]
       const files = all.filter((f) => !wordOnly.has(f)).map(entry)
       const wordFiles = all.filter((f) => wordOnly.has(f)).map(entry)
-      const version = sha256(JSON.stringify([...files, ...wordFiles])).slice(0, 16)
-
       const template = fs.readFileSync(path.join(root, 'site', 'app', 'sw.js'), 'utf8')
+      // The worker script counts too: two different workers must never share a cache.
+      const version = sha256(JSON.stringify([template, ...files, ...wordFiles])).slice(0, 16)
       const sw = template
         .replace("'__VERSION__'", JSON.stringify(version))
         .replace('__FILES__', JSON.stringify(files))

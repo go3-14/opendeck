@@ -358,7 +358,8 @@ await step('web app: a .docx opens online, and every Word file is kept', async (
   for (let i = 0; i < 120 && (await keptWord(p)) < wordUrls.length; i++) await p.waitForTimeout(500)
   check('web app: after its first use every Word file is kept', (await keptWord(p)) === wordUrls.length, `${await keptWord(p)} of ${wordUrls.length}`)
   check('web app: the Word files are fetched on first use', wordPaths.some((x) => served.includes(x)))
-  check('web app: each Word file is fetched once', wordPaths.every((x) => served.filter((s) => s === x).length <= 1))
+  const twice = wordPaths.filter((x) => served.filter((s) => s === x).length > 1)
+  check('web app: each Word file is fetched once', twice.length === 0, twice.join(' '))
   const unexpected = noise.filter((m) => !WORD_NOISE.test(m))
   check('web app: no console errors in the Word screen', unexpected.length === 0, unexpected.slice(0, 3).join(' | '))
   await p.close()
@@ -577,10 +578,21 @@ await step('web app: an update without Word used before downloads no Word file',
   swRewrite = versionOf('nowordupdate')
   const state = await outside.evaluate(async ({ scope, urls, files }) => {
     const reg = await navigator.serviceWorker.getRegistration(scope)
-    await reg.update()
-    const worker = reg.installing
-    if (worker) await new Promise((resolve) => worker.addEventListener('statechange', () => worker.state === 'installed' && resolve()))
-    const name = (await caches.keys()).find((k) => k.endsWith('nowordupdate'))
+    // An update check already under way answers with the script from before: ask again then.
+    let name
+    for (let i = 0; i < 20 && !name; i++) {
+      await reg.update()
+      const worker = reg.installing
+      if (worker) {
+        await new Promise((resolve) => {
+          const done = () => { if (worker.state !== 'installing') resolve() }
+          worker.addEventListener('statechange', done)
+          done()
+        })
+      }
+      name = (await caches.keys()).find((k) => k.endsWith('nowordupdate'))
+      if (!name) await new Promise((resolve) => setTimeout(resolve, 250))
+    }
     const c = name ? await caches.open(name) : null
     let kept = 0
     for (const u of urls) if (c && await c.match(u)) kept++

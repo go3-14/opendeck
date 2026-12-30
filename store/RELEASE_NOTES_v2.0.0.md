@@ -18,6 +18,7 @@
 ## Also
 
 - Recent files now include Word documents, with the same limits as presentations and PDFs.
+- Web app: an update that arrived while another one was taking over could delete the offline copy. Fixed.
 - Privacy: opening, editing and saving a Word file make no network request.
 
 PowerPoint and Word are trademarks of Microsoft Corporation. Opendeck is an independent project and is not affiliated with or endorsed by Microsoft.

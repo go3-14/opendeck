@@ -46,9 +46,18 @@ async function fetchVerified(cache, url, hash) {
   await cache.put(url, new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers }))
 }
 
-/** fetchVerified, once per url at a time: a second request waits for the first download. */
+/**
+ * Fetches and keeps a file, once: a second request waits for the first download. The cache is
+ * looked at after taking the url's place in `downloads`, because a download may have finished
+ * since the caller found the file missing. Whatever is in the cache was checked before.
+ */
 function fetchOnce(cache, url, hash) {
-  if (!downloads.has(url)) downloads.set(url, fetchVerified(cache, url, hash).finally(() => downloads.delete(url)))
+  if (!downloads.has(url)) {
+    const fetchMissing = async () => {
+      if (!(await cache.match(url))) await fetchVerified(cache, url, hash)
+    }
+    downloads.set(url, fetchMissing().finally(() => downloads.delete(url)))
+  }
   return downloads.get(url)
 }
 
@@ -119,10 +128,26 @@ self.addEventListener('install', (event) => {
   )
 })
 
+/** Deletes the copies of other versions, unless one of them is being installed right now. */
+async function dropOldCopies() {
+  const others = (await caches.keys()).filter((k) => k.startsWith(PREFIX) && k !== CACHE)
+  // Looked at after the names: a newer version whose copy is among them has started by now.
+  // Its copy must stay, and what is old is deleted when it takes over.
+  const { installing, waiting } = self.registration
+  if (!installing && !waiting) await Promise.all(others.map((k) => caches.delete(k)))
+}
+
+/** Fetches what is missing from this version's copy, which an older version may have deleted. */
+async function completeCopy() {
+  const cache = await caches.open(CACHE)
+  if ((await cache.keys()).length < FILES.length) await fetchAll(cache, FILES)
+}
+
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith(PREFIX) && k !== CACHE).map((k) => caches.delete(k))))
+    completeCopy()
+      .catch((err) => console.warn('[Opendeck] The offline copy is not complete:', err))
+      .then(dropOldCopies)
       .then(() => self.clients.claim()),
   )
 })
