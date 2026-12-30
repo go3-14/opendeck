@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { mimeFor, saveBlob } from '@/lib/download'
 import { useWordChange, useWordEditor } from '@/word/editor'
 import { SaveError, canPick, changedOnDisk, checkBytes, pickFile, writeFile, type SaveTarget } from '@/word/save'
+import { asDocument, savedName } from '@/word/template'
 
 /** What the header shows about the file. A failed save goes back to 'changed' with an error. */
 export type SaveState = 'unchanged' | 'changed' | 'saving' | 'saved'
@@ -93,7 +94,8 @@ export function useWordFile(options: WordFileOptions): WordFile {
    * anything else, because the browser only allows it straight after the click.
    */
   const run = async (asNew: boolean): Promise<boolean> => {
-    const name = latest.current.name
+    // A template is saved as a document, so that the user's template is not written over.
+    const name = savedName(latest.current.name)
     update(() => setError(null))
     let dest: FileSystemFileHandle | null = null
     let picked = false
@@ -131,6 +133,8 @@ export function useWordFile(options: WordFileOptions): WordFile {
         throw new SaveError(UNKNOWN)
       }
       if (!bytes) throw new SaveError(UNKNOWN)
+      // Unless the user typed a template's name in the save dialog: that file must be a template.
+      if (!/\.dot[xm]$/i.test(dest?.name ?? name)) bytes = await asDocument(bytes)
       await checkBytes(base.current, bytes)
 
       if (dest) {

@@ -29,7 +29,7 @@ export async function blankWord(locale: string = navigator.language || 'en-US'):
     + `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>`
     + `<Relationship Id="rId3" Type="${REL}/extended-properties" Target="docProps/app.xml"/></Relationships>`)
   zip.file('docProps/core.xml', coreXml())
-  zip.file('docProps/app.xml', XML + `<Properties xmlns="${REL}/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">`
+  zip.file('docProps/app.xml', XML + `<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">`
     + `<Template>Normal.dotm</Template><TotalTime>0</TotalTime><Pages>1</Pages><Words>0</Words><Application>Opendeck</Application>`
     + `<DocSecurity>0</DocSecurity><ScaleCrop>false</ScaleCrop><LinksUpToDate>false</LinksUpToDate><SharedDoc>false</SharedDoc>`
     + `<HyperlinksChanged>false</HyperlinksChanged></Properties>`)
@@ -133,7 +133,7 @@ function stylesXml(lang: string): string {
     style('paragraph', 'Heading4', 'heading 4', {
       base: 'Normal', next: 'Normal', ui: 9, semi: true, qf: true,
       p: '<w:keepNext/><w:keepLines/><w:spacing w:before="40" w:after="0"/><w:outlineLvl w:val="3"/>',
-      r: `<w:rFonts w:asciiTheme="majorHAnsi" w:hAnsiTheme="majorHAnsi" w:eastAsiaTheme="majorEastAsia" w:cstheme="majorBidi"/>${HEADING_COLOR}<w:i/><w:iCs/>`,
+      r: `<w:rFonts w:asciiTheme="majorHAnsi" w:hAnsiTheme="majorHAnsi" w:eastAsiaTheme="majorEastAsia" w:cstheme="majorBidi"/><w:i/><w:iCs/>${HEADING_COLOR}`,
     }),
     style('paragraph', 'Title', 'Title', {
       base: 'Normal', next: 'Normal', ui: 10, qf: true,

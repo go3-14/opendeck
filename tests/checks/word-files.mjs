@@ -7,7 +7,7 @@ import JSZip from 'jszip'
 import { asDocument, savedName } from '../../src/word/template.ts'
 import { blankWord, paperFor } from '../../src/lib/newWord.ts'
 import { base, browser, check, menuItem, openMenu, watch, work } from '../harness.mjs'
-import { EXPECTED, openWord, typeInto, wordSamples } from '../word/open.mjs'
+import { EXPECTED, fakeDisk, onDisk, openWord, saveState, typeInto, wordSamples } from '../word/open.mjs'
 
 const PAGE = '.docx-page'
 const COUNTER = 'button[aria-label^="Go to page"]'
@@ -232,6 +232,28 @@ export default async function run() {
   fs.writeFileSync(tplCopy, Buffer.from(converted))
   await openWord(page, tplCopy)
   check('template: the converted copy opens as a document', (await page.locator(PAGE).count()) === 1)
+
+  // Through the Save button: the dialog suggests a document, and a document is written.
+  const saver = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+  await fakeDisk(saver)
+  for (const [file, suggested, type] of [
+    ['20-template.dotx', '20-template.docx', 'wordprocessingml.document.main+xml'],
+    ['21-template-macros.dotm', '21-template-macros.docm', 'ms-word.document.macroEnabled.main+xml'],
+  ]) {
+    await openWord(saver, sample(file))
+    await saver.evaluate((name) => { window.__disk.pick = name }, suggested)
+    await typeInto(saver, ' FROMTEMPLATE')
+    await saver.keyboard.press('Control+s')
+    const ok = await saveState(saver, 'saved')
+    const saved = ok ? await parts(await onDisk(saver, suggested)) : null
+    const was = await parts(fs.readFileSync(sample(file)))
+    check(`template: saving ${file} suggests ${suggested}`, (await saver.evaluate(() => window.__disk.picks.at(-1))) === suggested)
+    check(`template: saving ${file} writes a document with the edit`, saved !== null && text(saved['[Content_Types].xml']).includes(type)
+      && !/template[.\w]*main\+xml/i.test(text(saved['[Content_Types].xml'])) && text(saved['word/document.xml']).includes('FROMTEMPLATE'))
+    check(`template: saving ${file} keeps every part`, saved !== null && Object.keys(was).every((n) => n in saved)
+      && (!was['word/vbaProject.bin'] || same(was['word/vbaProject.bin'], saved['word/vbaProject.bin'])))
+  }
+  await saver.close()
 
   // ── Macro projects keep their macros through an edit ────────────────────────
   for (const file of ['16-macros.docm', '21-template-macros.dotm']) {
