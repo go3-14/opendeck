@@ -38,7 +38,8 @@ export function WordSearchBar({ onClose, editing = false }: { onClose: () => voi
 
   return (
     <div className="shrink-0 border-b" role="search">
-      <div className="flex items-center gap-2 px-4 py-2">
+      {/* Below 1100 px the field takes a line of its own and the buttons follow it. */}
+      <div className="flex items-center gap-2 px-4 py-2 max-[1099px]:flex-wrap">
         <Input
           ref={input}
           value={query}
@@ -51,22 +52,25 @@ export function WordSearchBar({ onClose, editing = false }: { onClose: () => voi
             else if (e.key === 'Escape') { e.preventDefault(); onClose() }
           }}
         />
-        <span role="status" className="min-w-24 text-sm text-muted-foreground">{count}</span>
-        <Button variant="ghost" size="sm" disabled={!matches.length} onClick={() => step(previous)}>Prev</Button>
-        <Button variant="ghost" size="sm" disabled={!matches.length} onClick={() => step(next)}>Next</Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-pressed={matchCase}
-          className={cn(matchCase && 'bg-accent text-accent-foreground')}
-          onClick={() => setMatchCase(!matchCase)}
-        >
-          Match case
-        </Button>
+        {/* The count and the buttons go together, so a narrow window never splits Prev from Next. */}
+        <div className="flex items-center gap-2 max-[1099px]:flex-wrap">
+          <span role="status" className="min-w-24 text-sm text-muted-foreground">{count}</span>
+          <Button variant="ghost" size="sm" disabled={!matches.length} onClick={() => step(previous)}>Prev</Button>
+          <Button variant="ghost" size="sm" disabled={!matches.length} onClick={() => step(next)}>Next</Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-pressed={matchCase}
+            className={cn(matchCase && 'bg-accent text-accent-foreground')}
+            onClick={() => setMatchCase(!matchCase)}
+          >
+            Match case
+          </Button>
+        </div>
         <Button variant="ghost" size="sm" className="ml-auto" onClick={onClose}>Close</Button>
       </div>
       {editing && (
-        <div className="flex items-center gap-2 px-4 pb-2">
+        <div className="flex items-center gap-2 px-4 pb-2 max-[1099px]:flex-wrap">
           <Input
             value={replacement}
             placeholder="Replace with"

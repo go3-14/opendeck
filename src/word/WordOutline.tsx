@@ -7,8 +7,9 @@ import { cn } from '@/lib/utils'
 export function WordOutline() {
   const { items, selectedBlockId, goTo, isEmpty } = useWordOutline()
   if (isEmpty) return null
+  // Below 700 px the panel floats over the pages, so the page keeps its width.
   return (
-    <aside className="flex w-44 shrink-0 flex-col border-r">
+    <aside className="flex w-44 shrink-0 flex-col border-r max-[699px]:absolute max-[699px]:inset-y-0 max-[699px]:left-0 max-[699px]:z-10 max-[699px]:bg-background max-[699px]:shadow-lg">
       <h2 className="shrink-0 px-3 py-2 text-sm font-medium">Outline</h2>
       <ScrollArea className="min-h-0 flex-1">
         <nav aria-label="Outline" className="flex flex-col gap-0.5 p-2 pt-0">

@@ -5,7 +5,8 @@ import { MonitorIcon, MoonIcon, SunIcon } from '@/components/ui/icons'
 import { Separator } from '@/components/ui/separator'
 import type { RecentEntry } from '@/lib/recent'
 import { nextTheme, setTheme, useTheme } from '@/lib/theme'
-import { useWordEditor, useWordLayingOut, useWordStatus, useWordZoom } from '@/word/editor'
+import { cn } from '@/lib/utils'
+import { useWordEditor, useWordLayingOut, useWordOutline, useWordStatus, useWordZoom } from '@/word/editor'
 import { WordMenu } from '@/word/WordMenu'
 import type { SaveState, WordFile } from '@/word/useWordFile'
 import { useWordShortcuts } from '@/word/useWordShortcuts'
@@ -51,12 +52,15 @@ export function WordHeader({
   const settled = opening || layingOut ? null : pages
   const editor = useWordEditor()
   const page = useViewportPage(editor, [pages, zoom.zoom])
+  // A document without headings has no outline to show, so the button is off and T does nothing.
+  const { isEmpty: noHeadings } = useWordOutline()
+  const showOutline = outlineOpen && !noHeadings
 
   useWordShortcuts({
     zoomIn: zoom.zoomIn,
     zoomOut: zoom.zoomOut,
     fitWidth: zoom.fitToWidth,
-    toggleOutline: onToggleOutline,
+    toggleOutline: () => { if (!noHeadings) onToggleOutline() },
     search: () => {
       const field = document.querySelector<HTMLInputElement>('[role=search] input')
       if (!field) return onToggleSearch()
@@ -67,19 +71,32 @@ export function WordHeader({
   })
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-      <Tip label="Show or hide the outline (T)">
-        <Button variant={outlineOpen ? 'secondary' : 'ghost'} size="sm" aria-pressed={outlineOpen} onClick={onToggleOutline}>
+    // Below 1100 px the name keeps at least 80 px and the actions wrap onto a second line.
+    // As the window narrows, the controls hide in this order: theme (below 680 px), Fit width
+    // (below 580), the zoom buttons (below 480), the page counter (below 400). Their keyboard
+    // shortcuts keep working.
+    <header className="flex min-h-12 shrink-0 items-center gap-2 border-b px-4 max-[1099px]:flex-wrap max-[1099px]:py-1.5">
+      {/* aria-disabled, not disabled: a disabled button gets no hover or focus, so its reason could not show. */}
+      <Tip label={noHeadings ? 'This document has no headings' : 'Show or hide the outline (T)'}>
+        <Button
+          variant={showOutline ? 'secondary' : 'ghost'}
+          size="sm"
+          aria-pressed={showOutline}
+          aria-disabled={noHeadings || undefined}
+          className="aria-disabled:opacity-50"
+          onClick={noHeadings ? undefined : onToggleOutline}
+        >
           Outline
         </Button>
       </Tip>
-      <span className="min-w-0 truncate text-sm font-medium">{filename}</span>
-      <span role="status" data-save-state={file.state} className="shrink-0 text-sm text-muted-foreground">
+      <span className="min-w-0 truncate text-sm font-medium max-[1099px]:min-w-20 max-[1099px]:flex-1">{filename}</span>
+      <span role="status" data-save-state={file.state} className="shrink-0 text-sm text-muted-foreground max-[1099px]:shrink">
         {file.state === 'saved' && file.downloaded ? 'Saved a copy to your downloads' : SAVE_TEXT[file.state]}
         {locked && file.state === 'unchanged' && 'Locked against editing'}
       </span>
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto flex items-center gap-1 max-[1099px]:flex-wrap max-[1099px]:justify-end">
         <PageNumber
+          className="max-[399px]:hidden"
           page={page}
           pages={pages}
           settled={settled}
@@ -90,31 +107,31 @@ export function WordHeader({
             editor?.scrollToPage(Math.max(1, settled === null ? n : Math.min(settled, n)))
           }}
         />
-        <Separator orientation="vertical" className="mx-2 h-5" />
+        <Separator orientation="vertical" className="mx-2 h-5 max-[479px]:hidden" />
         <Tip label="Zoom out (−)">
-          <Button variant="ghost" size="sm" aria-label="Zoom out" disabled={!zoom.canZoomOut} onClick={zoom.zoomOut}>
+          <Button variant="ghost" size="sm" aria-label="Zoom out" disabled={!zoom.canZoomOut} className="max-[479px]:hidden" onClick={zoom.zoomOut}>
             −
           </Button>
         </Tip>
-        <span className="min-w-12 text-center text-sm tabular-nums">{Math.round(zoom.zoom * 100)}%</span>
+        <span className="min-w-12 text-center text-sm tabular-nums max-[479px]:hidden">{Math.round(zoom.zoom * 100)}%</span>
         <Tip label="Zoom in (+)">
-          <Button variant="ghost" size="sm" aria-label="Zoom in" disabled={!zoom.canZoomIn} onClick={zoom.zoomIn}>
+          <Button variant="ghost" size="sm" aria-label="Zoom in" disabled={!zoom.canZoomIn} className="max-[479px]:hidden" onClick={zoom.zoomIn}>
             +
           </Button>
         </Tip>
         <Tip label="Fit page width (0)">
-          <Button variant={fitted ? 'secondary' : 'ghost'} size="sm" aria-pressed={fitted} onClick={zoom.fitToWidth}>
+          <Button variant={fitted ? 'secondary' : 'ghost'} size="sm" aria-pressed={fitted} className="max-[579px]:hidden" onClick={zoom.fitToWidth}>
             Fit width
           </Button>
         </Tip>
-        <Separator orientation="vertical" className="mx-2 h-5" />
+        <Separator orientation="vertical" className="mx-2 h-5 max-[579px]:hidden" />
         <Tip label="Search (Ctrl+F)">
           <Button variant={searchOpen ? 'secondary' : 'ghost'} size="sm" aria-pressed={searchOpen} onClick={onToggleSearch}>
             Search
           </Button>
         </Tip>
         <Tip label={`Theme: ${themeState.theme === 'auto' ? 'follows your system' : themeState.theme} (click to change)`}>
-          <Button variant="ghost" size="icon-sm" aria-label={`Theme: ${themeState.theme}`} onClick={() => setTheme(nextTheme(themeState.theme))}>
+          <Button variant="ghost" size="icon-sm" aria-label={`Theme: ${themeState.theme}`} className="max-[679px]:hidden" onClick={() => setTheme(nextTheme(themeState.theme))}>
             {themeState.theme === 'auto' ? <MonitorIcon /> : themeState.theme === 'dark' ? <MoonIcon /> : <SunIcon />}
           </Button>
         </Tip>
@@ -174,10 +191,12 @@ interface PageNumberProps {
   jumping: boolean
   setJumping: (jumping: boolean) => void
   goTo: (page: number) => void
+  /** Hides the counter button on narrow windows; the field still shows when Ctrl+G opens it. */
+  className?: string
 }
 
 /** The "3 / 12" counter. Clicking it (or Ctrl+G) turns it into a page number field. */
-function PageNumber({ page, pages, settled, jumping, setJumping, goTo }: PageNumberProps) {
+function PageNumber({ page, pages, settled, jumping, setJumping, goTo, className }: PageNumberProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   // Focus goes back to the counter only when the field was closed from the keyboard.
   const refocus = useRef(false)
@@ -199,7 +218,7 @@ function PageNumber({ page, pages, settled, jumping, setJumping, goTo }: PageNum
           ref={buttonRef}
           variant="ghost"
           size="sm"
-          className="min-w-14 tabular-nums font-normal"
+          className={cn('min-w-14 tabular-nums font-normal', className)}
           aria-label={`Go to page, now ${current} of ${total}`}
           onClick={() => setJumping(true)}
         >
