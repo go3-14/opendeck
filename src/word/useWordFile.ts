@@ -11,6 +11,8 @@ export interface WordFile {
   state: SaveState
   /** Counts edits, so work started before an edit can tell that it is out of date. */
   revision: number
+  /** Whether there is anything to lose right now, counting letters the editor has not reported yet. */
+  hasUnsaved: () => boolean
   /** Saves to the file chosen earlier, or asks where. True when the document was written. */
   save: () => Promise<boolean>
   /** Asks where and saves there; later saves use that file. */
@@ -61,6 +63,8 @@ export function useWordFile(options: WordFileOptions): WordFile {
   // The bytes a new save is checked against: the file as opened, then as last written.
   const base = useRef(options.opened)
   const running = useRef<Promise<boolean> | null>(null)
+  // The same as `written` and `failed`, for hasUnsaved, which cannot wait for a render.
+  const outcome = useRef<{ written: number | null; failed: boolean }>({ written: null, failed: false })
   // A save that finishes after the screen is gone still writes, but sets no state.
   const mounted = useRef(false)
   useEffect(() => {
@@ -145,6 +149,7 @@ export function useWordFile(options: WordFileOptions): WordFile {
         update(() => setDownloaded(true))
       }
       base.current = bytes
+      outcome.current = { written: rev, failed: false }
       update(() => {
         setWritten(rev)
         setFailed(false)
@@ -155,6 +160,7 @@ export function useWordFile(options: WordFileOptions): WordFile {
       let message = UNKNOWN
       if (err instanceof SaveError) message = err.message
       else console.error('[Opendeck] Save failed:', err)
+      outcome.current.failed = true
       update(() => {
         setError(message)
         setFailed(true)
@@ -173,9 +179,17 @@ export function useWordFile(options: WordFileOptions): WordFile {
     return running.current
   }
 
+  const hasUnsaved = () => {
+    // The editor collects typed letters for a moment before it reports a change.
+    editorRef.current?.surface?.flushPendingInput()
+    const { written: last, failed: lost } = outcome.current
+    return running.current !== null || lost || (last === null ? recovered || revisionRef.current > 0 : revisionRef.current !== last)
+  }
+
   return {
     state,
     revision,
+    hasUnsaved,
     save: () => start(false),
     saveAs: () => start(true),
     error,

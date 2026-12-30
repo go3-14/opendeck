@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -16,6 +16,9 @@ export function RecoveryPrompt({ onRecover }: { onRecover: (copy: RecoveryCopy) 
     return () => { live = false }
   }, [])
 
+  // Enter must recover, never delete, so the keyboard starts on Recover.
+  const recover = useRef<HTMLButtonElement>(null)
+
   const copy = queue[0]
   // Closing decides later: nothing is deleted, and the copies are offered on the next start.
   const close = () => setQueue([])
@@ -23,11 +26,11 @@ export function RecoveryPrompt({ onRecover }: { onRecover: (copy: RecoveryCopy) 
   return (
     <Dialog open={!!copy} onOpenChange={(open) => { if (!open) close() }}>
       {copy && (
-        <DialogContent className="max-w-sm">
+        <DialogContent className="max-w-sm" initialFocus={recover}>
           <DialogHeader>
             <DialogTitle>Recover unsaved changes?</DialogTitle>
             <DialogDescription>
-              {`Recover unsaved changes to ${copy.name}? They were kept on this device on ${new Date(copy.savedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.`}
+              {`${copy.name} has changes that were not saved. They were kept on this device on ${new Date(copy.savedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.`}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -41,6 +44,7 @@ export function RecoveryPrompt({ onRecover }: { onRecover: (copy: RecoveryCopy) 
               Delete
             </Button>
             <Button
+              ref={recover}
               onClick={() => {
                 // Recovering ends the questions for this session; the other copies wait for the next start.
                 close()

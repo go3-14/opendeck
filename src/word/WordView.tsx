@@ -73,21 +73,22 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
   // asks before the tab closes.
   const [leaving, setLeaving] = useState<((leave: boolean) => void) | null>(null)
   const { setLeaveCheck } = doc
+  const latest = useRef(file)
+  useEffect(() => { latest.current = file })
   useEffect(() => {
-    if (!unsaved) return
-    setLeaveCheck(() => new Promise((resolve) => {
+    setLeaveCheck(async () => !latest.current.hasUnsaved() || await new Promise<boolean>((resolve) => {
       setLeaving(() => (leave: boolean) => {
         setLeaving(null)
         resolve(leave)
       })
     }))
-    const onUnload = (e: BeforeUnloadEvent) => e.preventDefault()
+    const onUnload = (e: BeforeUnloadEvent) => { if (latest.current.hasUnsaved()) e.preventDefault() }
     window.addEventListener('beforeunload', onUnload)
     return () => {
       setLeaveCheck(null)
       window.removeEventListener('beforeunload', onUnload)
     }
-  }, [unsaved, setLeaveCheck])
+  }, [setLeaveCheck])
 
   // Asked during a save that then finished: there is nothing left to ask about.
   useEffect(() => {
@@ -95,17 +96,15 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
   }, [leaving, unsaved])
 
   // Ctrl+S must never offer to save the web page.
-  const save = useRef(file.save)
-  useEffect(() => { save.current = file.save })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 's') return
       e.preventDefault()
-      if (unsaved) void save.current()
+      if (latest.current.hasUnsaved()) void latest.current.save()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [unsaved])
+  }, [])
 
   useEffect(() => {
     document.title = `${doc.filename} – Opendeck`

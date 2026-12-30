@@ -75,6 +75,16 @@ export default async function run() {
     check('save: Ctrl+S saves again without asking', await saveState(page, 'saved') && (await page.evaluate(() => window.__disk.picks.length)) === 2)
     check('save: the second edit is in the same file', has(await onDisk(page, 'report.docx'), 'SECONDEDIT'))
 
+    // Ctrl+S right after a letter: the editor has not reported the change yet.
+    await page.waitForTimeout(300)
+    await page.keyboard.type(' QUICKEDIT')
+    await page.keyboard.press('Control+s')
+    await page.waitForFunction(() => window.__disk.writes === 3, null, { timeout: 8000 }).catch(() => {})
+    check('save: Ctrl+S straight after typing saves the last letters', await saveState(page, 'saved') && has(await onDisk(page, 'report.docx'), 'QUICKEDIT'))
+    await page.keyboard.press('Control+s')
+    await page.waitForTimeout(400)
+    check('save: Ctrl+S with nothing new writes nothing', (await page.evaluate(() => window.__disk.writes)) === 3)
+
     // Two quick presses are one write; an edit made meanwhile stays unsaved.
     await typeInto(page, ' THIRDEDIT')
     const writes = await page.evaluate(() => window.__disk.writes)
@@ -227,9 +237,20 @@ export default async function run() {
     check('leave: Save writes the changes, then opens the other file', has(await onDisk(page, 'saved.docx'), 'UNSAVED') && /01-plain/.test(await page.title()))
 
     await page.waitForFunction(() => document.querySelector('.opendeck-word-pages')?.textContent.includes('EDITME'))
+    // Opening a file in the moment before the editor reports the last letter.
+    await typeInto(page, ' A')
+    await page.keyboard.press('Control+s')
+    await saveState(page, 'saved')
+    await page.keyboard.type('B')
     await open(sample('02-styles.docx'))
+    await dialog(page).waitFor({ timeout: 5000 }).catch(() => {})
+    check('leave: a letter typed just before is asked about too', await dialog(page).count() === 1)
+    await dialog(page).getByRole('button', { name: 'Don’t save' }).click()
     await page.waitForFunction(() => document.title.startsWith('02-styles.docx'), null, { timeout: 15000 }).catch(() => {})
-    check('leave: without changes nothing is asked', /02-styles/.test(await page.title()))
+    await page.waitForFunction(() => document.querySelector('.opendeck-word-pages')?.textContent.includes('EDITME'))
+    await open(sample('01-plain.docx'))
+    await page.waitForFunction(() => document.title.startsWith('01-plain.docx'), null, { timeout: 15000 }).catch(() => {})
+    check('leave: without changes nothing is asked', /01-plain/.test(await page.title()))
     await page.close()
   }
 

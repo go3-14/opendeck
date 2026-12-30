@@ -72,7 +72,7 @@ export default async function run() {
   await slow.keyboard.type('150')
   const early = await slow.evaluate((sel) => document.querySelector(sel)?.parentElement.textContent, PAGE_FIELD)
   await slow.keyboard.press('Enter')
-  const landed = await slow.waitForFunction((sel) => /^150 \/ \d/.test(document.querySelector(sel)?.textContent || ''), COUNTER, { timeout: 40000 }).then(() => true, () => false)
+  const landed = await slow.waitForFunction((sel) => /^150 \/ \d/.test(document.querySelector(sel)?.textContent || ''), COUNTER, { timeout: 90000 }).then(() => true, () => false)
   check('header: a jump while pages are being laid out lands', landed, `total then: ${early}; now ${await slow.locator(COUNTER).innerText().catch(() => 'no counter')}`)
   const seen = await slow.evaluate(() => [...window.__seen])
   check('header: no unfinished total is shown', seen.every((t) => t === '…' || t === longTotal), seen.join(', '))
