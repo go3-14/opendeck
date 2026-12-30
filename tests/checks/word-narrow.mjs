@@ -104,9 +104,16 @@ export default async function run() {
       checkHeader(`${tag} reading`, await measure(page, 'header', NAME), w, false)
       await shot('read')
 
-      // Narrow windows open with the outline over the page; close it so the page can be clicked.
-      if (w < 700) await page.getByRole('button', { name: 'Outline', exact: true }).click()
-      check(`narrow ${tag}: below 700 px the outline floats over the pages, so the page keeps its width`, w >= 700 || await page.evaluate(() => document.querySelector('main').getBoundingClientRect().width === innerWidth))
+      // The outline would cover the page of a narrow window, so it starts closed there and opens on request.
+      const outlineButton = page.getByRole('button', { name: 'Outline', exact: true })
+      const panel = page.getByRole('navigation', { name: 'Outline' })
+      check(`narrow ${tag}: the outline starts ${w < 700 ? 'closed' : 'open'}`, await panel.count() === (w < 700 ? 0 : 1))
+      if (w < 700) {
+        await outlineButton.click()
+        check(`narrow ${tag}: the button opens the outline`, await panel.count() === 1)
+        check(`narrow ${tag}: the open outline floats over the pages, so they keep their width`, await page.evaluate(() => document.querySelector('main').getBoundingClientRect().width === innerWidth))
+        await outlineButton.click()
+      }
 
       // Editing, then a change: unsaved, then saved.
       await page.getByRole('button', { name: 'Edit', exact: true }).click()
