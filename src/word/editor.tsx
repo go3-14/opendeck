@@ -59,10 +59,14 @@ export type OpenFailure = 'damaged' | 'not-docx' | 'legacy-format' | 'password-p
 
 /** Whether the document is still opening, why it could not open, and the page in view. */
 export function useWordStatus() {
+  const editor = useDocxEditor()
   const opening = useEditorState((s) => s.isLoading || s.isOpening)
-  const failure = useEditorState((s): OpenFailure | null => s.openFailure?.reason ?? null)
+  const refused = useEditorState((s): OpenFailure | null => s.openFailure?.reason ?? null)
   const page = useEditorState((s) => s.page.current)
   const pages = useEditorState((s) => s.page.total)
+  // The library shows a main part that is some other XML as an empty document.
+  const root = opening || refused ? null : editor?.surface?.session.part().root
+  const failure = refused ?? (root && root.localName !== 'document' ? 'not-docx' : null)
   return { opening, failure, page, pages }
 }
 
