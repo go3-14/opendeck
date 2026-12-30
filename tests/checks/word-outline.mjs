@@ -15,7 +15,7 @@ export default async function run() {
   await entries.first().waitFor({ timeout: 30000 })
   const titles = await entries.allInnerTexts()
   check('outline: the long report lists 100 or more headings', titles.length >= 100, `${titles.length} entries`)
-  check('outline: the panel is titled Outline', await page.getByText('Outline', { exact: true }).count() === 1)
+  check('outline: the panel is titled Outline', await page.getByRole('heading', { name: 'Outline', exact: true }).count() === 1)
   const labels = await entries.evaluateAll((els) => els.map((el) => [el.getAttribute('title'), el.innerText.trim()]))
   check('outline: every entry has a title attribute with its full text', labels.every(([t, text]) => t === text), labels.find(([t, text]) => t !== text)?.join(' | '))
 

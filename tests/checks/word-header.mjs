@@ -125,15 +125,33 @@ export default async function run() {
   // The synthetic events run the shortcut too: Ctrl+F opens search, Ctrl+G opens the field.
   check('keys: Ctrl+F is taken from the browser', await keyCancelled({ key: 'f', ctrlKey: true }) === true)
   check('keys: Ctrl+F opens search', (await pressed('Search')) === 'true', await pressed('Search'))
+  await page.locator('.opendeck-word-pages .docx-page').first().click()
   await page.keyboard.press('Control+f')
-  check('keys: Ctrl+F closes search again', (await pressed('Search')) === 'false')
+  const field = await page.evaluate(() => document.activeElement?.closest('[role=search]') !== null)
+  check('keys: Ctrl+F goes back to the open search field', field && (await pressed('Search')) === 'true')
+  await page.keyboard.press('Control+f')
+  check('keys: Ctrl+F in the search field keeps it open', (await pressed('Search')) === 'true')
+  await page.keyboard.press('Escape')
+  check('keys: Escape closes search', (await pressed('Search')) === 'false')
+  // A click in the page must not turn the shortcuts off.
+  await page.locator('.opendeck-word-pages .docx-page').first().click()
+  await page.keyboard.press('t')
+  check('keys: T works after a click in the page', (await pressed('Outline')) === 'false', await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200)))
+  await page.keyboard.press('t')
   check('keys: Ctrl+G is taken from the browser', await keyCancelled({ key: 'g', ctrlKey: true }) === true)
   check('keys: Ctrl+G opens the page field', await fieldOpen())
   const zoomInField = await pct()
   await page.keyboard.press('+')
   check('keys: + typed in the page field does not zoom', (await pct()) === zoomInField && await fieldOpen())
   await page.keyboard.press('Escape')
-  check('keys: Ctrl+P is left to the printing code', await keyCancelled({ key: 'p', ctrlKey: true }) === false)
+
+  // ── Print from the menu ─────────────────────────────────────────────────────
+  await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++ } })
+  await openMenu(page)
+  await menuItem(page, 'Print…').click()
+  const printed = await page.waitForFunction(() => window.__printed === 1, null, { timeout: 30000 }).then(() => true, () => false)
+  check('menu: Print prepares the pages and prints', printed && await page.locator('.word-print .docx-page').count() > 0)
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
 
   // ── Labels ──────────────────────────────────────────────────────────────────
   const unnamed = await page.evaluate(() => [...document.querySelectorAll('header button')].filter((b) => !b.textContent.trim() && !b.getAttribute('aria-label')).length)

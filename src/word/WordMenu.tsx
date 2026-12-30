@@ -14,10 +14,11 @@ interface Props {
   onOpenRecent: (entry: RecentEntry) => void
   onChooseFile: () => void
   onOpenSettings: () => void
+  onPrint: () => void
 }
 
 /** The Word header's More menu. */
-export function WordMenu({ original, recent, onOpenRecent, onChooseFile, onOpenSettings }: Props) {
+export function WordMenu({ original, recent, onOpenRecent, onChooseFile, onOpenSettings, onPrint }: Props) {
   const { invertSlides } = useTheme()
   // The file as it was opened, byte for byte.
   const downloadOriginal = () => {
@@ -31,6 +32,7 @@ export function WordMenu({ original, recent, onOpenRecent, onChooseFile, onOpenS
       <DropdownMenuContent align="end" className="min-w-60">
         <DropdownMenuItem onClick={onChooseFile}>Open another file…</DropdownMenuItem>
         <RecentMenuGroup recent={recent} onOpen={onOpenRecent} />
+        <DropdownMenuItem onClick={onPrint}>Print…</DropdownMenuItem>
         <DropdownMenuItem disabled={!original} onClick={downloadOriginal}>Download original</DropdownMenuItem>
         <DropdownMenuCheckboxItem checked={invertSlides} onCheckedChange={setInvertSlides}>
           Darken pages in dark mode

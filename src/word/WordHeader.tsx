@@ -26,10 +26,12 @@ export interface WordHeaderProps {
 
 /** The toolbar above an open Word document. */
 export function WordHeader({
-  filename, original, outlineOpen, onToggleOutline, searchOpen, onToggleSearch, recent, onOpenRecent, onChooseFile, onOpenSettings,
+  filename, original, outlineOpen, onToggleOutline, searchOpen, onToggleSearch, recent, onOpenRecent, onChooseFile, onOpenSettings, onPrint,
 }: WordHeaderProps) {
   const themeState = useTheme()
   const zoom = useWordZoom()
+  // Documents open at 100%, or smaller when the window is narrow: a fit with an upper limit.
+  const fitted = zoom.mode.type === 'fit' && zoom.mode.maxZoom !== 1
   const { pages } = useWordStatus()
   const [jumping, setJumping] = useState(false)
   const settled = useSettledTotal(pages)
@@ -41,7 +43,12 @@ export function WordHeader({
     zoomOut: zoom.zoomOut,
     fitWidth: zoom.fitToWidth,
     toggleOutline: onToggleOutline,
-    toggleSearch: onToggleSearch,
+    search: () => {
+      const field = document.querySelector<HTMLInputElement>('[role=search] input')
+      if (!field) return onToggleSearch()
+      field.focus()
+      field.select()
+    },
     goToPage: () => setJumping(true),
   })
 
@@ -76,7 +83,7 @@ export function WordHeader({
           </Button>
         </Tip>
         <Tip label="Fit page width (0)">
-          <Button variant={zoom.isFit ? 'secondary' : 'ghost'} size="sm" aria-pressed={zoom.isFit} onClick={zoom.fitToWidth}>
+          <Button variant={fitted ? 'secondary' : 'ghost'} size="sm" aria-pressed={fitted} onClick={zoom.fitToWidth}>
             Fit width
           </Button>
         </Tip>
@@ -97,6 +104,7 @@ export function WordHeader({
           onOpenRecent={onOpenRecent}
           onChooseFile={onChooseFile}
           onOpenSettings={onOpenSettings}
+          onPrint={onPrint}
         />
       </div>
     </header>
