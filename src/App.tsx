@@ -4,6 +4,7 @@ import { SettingsDialog } from '@/components/SettingsDialog'
 import { DocumentView } from '@/components/viewer/DocumentView'
 import { FileInput } from '@/components/viewer/FileInput'
 import { StartScreen } from '@/components/viewer/StartScreen'
+import { RecoveryPrompt } from '@/components/viewer/RecoveryPrompt'
 import { useDocument } from '@/hooks/useDocument'
 import { useDragDrop } from '@/hooks/useDragDrop'
 import { useLaunchQueue } from '@/hooks/useLaunchQueue'
@@ -37,11 +38,15 @@ export default function App() {
     <>
       <FileInput inputRef={fileInput} onFile={(file) => void doc.openFile(file)} />
       <PasswordDialog request={doc.passwordRequest} />
+      <RecoveryPrompt onRecover={(copy) => void doc.openBytes(copy.bytes, copy.name, { remember: false, recovery: copy.id })} />
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onClearRecent={recent.clear} />
     </>
   )
 
-  if (doc.status !== 'ready') {
+  // An open Word document stays on screen while another file loads: it may hold unsaved
+  // changes, and a file that fails to open must not take them away.
+  const word = doc.kind === 'word' && doc.original && doc.status !== 'empty'
+  if (doc.status !== 'ready' && !word) {
     return (
       <StartScreen
         status={doc.status}
@@ -60,7 +65,7 @@ export default function App() {
     )
   }
 
-  if (doc.kind === 'word') {
+  if (word) {
     return (
       <Suspense fallback={<p className="p-6 text-sm text-muted-foreground" role="status">Opening…</p>}>
         <WordView

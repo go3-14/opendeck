@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { packagedFonts } from '@docx-editor.dev/fonts'
 import {
-  DocxEditor, useDocumentOutline, useDocumentSearch, useDocxEditor, useEditorState, useFonts, useZoom,
+  DocxEditor, useDocumentOutline, useDocumentSearch, useDocxEditor, useEditorEvent, useEditorState, useFonts, useZoom,
 } from '@docx-editor.dev/react'
 import '@docx-editor.dev/core/styles/editor.css'
 
@@ -68,6 +68,16 @@ export function useWordStatus() {
   const root = opening || refused ? null : editor?.surface?.session.part().root
   const failure = refused ?? (root && root.localName !== 'document' ? 'not-docx' : null)
   return { opening, failure, page, pages }
+}
+
+/** Calls `onChange` for every edit, undo and redo, but not when a document is loaded. */
+export function useWordChange(onChange: () => void) {
+  useEditorEvent('change', (change) => { if (!change.source) onChange() })
+}
+
+/** Whether the file asks not to be edited (Word's "Restrict Editing"). */
+export function useWordProtected() {
+  return useEditorState((s) => s.documentProtection?.enforced === true)
 }
 
 /**

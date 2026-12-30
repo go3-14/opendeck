@@ -15,10 +15,12 @@ interface Props {
   onChooseFile: () => void
   onOpenSettings: () => void
   onPrint: () => void
+  /** Null while there is nothing of the user's to save. */
+  onSaveAs: (() => void) | null
 }
 
 /** The Word header's More menu. */
-export function WordMenu({ original, recent, onOpenRecent, onChooseFile, onOpenSettings, onPrint }: Props) {
+export function WordMenu({ original, recent, onOpenRecent, onChooseFile, onOpenSettings, onPrint, onSaveAs }: Props) {
   const { invertSlides } = useTheme()
   // The file as it was opened, byte for byte.
   const downloadOriginal = () => {
@@ -32,6 +34,7 @@ export function WordMenu({ original, recent, onOpenRecent, onChooseFile, onOpenS
       <DropdownMenuContent align="end" className="min-w-60">
         <DropdownMenuItem onClick={onChooseFile}>Open another file…</DropdownMenuItem>
         <RecentMenuGroup recent={recent} onOpen={onOpenRecent} />
+        {onSaveAs && <DropdownMenuItem onClick={onSaveAs}>Save as…</DropdownMenuItem>}
         <DropdownMenuItem onClick={onPrint}>Print…</DropdownMenuItem>
         <DropdownMenuItem disabled={!original} onClick={downloadOriginal}>Download original</DropdownMenuItem>
         <DropdownMenuCheckboxItem checked={invertSlides} onCheckedChange={setInvertSlides}>

@@ -23,3 +23,81 @@ export async function openWord(page, file) {
 
 /** Console messages the editor library writes for ordinary files. */
 export const EXPECTED = /No font file for|automatic hyphenation/
+
+/**
+ * Gives the page a pretend disk (window.__disk) behind showSaveFilePicker, as a real save
+ * dialog cannot be clicked from a test. Call it before the page is opened.
+ *
+ * files     name -> { bytes, modified }
+ * pick      the name the user chooses next, or null to cancel the dialog
+ * picks     the suggested names the dialog was opened with
+ * fail      the DOMException name createWritable's write() rejects with, or null
+ * deny      true to reject createWritable itself with NotAllowedError
+ * hold      true to keep close() waiting until release() is called
+ */
+export const fakeDisk = (page) => page.addInitScript(() => {
+  const disk = { files: {}, pick: 'saved.docx', picks: [], fail: null, deny: false, hold: false, writes: 0 }
+  window.__disk = disk
+  const handle = (name) => ({
+    kind: 'file',
+    name,
+    queryPermission: async () => 'granted',
+    requestPermission: async () => 'granted',
+    getFile: async () => {
+      const file = disk.files[name]
+      if (!file) throw new DOMException('gone', 'NotFoundError')
+      return new File([file.bytes], name, { lastModified: file.modified })
+    },
+    createWritable: async () => {
+      if (disk.deny) throw new DOMException('denied', 'NotAllowedError')
+      let data = null
+      return {
+        write: async (chunk) => {
+          if (disk.fail) throw new DOMException('failed', disk.fail)
+          data = new Uint8Array(await new Blob([chunk?.data ?? chunk]).arrayBuffer())
+        },
+        close: async () => {
+          if (disk.hold) await new Promise((resolve) => { disk.release = resolve })
+          disk.writes++
+          disk.files[name] = { bytes: data, modified: Date.now() }
+        },
+        abort: async () => {},
+      }
+    },
+  })
+  window.showSaveFilePicker = async (options) => {
+    disk.picks.push(options?.suggestedName ?? '')
+    if (disk.pick === null) throw new DOMException('cancelled', 'AbortError')
+    // Choosing a new name creates an empty file at once, as the real dialog does.
+    disk.files[disk.pick] ??= { bytes: new Uint8Array(0), modified: Date.now() }
+    return handle(disk.pick)
+  }
+})
+
+/** The bytes of a file on the pretend disk, or null. */
+export async function onDisk(page, name) {
+  const base64 = await page.evaluate((n) => {
+    const file = window.__disk.files[n]
+    if (!file) return null
+    let text = ''
+    for (let i = 0; i < file.bytes.length; i += 32768) text += String.fromCharCode(...file.bytes.subarray(i, i + 32768))
+    return btoa(text)
+  }, name)
+  return base64 === null ? null : Buffer.from(base64, 'base64')
+}
+
+/** Starts editing and types at the end of the sample's EDITME paragraph. */
+export async function typeInto(page, text) {
+  const edit = page.getByRole('button', { name: 'Edit', exact: true })
+  if (await edit.count()) await edit.click()
+  await page.getByRole('button', { name: 'Done', exact: true }).waitFor()
+  const line = page.locator('.opendeck-word-pages .docx-line', { hasText: 'EDITME' }).first()
+  await line.click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(text)
+  await page.waitForFunction((t) => document.querySelector('.opendeck-word-pages').textContent.replace(/\s/g, '').includes(t.replace(/\s/g, '')), text, { timeout: 10000 })
+}
+
+/** Waits for the header to say the document is in this save state. */
+export const saveState = (page, state, timeout = 15000) =>
+  page.waitForSelector(`[data-save-state="${state}"]`, { state: 'attached', timeout }).then(() => true, () => false)

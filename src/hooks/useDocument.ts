@@ -16,6 +16,8 @@ export interface OpenOptions {
   remember?: boolean
   /** The slide to show first (0-based; default the first). */
   startIndex?: number
+  /** The recovery copy these bytes came from: the document has unsaved changes. */
+  recovery?: string | null
 }
 
 /** How long the slide must stay put before it is saved as the place to resume from. */
@@ -56,6 +58,8 @@ export function useDocument(refreshRecent: () => void) {
   const [presenting, setPresenting] = useState(false)
   // Changes with every document shown; DocumentView is keyed by it, so per-document state starts fresh.
   const [docId, setDocId] = useState(0)
+  // The recovery copy the shown document came from (src/lib/recovery.ts), or null.
+  const [recoveryId, setRecoveryId] = useState<string | null>(null)
   // The Recents entry of the open file, where the slide being viewed is saved (null if not kept).
   const [recentId, setRecentId] = useState<string | null>(null)
   // Frees the shown document's resources (a PDF's pdf.js document and worker); null if it has none.
@@ -98,6 +102,12 @@ export function useDocument(refreshRecent: () => void) {
   const hasDocument = useRef(false)
   hasDocument.current = original !== null
 
+  // Asks about unsaved changes before the open document is replaced; set by the Word screen.
+  // Resolves to false to stay with the open document.
+  const leaveCheck = useRef<(() => Promise<boolean>) | null>(null)
+  const setLeaveCheck = useCallback((check: (() => Promise<boolean>) | null) => { leaveCheck.current = check }, [])
+  const mayLeave = useCallback(async () => await leaveCheck.current?.() ?? true, [])
+
   /** Shows the loading screen with a message. */
   const startLoading = useCallback((text: string) => {
     setStatus('loading')
@@ -110,7 +120,7 @@ export function useDocument(refreshRecent: () => void) {
     setError(text)
   }, [])
 
-  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true, startIndex = 0 }: OpenOptions = {}) => {
+  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true, startIndex = 0, recovery = null }: OpenOptions = {}) => {
     if (!isCurrent(ticket)) return
     setError(null)
     setStatus('loading')
@@ -154,6 +164,7 @@ export function useDocument(refreshRecent: () => void) {
       setFilename(name)
       setIndex(Math.max(0, Math.min(loaded.length - 1, Math.floor(startIndex) || 0)))
       setRecentId(null)
+      setRecoveryId(recovery)
       setDocId((id) => id + 1)
       setStatus('ready')
       // PowerPoint Show files (.ppsx) are meant to open straight into the slideshow.
@@ -187,14 +198,16 @@ export function useDocument(refreshRecent: () => void) {
         setError('Please choose a PowerPoint file (.pptx, .ppsx, .potx, …), a Word file (.docx, .dotx, …) or a PDF.')
         return
       }
+      if (!await mayLeave()) return
       const ticket = begin()
       await openBytes(await file.arrayBuffer(), file.name, { ticket })
     },
-    [begin, openBytes],
+    [begin, openBytes, mayLeave],
   )
 
   const openRecent = useCallback(
     async (entry: RecentEntry) => {
+      if (!await mayLeave()) return
       const ticket = begin()
       const stored = await loadRecent(entry.id)
       if (!isCurrent(ticket)) return
@@ -205,8 +218,25 @@ export function useDocument(refreshRecent: () => void) {
       }
       await openBytes(stored.bytes, entry.name, { ticket, startIndex: stored.entry.lastIndex })
     },
-    [begin, isCurrent, openBytes, refreshRecent],
+    [begin, isCurrent, openBytes, refreshRecent, mayLeave],
   )
+
+  /**
+   * A Word document was saved: Recents and a reload must show what was saved, not what was
+   * opened. `original` stays, because the editor was loaded from it.
+   */
+  const markSaved = useCallback((bytes: ArrayBuffer, name: string) => {
+    setFilename(name)
+    const ticket = generation.current
+    void addRecent(name, bytes)
+      .then((id) => {
+        refreshRecent()
+        if (!isCurrent(ticket)) return
+        setRecentId(id)
+        replaceUrl(id)
+      })
+      .catch(() => undefined)
+  }, [isCurrent, refreshRecent])
 
   const go = useCallback(
     (i: number) => setIndex(Math.max(0, Math.min(slides.length - 1, i))),
@@ -229,7 +259,7 @@ export function useDocument(refreshRecent: () => void) {
   return {
     status, message, error, setError, kind, filename, slides, index, setIndex, go, original,
     presenting, setPresenting, docId, passwordRequest,
-    begin, isCurrent, startLoading, fail, openBytes, openFile, openRecent,
+    begin, isCurrent, startLoading, fail, openBytes, openFile, openRecent, recoveryId, setLeaveCheck, markSaved,
   }
 }
 
