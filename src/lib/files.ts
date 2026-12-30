@@ -1,12 +1,14 @@
-/** Files the viewer can open: OOXML presentations, slideshows and templates, and PDFs. */
+/** Files the viewer can open: OOXML presentations, slideshows and templates, Word documents and templates, and PDFs. */
 const PRESENTATION_EXTENSIONS = ['pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm']
-const EXTENSIONS = [...PRESENTATION_EXTENSIONS, 'pdf']
+const WORD_EXTENSIONS = ['docx', 'docm', 'dotx', 'dotm']
+const EXTENSIONS = [...PRESENTATION_EXTENSIONS, ...WORD_EXTENSIONS, 'pdf']
 
 export const ACCEPT = EXTENSIONS.map((e) => `.${e}`).join(',')
 
 const extensionOf = (name: string) => name.toLowerCase().split('.').pop() ?? ''
 
-export const isPresentationFile = (name: string) => EXTENSIONS.includes(extensionOf(name))
+/** Whether the name is one of the file types that can be opened. */
+export const isSupportedFile = (name: string) => EXTENSIONS.includes(extensionOf(name))
 
 export const isPdfFile = (name: string) => extensionOf(name) === 'pdf'
 

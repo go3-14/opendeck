@@ -1,0 +1,69 @@
+import { useMemo, type ReactNode } from 'react'
+import { packagedFonts } from '@docx-editor.dev/fonts'
+import {
+  DocxEditor, useDocumentOutline, useDocumentSearch, useDocxEditor, useEditorState, useFonts, useZoom,
+} from '@docx-editor.dev/react'
+import '@docx-editor.dev/core/styles/editor.css'
+
+// The only file that imports the editor library (@docx-editor.dev, open packages only:
+// never pro, editor-api, docx-to-pdf or telemetry, which need a paid licence).
+// The rest of src/word/ uses what is exported here, so an upgrade touches one file.
+
+/** The library's own fonts, served from the extension. Google Fonts are never used. */
+const FONTS = packagedFonts()
+
+export type WordEditorInstance = NonNullable<ReturnType<typeof useDocxEditor>>
+
+interface EditorProps {
+  bytes: ArrayBuffer
+  mode: 'view' | 'edit'
+  dark: boolean
+  children: ReactNode
+}
+
+/** Owns one open Word document. The hooks below work in components rendered inside it. */
+export function WordEditor({ bytes, mode, dark, children }: EditorProps) {
+  const fonts = useFonts(FONTS)
+  // The library may keep the array it is given; the viewer's copy must stay as it was opened.
+  const document = useMemo(() => new Uint8Array(bytes.slice(0)), [bytes])
+  return (
+    <DocxEditor.Root document={document} fonts={fonts} mode={mode} colorMode={dark ? 'dark' : 'light'} zoomMode="auto">
+      {children}
+    </DocxEditor.Root>
+  )
+}
+
+/** The scrolling page area. */
+export function WordPages() {
+  return (
+    <DocxEditor.Viewport className="opendeck-word-pages" style={{ flex: 1, minHeight: 0 }}>
+      <DocxEditor.Content />
+    </DocxEditor.Viewport>
+  )
+}
+
+/** Replaces the library's "not shown" boxes of one kind of drawing. Return null to keep the box. */
+export type UndrawnElement = Parameters<Parameters<typeof DocxEditor.UnsupportedElement>[0]['children']>[0]['element']
+export function UndrawnDrawing({ kind, children }: { kind: string; children: (element: UndrawnElement) => ReactNode }) {
+  return (
+    <DocxEditor.UnsupportedElement match={(e) => e.graphicKind === kind}>
+      {({ element }) => children(element)}
+    </DocxEditor.UnsupportedElement>
+  )
+}
+
+/** The editor object, or null until it has mounted. */
+export const useWordEditor = useDocxEditor
+
+export type OpenFailure = 'damaged' | 'not-docx' | 'legacy-format' | 'password-protected' | 'too-large' | 'blocked' | 'unknown'
+
+/** Whether the document is still opening, why it could not open, and the page in view. */
+export function useWordStatus() {
+  const opening = useEditorState((s) => s.isLoading || s.isOpening)
+  const failure = useEditorState((s): OpenFailure | null => s.openFailure?.reason ?? null)
+  const page = useEditorState((s) => s.page.current)
+  const pages = useEditorState((s) => s.page.total)
+  return { opening, failure, page, pages }
+}
+
+export { useDocumentOutline as useWordOutline, useDocumentSearch as useWordSearch, useZoom as useWordZoom }

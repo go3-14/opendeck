@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { Suspense, lazy, useRef, useState } from 'react'
 import { PasswordDialog } from '@/components/PasswordDialog'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { DocumentView } from '@/components/viewer/DocumentView'
@@ -9,6 +9,9 @@ import { useDragDrop } from '@/hooks/useDragDrop'
 import { useLaunchQueue } from '@/hooks/useLaunchQueue'
 import { useOpenFromUrl } from '@/hooks/useOpenFromUrl'
 import { useRecent } from '@/hooks/useRecent'
+
+// The Word screen and its editor are a separate download, fetched when a Word file opens.
+const WordView = lazy(() => import('@/word/WordView'))
 
 /**
  * The viewer page. Each area keeps its state in its own hook (src/hooks/) and draws
@@ -54,6 +57,23 @@ export default function App() {
       >
         {shared}
       </StartScreen>
+    )
+  }
+
+  if (doc.kind === 'word') {
+    return (
+      <Suspense fallback={<p className="p-6 text-sm text-muted-foreground" role="status">Opening…</p>}>
+        <WordView
+          key={doc.docId}
+          doc={doc}
+          recent={recent.recent}
+          dragging={dragging}
+          onChooseFile={chooseFile}
+          onOpenSettings={openSettings}
+        >
+          {shared}
+        </WordView>
+      </Suspense>
     )
   }
 
