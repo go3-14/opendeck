@@ -52,6 +52,8 @@ function useWordLinkJump() {
     if (!editor || editing) return
     const onClick = (e: MouseEvent) => {
       if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+      // A dialog or menu over the page is not the page: a click there must not look through it.
+      if (!(e.target instanceof Element) || !e.target.closest('.opendeck-word-pages')) return
       // The click lands on the page layer, not the link, so the link is found under the pointer.
       const under = document.elementsFromPoint(e.clientX, e.clientY)
       const link = under.find((el) => el.matches('a.docx-hyperlink[data-docx-link]'))
