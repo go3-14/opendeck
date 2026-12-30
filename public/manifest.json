@@ -17,6 +17,9 @@
     "storage",
     "declarativeNetRequestWithHostAccess"
   ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
   "incognito": "not_allowed",
   "optional_host_permissions": [
     "<all_urls>"
