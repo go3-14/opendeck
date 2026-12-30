@@ -26,7 +26,7 @@ export function WordToolbar() {
     [<F.Bold key="bold" />, <F.Italic key="italic" />, <F.Underline key="underline" />, <F.FontColor key="color" />, <F.Highlight key="highlight" />],
     [<F.AlignLeft key="left" />, <F.AlignCenter key="centre" />, <F.AlignRight key="right" />, <F.AlignJustify key="justify" />],
     [<F.BulletList key="bullets" />, <F.NumberedList key="numbers" />, <F.Outdent key="outdent" />, <F.Indent key="indent" />],
-    [<span key="link" className="contents" onMouseDownCapture={fitForLink} onClickCapture={fitForLink}><F.Link /></span>, <F.ImageInsert key="picture" />, <F.TableInsert key="table" />, <F.Button key="pagebreak" slotId="insert.pageBreak" />],
+    [<span key="link" className="contents" onMouseDownCapture={fitForLink} onClickCapture={fitForLink}><F.Link /></span>, <F.ImageInsert key="picture" />, <F.TableInsert key="table" />, <F.TableMergeCells key="merge" />, <F.TableSplitCell key="split" />, <F.Button key="pagebreak" slotId="insert.pageBreak" />],
     [<F.ClearFormatting key="clear" />],
   ]
   return (

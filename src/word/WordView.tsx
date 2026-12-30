@@ -61,7 +61,8 @@ interface ScreenProps extends WordViewProps {
 
 function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChooseFile, onNewWord, onOpenSettings, children }: ScreenProps) {
   const { opening, failure } = useWordStatus()
-  const [outlineOpen, setOutlineOpen] = useState(true)
+  // On a narrow window the outline would cover the page, so it starts closed there.
+  const [outlineOpen, setOutlineOpen] = useState(() => window.innerWidth >= 700)
   const [searchOpen, setSearchOpen] = useState(false)
   const locked = useWordProtected()
   const file = useWordFile({ opened: bytes, name: doc.filename, recovered: doc.recoveryId !== null, onSaved: doc.markSaved })
