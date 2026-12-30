@@ -1,4 +1,13 @@
+import { useEffect, useRef, useState } from 'react'
+import { Tip } from '@/components/Tip'
+import { Button } from '@/components/ui/button'
+import { MonitorIcon, MoonIcon, SunIcon } from '@/components/ui/icons'
+import { Separator } from '@/components/ui/separator'
 import type { RecentEntry } from '@/lib/recent'
+import { nextTheme, setTheme, useTheme } from '@/lib/theme'
+import { useWordEditor, useWordLayingOut, useWordStatus, useWordZoom } from '@/word/editor'
+import { WordMenu } from '@/word/WordMenu'
+import { useWordShortcuts } from '@/word/useWordShortcuts'
 
 export interface WordHeaderProps {
   filename: string
@@ -12,13 +21,212 @@ export interface WordHeaderProps {
   onOpenRecent: (entry: RecentEntry) => void
   onChooseFile: () => void
   onOpenSettings: () => void
+  onPrint: () => void
 }
 
 /** The toolbar above an open Word document. */
-export function WordHeader({ filename }: WordHeaderProps) {
+export function WordHeader({
+  filename, original, outlineOpen, onToggleOutline, searchOpen, onToggleSearch, recent, onOpenRecent, onChooseFile, onOpenSettings, onPrint,
+}: WordHeaderProps) {
+  const themeState = useTheme()
+  const zoom = useWordZoom()
+  // Documents open at 100%, or smaller when the window is narrow: a fit with an upper limit.
+  const fitted = zoom.mode.type === 'fit' && zoom.mode.maxZoom !== 1
+  const { pages, opening } = useWordStatus()
+  const layingOut = useWordLayingOut()
+  const [jumping, setJumping] = useState(false)
+  const settled = opening || layingOut ? null : pages
+  const editor = useWordEditor()
+  const page = useViewportPage(editor, [pages, zoom.zoom])
+
+  useWordShortcuts({
+    zoomIn: zoom.zoomIn,
+    zoomOut: zoom.zoomOut,
+    fitWidth: zoom.fitToWidth,
+    toggleOutline: onToggleOutline,
+    search: () => {
+      const field = document.querySelector<HTMLInputElement>('[role=search] input')
+      if (!field) return onToggleSearch()
+      field.focus()
+      field.select()
+    },
+    goToPage: () => setJumping(true),
+  })
+
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+      <Tip label="Show or hide the outline (T)">
+        <Button variant={outlineOpen ? 'secondary' : 'ghost'} size="sm" aria-pressed={outlineOpen} onClick={onToggleOutline}>
+          Outline
+        </Button>
+      </Tip>
       <span className="min-w-0 truncate text-sm font-medium">{filename}</span>
+      <div className="ml-auto flex items-center gap-1">
+        <PageNumber
+          page={page}
+          pages={pages}
+          settled={settled}
+          jumping={jumping}
+          setJumping={setJumping}
+          goTo={(n) => {
+            // A page that is not laid out yet is scrolled to by the library once it is.
+            editor?.scrollToPage(Math.max(1, settled === null ? n : Math.min(settled, n)))
+          }}
+        />
+        <Separator orientation="vertical" className="mx-2 h-5" />
+        <Tip label="Zoom out (−)">
+          <Button variant="ghost" size="sm" aria-label="Zoom out" disabled={!zoom.canZoomOut} onClick={zoom.zoomOut}>
+            −
+          </Button>
+        </Tip>
+        <span className="min-w-12 text-center text-sm tabular-nums">{Math.round(zoom.zoom * 100)}%</span>
+        <Tip label="Zoom in (+)">
+          <Button variant="ghost" size="sm" aria-label="Zoom in" disabled={!zoom.canZoomIn} onClick={zoom.zoomIn}>
+            +
+          </Button>
+        </Tip>
+        <Tip label="Fit page width (0)">
+          <Button variant={fitted ? 'secondary' : 'ghost'} size="sm" aria-pressed={fitted} onClick={zoom.fitToWidth}>
+            Fit width
+          </Button>
+        </Tip>
+        <Separator orientation="vertical" className="mx-2 h-5" />
+        <Tip label="Search (Ctrl+F)">
+          <Button variant={searchOpen ? 'secondary' : 'ghost'} size="sm" aria-pressed={searchOpen} onClick={onToggleSearch}>
+            Search
+          </Button>
+        </Tip>
+        <Tip label={`Theme: ${themeState.theme === 'auto' ? 'follows your system' : themeState.theme} (click to change)`}>
+          <Button variant="ghost" size="icon-sm" aria-label={`Theme: ${themeState.theme}`} onClick={() => setTheme(nextTheme(themeState.theme))}>
+            {themeState.theme === 'auto' ? <MonitorIcon /> : themeState.theme === 'dark' ? <MoonIcon /> : <SunIcon />}
+          </Button>
+        </Tip>
+        <WordMenu
+          original={original}
+          recent={recent}
+          onOpenRecent={onOpenRecent}
+          onChooseFile={onChooseFile}
+          onOpenSettings={onOpenSettings}
+          onPrint={onPrint}
+        />
+      </div>
     </header>
+  )
+}
+
+/**
+ * The page in the middle of the window. The library's own page is the caret's, which does not
+ * move while the document scrolls, so the counter follows the scroll itself.
+ */
+function useViewportPage(editor: ReturnType<typeof useWordEditor>, deps: unknown[]): number {
+  const [page, setPage] = useState(1)
+  useEffect(() => {
+    if (!editor) return
+    let frame = 0
+    const update = () => {
+      frame = 0
+      setPage(editor.getCurrentPage('viewport'))
+    }
+    update()
+    // Scroll events do not bubble, so listen in the capture phase on the document.
+    const onScroll = () => { if (!frame) frame = requestAnimationFrame(update) }
+    document.addEventListener('scroll', onScroll, true)
+    return () => {
+      document.removeEventListener('scroll', onScroll, true)
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [editor, ...deps])
+  return page
+}
+
+interface PageNumberProps {
+  page: number
+  pages: number
+  settled: number | null
+  jumping: boolean
+  setJumping: (jumping: boolean) => void
+  goTo: (page: number) => void
+}
+
+/** The "3 / 12" counter. Clicking it (or Ctrl+G) turns it into a page number field. */
+function PageNumber({ page, pages, settled, jumping, setJumping, goTo }: PageNumberProps) {
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  // Focus goes back to the counter only when the field was closed from the keyboard.
+  const refocus = useRef(false)
+
+  useEffect(() => {
+    if (jumping) refocus.current = false
+    else if (refocus.current) {
+      refocus.current = false
+      buttonRef.current?.focus()
+    }
+  }, [jumping])
+
+  const current = Math.max(1, page)
+  const total = settled === null ? '…' : settled
+  if (!jumping) {
+    return (
+      <Tip label="Go to page (Ctrl+G)">
+        <Button
+          ref={buttonRef}
+          variant="ghost"
+          size="sm"
+          className="min-w-14 tabular-nums font-normal"
+          aria-label={`Go to page, now ${current} of ${total}`}
+          onClick={() => setJumping(true)}
+        >
+          {current} / {total}
+        </Button>
+      </Tip>
+    )
+  }
+  return (
+    <PageNumberField
+      current={current}
+      total={total}
+      pages={pages}
+      onDone={(n) => {
+        // Enter or Escape: close and give the keyboard back to the counter.
+        if (n !== null) goTo(n)
+        refocus.current = true
+        setJumping(false)
+      }}
+      onBlur={() => setJumping(false)}
+    />
+  )
+}
+
+/** The number field: starts with the current page, selected, so typing replaces it. */
+function PageNumberField({
+  current, total, pages, onDone, onBlur,
+}: { current: number; total: number | string; pages: number; onDone: (n: number | null) => void; onBlur: () => void }) {
+  const [value, setValue] = useState(String(current))
+  return (
+    <span className="flex items-center gap-1 text-sm tabular-nums">
+      <input
+        type="text"
+        inputMode="numeric"
+        autoComplete="off"
+        autoFocus
+        aria-label={`Page number, 1 to ${Math.max(1, pages)}`}
+        className="h-7 w-12 rounded-md border border-input bg-transparent px-1.5 text-center outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+        value={value}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setValue(e.target.value.replace(/[^0-9]/g, ''))}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            const n = parseInt(value, 10)
+            onDone(Number.isFinite(n) ? n : null)
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            onDone(null)
+          }
+        }}
+        onBlur={onBlur}
+      />
+      <span aria-hidden="true">/ {total}</span>
+    </span>
   )
 }

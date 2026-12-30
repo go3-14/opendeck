@@ -235,6 +235,44 @@ function stackLines(g, n) {
 
 const isStacked = (g) => g.grouping === 'stacked' || g.grouping === 'percentStacked';
 
+/**
+ * Draws a smooth curve through the points as cubic beziers. Tangents are monotone
+ * (Fritsch-Butland), so the curve never overshoots its neighbouring points.
+ * `a` is the index of the category axis in each [x, y] point (0: x, 1: y).
+ */
+function smoothPath(ctx, P, a) {
+  const o = 1 - a;
+  const n = P.length;
+  ctx.moveTo(P[0][0], P[0][1]);
+  if (n < 2) return;
+  const h = [];
+  const d = [];
+  for (let k = 0; k < n - 1; k++) {
+    h.push(P[k + 1][a] - P[k][a]);
+    d.push(h[k] ? (P[k + 1][o] - P[k][o]) / h[k] : 0);
+  }
+  const m = new Array(n).fill(0);
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let k = 1; k < n - 1; k++) {
+    if (d[k - 1] * d[k] <= 0) continue; // a peak or a flat: the curve turns here
+    const w1 = 2 * Math.abs(h[k]) + Math.abs(h[k - 1]);
+    const w2 = Math.abs(h[k]) + 2 * Math.abs(h[k - 1]);
+    m[k] = (w1 + w2) / (w1 / d[k - 1] + w2 / d[k]);
+  }
+  for (let k = 0; k < n - 1; k++) {
+    const [p0, p1] = [P[k], P[k + 1]];
+    const third = h[k] / 3;
+    const c1 = [0, 0];
+    const c2 = [0, 0];
+    c1[a] = p0[a] + third;
+    c1[o] = p0[o] + m[k] * third;
+    c2[a] = p1[a] - third;
+    c2[o] = p1[o] - m[k + 1] * third;
+    ctx.bezierCurveTo(c1[0], c1[1], c2[0], c2[1], p1[0], p1[1]);
+  }
+}
+
 /** Value range across all cartesian groups, honouring stacking. */
 function valueRange(groups, chart) {
   let lo = 0;
@@ -521,7 +559,8 @@ function drawCartesian(ctx, chart, groups, area, fs) {
           ctx.globalAlpha = 1;
         }
         ctx.beginPath();
-        pts.forEach((p, i) => (i ? ctx.lineTo(...at(p)) : ctx.moveTo(...at(p))));
+        if (s.smooth) smoothPath(ctx, pts.map(at), horizontal ? 1 : 0);
+        else pts.forEach((p, i) => (i ? ctx.lineTo(...at(p)) : ctx.moveTo(...at(p))));
         ctx.strokeStyle = s.color;
         ctx.lineWidth = Math.max(1.5, fs / 5);
         ctx.lineJoin = 'round';

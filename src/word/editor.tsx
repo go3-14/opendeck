@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { packagedFonts } from '@docx-editor.dev/fonts'
 import {
   DocxEditor, useDocumentOutline, useDocumentSearch, useDocxEditor, useEditorState, useFonts, useZoom,
@@ -59,11 +59,35 @@ export type OpenFailure = 'damaged' | 'not-docx' | 'legacy-format' | 'password-p
 
 /** Whether the document is still opening, why it could not open, and the page in view. */
 export function useWordStatus() {
+  const editor = useDocxEditor()
   const opening = useEditorState((s) => s.isLoading || s.isOpening)
-  const failure = useEditorState((s): OpenFailure | null => s.openFailure?.reason ?? null)
+  const refused = useEditorState((s): OpenFailure | null => s.openFailure?.reason ?? null)
   const page = useEditorState((s) => s.page.current)
   const pages = useEditorState((s) => s.page.total)
+  // The library shows a main part that is some other XML as an empty document.
+  const root = opening || refused ? null : editor?.surface?.session.part().root
+  const failure = refused ?? (root && root.localName !== 'document' ? 'not-docx' : null)
   return { opening, failure, page, pages }
+}
+
+/**
+ * True while the pages after the first ones are still being laid out, when the page total
+ * is not final yet. Use it once per document: the editor reports to one listener.
+ */
+export function useWordLayingOut() {
+  const editor = useDocxEditor()
+  const [layingOut, setLayingOut] = useState(false)
+  useEffect(() => {
+    if (!editor) return
+    editor.setOpeningIndicatorHost({
+      publish(element) {
+        element?.replaceChildren(document.createTextNode('Preparing the other pages…'))
+        setLayingOut(element !== null)
+      },
+    })
+    return () => editor.setOpeningIndicatorHost(null)
+  }, [editor])
+  return layingOut
 }
 
 export { useDocumentOutline as useWordOutline, useDocumentSearch as useWordSearch, useZoom as useWordZoom }

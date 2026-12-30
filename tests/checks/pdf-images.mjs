@@ -3,7 +3,7 @@
 // extension (public/pdfjs/wasm/, copied at build time) and are never fetched from elsewhere.
 import fs from 'node:fs'
 import path from 'node:path'
-import { browser, check, near, openDeck, origin, settle, watch, work } from '../harness.mjs'
+import { browser, check, near, openDeck, origin, root, settle, watch, work } from '../harness.mjs'
 
 // A 16 x 16 solid blue JPEG 2000 codestream (opj_compress -n 2 of an rgb(0,0,255) image).
 const JPX = '/0//UQAvAAAAAAAQAAAAEAAAAAAAAAAAAAAAEAAAABAAAAAAAAAAAAADDwEBDwEBDwEB/1IADAAAAAEBAQQEAAH/XAAHQICIiJD/ZAAlAAFDcmVhdGVkIGJ5IE9wZW5KUEVHIHZlcnNpb24gMi41LjT/kAAKAAAAAAAuAAH/k8/8MDgRUFSjcK6iAAAAAAYSEd/4kDAUAFyviH+AgICA/9k='
@@ -43,11 +43,12 @@ function writeImagePdf(file) {
   fs.writeFileSync(file, Buffer.concat(chunks))
 }
 
-// The CSP extension pages get from Chrome's Manifest V3 default (public/manifest.json sets
-// none): no 'wasm-unsafe-eval', so WebAssembly cannot be compiled. The test server sends no
-// CSP, so the checks add the policy themselves, to the viewer page and the pdf.js worker.
-const EXTENSION_CSP = "script-src 'self'; object-src 'self'"
-const WASM_CSP = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+// The CSP the extension's pages run under, read from public/manifest.json. The test server
+// sends no CSP, so the checks add a policy themselves, to the viewer page and the pdf.js worker.
+const EXTENSION_CSP = JSON.parse(fs.readFileSync(path.join(root, 'public', 'manifest.json'), 'utf8')).content_security_policy.extension_pages
+// The same policy without 'wasm-unsafe-eval': WebAssembly cannot be compiled, so pdf.js must
+// fall back to its JavaScript decoders.
+const NO_WASM_CSP = EXTENSION_CSP.replace(" 'wasm-unsafe-eval'", '')
 
 /** Opens the image PDF under a CSP (or none) and checks the images and what was fetched. */
 async function imageChecks(file, label, csp) {
@@ -82,10 +83,10 @@ async function imageChecks(file, label, csp) {
     check(`pdf images (${label}): a CCITT fax image is drawn`, near(faxLeft, [0, 0, 0], 30) && near(faxRight, [255, 255, 255], 30), `left ${faxLeft}, right ${faxRight}`)
 
     const wasm = requests.filter((u) => /\/pdfjs\/wasm\//.test(u)).map((u) => u.slice(u.indexOf('/pdfjs/')))
-    const want = csp === EXTENSION_CSP
+    const want = csp === NO_WASM_CSP
       ? ['/pdfjs/wasm/jbig2_nowasm_fallback.js', '/pdfjs/wasm/openjpeg_nowasm_fallback.js']
       : ['/pdfjs/wasm/jbig2.wasm', '/pdfjs/wasm/openjpeg.wasm']
-    check(`pdf images (${label}): the decoders come from the extension's own files, ${csp === EXTENSION_CSP ? 'JavaScript copies only' : 'wasm only'}`,
+    check(`pdf images (${label}): the decoders come from the extension's own files, ${csp === NO_WASM_CSP ? 'JavaScript copies only' : 'wasm only'}`,
       JSON.stringify([...new Set(wasm)].sort()) === JSON.stringify(want), JSON.stringify(wasm))
     const remote = requests.filter((u) => !u.startsWith(origin) && !/^(data|blob):/.test(u))
     check(`pdf images (${label}): nothing is fetched from another origin`, remote.length === 0, remote.join(' '))
@@ -102,5 +103,5 @@ export default async function pdfImageChecks() {
   writeImagePdf(file)
   await imageChecks(file, 'no CSP', null)
   await imageChecks(file, 'extension CSP', EXTENSION_CSP)
-  await imageChecks(file, 'CSP with wasm-unsafe-eval', WASM_CSP)
+  await imageChecks(file, 'extension CSP without wasm-unsafe-eval', NO_WASM_CSP)
 }
