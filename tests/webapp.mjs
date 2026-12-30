@@ -319,7 +319,7 @@ await step('web app: Word offline before its first use shows a message', async (
   await p.setInputFiles('input[type=file]', styles)
   await p.waitForSelector('[role=alert]', { timeout: 30000 })
   const text = await p.locator('[role=alert]').first().innerText()
-  check('web app: offline before its first use, a .docx says the Word editor could not load', text.includes('Opendeck could not load its Word editor. Check your connection and reload the page.'), text)
+  check('web app: offline before its first use, a .docx says the Word editor could not load', text.includes('Opendeck could not load its Word editor. Check your connection and reload the page. If that does not help, close every Opendeck window and open it again.'), text)
   check('web app: that message has a Reload button', await p.getByRole('button', { name: 'Reload' }).count() === 1)
   check('web app: nothing of the Word editor is kept after that', (await keptWord(p)) === 0)
   await context.setOffline(false)
@@ -466,7 +466,7 @@ await step('web app: an update waits for the old windows to close', async () => 
   }, null, { timeout: 15000 })
   check('web app: after the old windows close, the new version takes over and the old copy is removed', true)
   await next.close()
-  swRewrite = null
+  // Still served as 'next', so that no update starts while the installed app is checked.
 })
 
 // ─── Installed app: a file from the file manager opens ────────────────────────
@@ -500,7 +500,9 @@ await step('installed app: opens a .pptx', async () => {
   await rendered(app)
   await app.waitForSelector('[aria-label="Slide 8"]')
   check('installed app: a .pptx handed to the app renders (offline)', true)
-  check('installed app: opening the file made no network request', served.length === 0 && appForeign.length === 0, [...served, ...appForeign].join(' '))
+  // The browser itself looks for a new worker script whenever the app opens.
+  const asked = [...served.filter((p) => p !== '/app/sw.js'), ...appForeign]
+  check('installed app: opening the file made no network request', asked.length === 0, asked.join(' '))
   check('installed app: no console errors', appProblems.length === 0, appProblems.join(' | '))
   // A Word file handed over the same way opens in the app, from the offline copy.
   const openedWord = context.waitForEvent('page', { timeout: 30000 })
@@ -570,7 +572,7 @@ await step('web app: an update without Word used before downloads no Word file',
       const c = await caches.open(key)
       for (const u of urls) await c.delete(u)
     }
-  }, wordUrls)
+  }, [...wordUrls, new URL('word-files-kept', appUrl).href])
   served = []
   swRewrite = versionOf('nowordupdate')
   const state = await outside.evaluate(async ({ scope, urls, files }) => {
