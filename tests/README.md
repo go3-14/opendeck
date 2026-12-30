@@ -44,3 +44,15 @@ A slide must never be visible half-drawn. With the deck loaded in the viewer, re
 Before the preload/atomic-draw fix, jumping to slide 5 on a cold page produced six states (blank, background only, then each picture arriving). Now it produces the empty canvas followed by the complete slide.
 
 Speaker notes are on slide 6 ("First note line"/"Second note line"). Slide 2 has a fade and slide 3 a push transition (visible in the slideshow only; skipped when the OS asks for reduced motion).
+
+## Word documents
+
+The Word checks are `tests/checks/word-*.mjs` (18 files: `open`, `files`, `edit`, `forms`, `reports`, `charts`, `notice`, `header`, `narrow`, `outline`, `search`, `print`, `recent`, `recovery`, `save`, `save-all`, `damage` and `hostile`). They run with the other checks in `npm test`, or alone: `npm test -- --only=word-open,word-save`.
+
+`tests/word/` holds what they use:
+
+- `make-samples.mjs <folder>` writes the sample documents (`01-plain.docx` to `26-charts.docx`) and `markers.json`, which lists for each file the marker words that must still be in it after a save. The bytes are the same on every run. The generators are in `gen/` and their XML helpers in `gen/lib/`. Sample 25 is a long report (20 chapters, footnotes, contents, a section per chapter); 23 is a resume; 14, 15, 16 and 24 hold the comments, tracked changes, macros and unusual parts that the notice names.
+- `hostile.mjs` builds broken and harmful files from the samples (script-shaped text that must not run, links and external pictures that must not be fetched, wrong or damaged packages).
+- `damage.mjs` compares two Word files part by part, so a save that loses, adds or changes something shows up. Attribute order and revision ids are ignored.
+- `open.mjs` has the helpers the checks share: opening a file, the pretend disk that stands in for the save dialog, and typing into the editor.
+- `make-blank.mjs <folder>` writes the blank document that **New Word document** makes, for Letter and A4, so it can be opened in Word or LibreOffice by hand.

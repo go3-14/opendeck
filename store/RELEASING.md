@@ -21,7 +21,7 @@ How to publish a version to the Chrome Web Store and Microsoft Edge Add-ons. Lis
    ```
 
 4. If dependencies changed, refresh the licence notice: `npm run licenses`.
-5. If the UI changed, refresh the store images: `npm run build && npm run screenshots`.
+5. If the UI changed, refresh the store images: `npm run build && npm run screenshots` (six screenshots, the last one of a Word document).
 6. Build the upload file:
 
    ```bash
@@ -48,10 +48,26 @@ The automated test cannot cover browser features that only exist in an installed
 - [ ] Slideshow: builds, transitions, speaker view, `Esc`; print preview shows one slide per page.
 - [ ] Extension page on `chrome://extensions` shows the new icon and no errors in the service worker.
 
+## Manual check for Word documents (2.0)
+
+The automated Word checks (`tests/checks/word-*.mjs`) use a pretend disk, because the browser's save dialog cannot be clicked from a test. Check these by hand in Chrome and Edge, with a fresh profile, a `.docx` made in Word or LibreOffice and a copy you can afford to lose:
+
+- [ ] **Save dialog:** open the file, choose **Edit**, type a word and press `Ctrl+S`. Chrome and Edge show a save dialog once; the header says *Saved*; the file on disk has the typed word.
+- [ ] **Saving twice:** type again and press `Ctrl+S`. No dialog appears; the file on disk changes. **Save as…** asks for a new file.
+- [ ] **File changed on disk:** open a file, change it in another program, then type and save. The "This file changed on disk" question appears. **Cancel** writes nothing; **Save a copy** writes a new file and keeps the old one; **Replace** writes over it, and only after that choice.
+- [ ] **Firefox:** save downloads a copy with the same name each time, and the header says the save was a download.
+- [ ] **Saved files in Microsoft Word and LibreOffice:** save a new document with text, a table, a picture, a link and a list, and open it in both programs. Save a template (`.dotx`) and a macro-enabled file (`.docm`) and open them. Text, table, picture, link and list are there; the macro file keeps its macros and Opendeck never runs them.
+- [ ] **Recovery:** type in a document and wait 10 seconds. Kill the browser process (do not close it normally), start it again and open Opendeck: "Recover unsaved changes?" appears. **Recover** shows the typed text as unsaved; **Delete** removes the copy so it is not offered again.
+- [ ] **Word downloads setting:** it is off after install and after updating from 1.5.0. With it off, a downloaded `.docx` is left to the browser. Turn on **Open downloaded Word files**: the site-access prompt appears; a downloaded `.docx` then opens in the viewer and also completes in the downloads list. The presentation setting is unchanged by it.
+- [ ] **Right-click a link:** a link to a `.docx` file offers **Open in Opendeck** and opens the file. Word links are not redirected.
+- [ ] **Web app from the file manager:** install the web app in Chrome or Edge, open a `.docx` with it from the file manager, edit and save: the browser asks for permission, then the change is written to that file.
+- [ ] **Printing:** `Ctrl+P` (or **Print…**) prints every page, with the same page breaks as on screen.
+- [ ] **Notice:** a document with a comment shows "Not shown here: comments" above the page; **Dismiss** removes it.
+
 ## Publish: Chrome Web Store
 
 1. Open the developer dashboard, **Add new item** (or open the existing item and **Package → Upload new package**), and upload `release/opendeck-<version>.zip`.
-2. **Store listing:** paste the description and summary from LISTING.md; set category Productivity and language English; upload `public/icons/icon128.png`, the five screenshots, the small tile and the marquee.
+2. **Store listing:** paste the description and summary from LISTING.md; set category Productivity and language English; upload `public/icons/icon128.png`, the six screenshots, the small tile and the marquee.
 3. **Privacy:** paste the single purpose, each permission justification and the privacy-policy URL; answer "no remote code"; leave all data-collection boxes unchecked and accept the three certifications.
 4. **Distribution:** public, all regions (or as you prefer).
 5. **Test instructions:** paste the reviewer instructions from LISTING.md.

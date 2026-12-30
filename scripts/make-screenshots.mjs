@@ -1,5 +1,5 @@
 // Produces the Chrome Web Store images from the built viewer and a demo deck:
-//   store/screenshots/*.jpg   five 1280x800 screenshots
+//   store/screenshots/*.jpg   six 1280x800 screenshots (the sixth is a Word document)
 //   store/promo/*.jpg         small tile (440x280) and marquee (1400x560)
 //
 //   npm run build && node scripts/make-screenshots.mjs
@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import JSZip from 'jszip'
 import { launchChrome } from './chrome.mjs'
 import { serve, settle, thumbnailsReady } from './lib.mjs'
 
@@ -98,6 +99,54 @@ await settle(page, show)
 await settle(page, '.fixed.inset-0.z-50 aside canvas')
 await page.waitForTimeout(1500) // let the timer move off 0:00
 await save(page, '5-speaker-view.jpg')
+await page.context().close()
+
+// 6. A Word document being edited. The document is a generic team update made here, not a file
+// from anyone's computer.
+const esc = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const para = (text, { bold = false, size = 22, before = 0, after = 160 } = {}) =>
+  `<w:p><w:pPr><w:spacing w:before="${before}" w:after="${after}"/></w:pPr><w:r><w:rPr>${bold ? '<w:b/>' : ''}<w:sz w:val="${size}"/></w:rPr>` +
+  `<w:t xml:space="preserve">${esc(text)}</w:t></w:r></w:p>`
+const cell = (text, width, bold) =>
+  `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/></w:tcPr>${para(text, { bold, after: 0 })}</w:tc>`
+const row = (cells, bold = false) =>
+  `<w:tr>${cells.map((text, i) => cell(text, [3800, 2600, 2000][i], bold)).join('')}</w:tr>`
+const border = '<w:top w:val="single" w:sz="4" w:color="A6A6A6"/><w:left w:val="single" w:sz="4" w:color="A6A6A6"/>' +
+  '<w:bottom w:val="single" w:sz="4" w:color="A6A6A6"/><w:right w:val="single" w:sz="4" w:color="A6A6A6"/>' +
+  '<w:insideH w:val="single" w:sz="4" w:color="A6A6A6"/><w:insideV w:val="single" w:sz="4" w:color="A6A6A6"/>'
+const body = [
+  para('Team update: spring rollout', { bold: true, size: 36, after: 240 }),
+  para('Prepared for the operations and design teams. This update covers the plan for the spring rollout and the decisions we need by Friday.'),
+  para('Plan', { bold: true, size: 26, after: 120 }),
+  para('The rollout starts in March, in two stages. The first stage covers the three regional offices; the second covers the remaining sites.'),
+  `<w:tbl><w:tblPr><w:tblW w:w="8400" w:type="dxa"/><w:tblBorders>${border}</w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="3800"/><w:gridCol w:w="2600"/><w:gridCol w:w="2000"/></w:tblGrid>` +
+    row(['Workstream', 'Owner', 'Status'], true) + row(['Design review', 'Design team', 'Complete']) +
+    row(['Training', 'Operations', 'In progress']) + row(['Site readiness', 'Operations', 'Not started']) + '</w:tbl>',
+  para('Please send comments on the draft to the project mailbox before the next meeting.', { before: 240, after: 0 }),
+].join('')
+const docx = new JSZip()
+docx.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+  '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+  '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+docx.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+  '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+docx.file('word/document.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+  body + '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>')
+const letter = path.join(work, 'Team update.docx')
+fs.writeFileSync(letter, await docx.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }))
+
+const wordPage = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: 'no-preference' })
+page = await wordPage.newPage()
+await page.goto(`${server.url}/viewer.html`)
+await page.setInputFiles('input[type=file]', letter)
+await page.waitForFunction(() => document.querySelector('main[aria-busy=false] .opendeck-word-pages')?.textContent.includes('spring rollout'))
+await page.getByRole('button', { name: 'Edit', exact: true }).click()
+await page.getByText('before the next meeting.').click()
+await page.keyboard.press('End')
+await page.keyboard.type(' Thank you for your help.')
+await page.waitForSelector('[data-save-state="changed"]')
+await page.waitForTimeout(400)
+await save(page, '6-word.jpg')
 await page.context().close()
 
 // ─── Promo images ─────────────────────────────────────────────────────────────

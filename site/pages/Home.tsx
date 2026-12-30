@@ -53,10 +53,10 @@ function Hero() {
           <LockIcon className="size-4 text-primary" /> Free and open source. Files stay on your device.
         </p>
         <h1 className={cn(enter, 'mx-auto max-w-[18ch] text-4xl leading-[1.08] font-semibold tracking-tight text-balance delay-75 sm:text-6xl')}>
-          PowerPoint and PDF files, <span className="text-primary">right in your browser.</span>
+          PowerPoint, Word and PDF files, <span className="text-primary">right in your browser.</span>
         </h1>
         <p className={cn(enter, 'mx-auto mt-5 max-w-2xl text-lg text-muted-foreground text-pretty delay-150')}>
-          Open a deck, search it, and present it with animations and speaker notes. No Office to install, no upload, no account.
+          Open a deck, search it, and present it with animations and speaker notes. Edit an everyday Word document and save it back. No Office to install, no upload, no account.
         </p>
         <div className={cn(enter, 'mt-8 flex flex-wrap justify-center gap-3 delay-200')}>
           {store ? (
@@ -154,23 +154,24 @@ const comparison: [string, string, string, string][] = [
   ['Your file stays on your device', 'Yes', 'Usually not', 'Yes'],
   ['No account needed', 'Yes', 'Varies', 'Varies'],
   ['Free and open source', 'Yes', 'Rarely', 'Some are'],
-  ['Edits presentations', 'No', 'Some do', 'Yes'],
+  ['Edits Word documents', 'Yes, everyday files', 'Some do', 'Yes'],
   ['Looks exactly like PowerPoint', 'Close, not exact', 'Varies', 'Varies'],
 ]
 
 const faq: [string, [string, ReactNode][]][] = [
   ['Using it', [
-    ['Does it edit presentations?', 'No. Opendeck is a viewer: open, search, present, copy, print and export. Your files are never changed.'],
+    ['Does it edit files?', 'Word documents, yes: open, edit and save everyday .docx files. Presentations and PDFs are view only: open, search, present, copy, print and export. Those files are never changed.'],
     ['A slide looks different from PowerPoint.', 'Opendeck draws slides itself, using the fonts on your computer, so line breaks and unusual effects can differ. The How it works page lists what is supported. If something looks wrong, open an issue with a small example.'],
-    ['Why did my download not open in the viewer?', 'That option is off until you turn it on. Open the extension’s Settings and choose "Open downloaded presentations and PDFs". The browser then asks for access to websites, which is used only to fetch that file. The download itself still finishes as usual.'],
+    ['Why did my download not open in the viewer?', 'That option is off until you turn it on. Open the extension’s Settings and choose "Open downloaded presentations and PDFs" (or "Open downloaded Word files" for Word documents). The browser then asks for access to websites, which is used only to fetch that file. The download itself still finishes as usual.'],
   ]],
   ['Files', [
-    ['Which files can it open?', '.pptx, .pptm, .ppsx, .ppsm, .potx, .potm and .pdf. The older .ppt format is not supported.'],
+    ['Which files can it open?', '.pptx, .pptm, .ppsx, .ppsm, .potx, .potm, .docx, .docm, .dotx, .dotm and .pdf. The older .ppt and .doc formats, and .odt and .rtf, are not supported.'],
+    ['How does saving work?', 'In Chrome and Edge, the first Save asks where to put the file and later saves write to it. Firefox cannot write to files, so each save downloads a copy.'],
     ['Can I double-click a file to open it?', 'With the web app, yes. Open it in Chrome or Edge, choose Install in the address bar, then pick Opendeck under "Open with" in your file manager. An extension cannot register for double-clicks itself.'],
     ['Does it work offline?', 'Yes. The extension needs no network to open a file from your computer, and the web app works offline after your first visit.'],
   ]],
   ['Privacy and cost', [
-    ['Is anything uploaded?', 'No. Files are read and drawn inside your browser. There is no server to send them to.'],
+    ['Is anything uploaded?', 'No. Files are read, drawn, edited and saved inside your browser. There is no server to send them to.'],
     ['Why would it ask for access to websites?', 'Only if you want downloads or links to open in the viewer: the extension has to fetch that one file. It is optional, off at install, and you can remove it at any time.'],
     ['Is it really free?', 'Yes. MIT licensed, with no ads, no accounts and no paid tier.'],
   ]],
@@ -234,6 +235,17 @@ export function Home() {
 
       <section className={cn(section, tinted)}>
         <div className={wrap}>
+          <SectionHead center eyebrow="Word documents" title="Read, edit and save everyday Word files" sub="For letters, reports, forms and resumes. It is not a full replacement for Word, and comments and tracked changes stay as they are in the file." />
+          <div className="grid gap-4 md:grid-cols-3">
+            <Card icon={FileIcon} title="Read them as they look">Open .docx, .docm, .dotx and .dotm files. Text, lists, tables, pictures, headers, footers and footnotes are drawn on the page.</Card>
+            <Card icon={CodeIcon} title="Edit with a toolbar" delay={80}>Choose Edit to change the text, tables and pictures, with formatting, search and replace, and an outline. Done goes back to reading.</Card>
+            <Card icon={LockIcon} title="Save to your own file" delay={160}>Save writes back to the file you chose in Chrome and Edge. Unsaved changes are kept on this device until you save them. Macros are never run.</Card>
+          </div>
+        </div>
+      </section>
+
+      <section className={cn(section, tinted)}>
+        <div className={wrap}>
           <SectionHead eyebrow="Who it helps" title="Made for reading decks you did not make" />
           <dl className="grid gap-x-10 gap-y-8 sm:grid-cols-2 lg:grid-cols-4">
             {[
@@ -265,7 +277,7 @@ export function Home() {
 
       <section className={cn(section, tinted)}>
         <div className={wrap}>
-          <SectionHead eyebrow="Compare" title="Where Opendeck fits" sub="It is a viewer. If you need to edit, use an office suite." />
+          <SectionHead eyebrow="Compare" title="Where Opendeck fits" sub="It reads presentations, PDFs and Word files, and edits everyday Word documents. For full editing, use an office suite." />
           <Reveal className="overflow-x-auto rounded-xl border bg-card">
             <table className="w-full min-w-150 text-left text-sm">
               <thead className="border-b">

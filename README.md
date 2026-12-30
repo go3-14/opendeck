@@ -2,7 +2,7 @@
 
 # Opendeck
 
-**A free, open-source PowerPoint viewer for your browser.**
+**A free, open-source viewer for PowerPoint and PDF files, and an editor for everyday Word documents, in your browser.**
 Search, slideshow with animations, dark mode, printing. Your files never leave your device.
 
 [![CI](https://github.com/go3-14/opendeck/actions/workflows/ci.yml/badge.svg)](https://github.com/go3-14/opendeck/actions/workflows/ci.yml)
@@ -20,8 +20,9 @@ Search, slideshow with animations, dark mode, printing. Your files never leave y
 ## Why Opendeck
 
 - **Private by design.** Files are parsed and drawn on your device. No server, no upload, no tracking.
-- **No Office needed.** A purpose-built renderer for the Office Open XML format (text, shapes, tables, charts, SmartArt, pictures), written in plain JavaScript on the Canvas API.
-- **Opens however you like.** Toolbar, drag and drop, downloads, right-click on a link, or the recent-files list. Handles `.pptx`, `.ppsx`, `.potx`, the macro-enabled variants and **PDF files**.
+- **No Office needed.** A purpose-built renderer for PowerPoint files (text, shapes, tables, charts, SmartArt, pictures), written in plain JavaScript on the Canvas API. Word documents are laid out by an open-source editor library.
+- **Opens however you like.** Toolbar, drag and drop, downloads, right-click on a link, or the recent-files list. Handles `.pptx`, `.ppsx`, `.potx`, the macro-enabled variants, **Word documents** (`.docx`, `.docm`, `.dotx`, `.dotm`) and **PDF files**.
+- **Edit everyday Word documents.** Change text, tables and pictures, and save back to the same file. Built for everyday documents, not as a full replacement for Word: see [Word documents](#word-documents).
 - **A real slideshow.** Full screen with animation builds (by shape or by paragraph) and transitions, speaker view or a separate presenter window, laser pointer, pen and slide grid.
 - **Dark mode.** Slide colours are inverted with their hue kept; pictures stay as they are.
 
@@ -34,23 +35,24 @@ Search, slideshow with animations, dark mode, printing. Your files never leave y
 
 1. Download `opendeck-<version>.zip` from the [Releases page](https://github.com/go3-14/opendeck/releases) and unzip it.
 2. In `chrome://extensions` or `edge://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder.
-3. Click the Opendeck toolbar icon and open a presentation (or drop one on the page).
+3. Click the Opendeck toolbar icon and open a presentation, a PDF or a Word document (or drop one on the page).
 
-Firefox and Zen, building from source and the optional settings for downloads and PDF links are covered in [Install](#install).
+Firefox and Zen, building from source and the optional settings for downloads and PDF and Word links are covered in [Install](#install).
 
 ## Contents
 
 1. [Features](#features)
 2. [Install](#install)
 3. [Using it](#using-it)
-4. [Architecture](#architecture)
-5. [How a presentation is rendered](#how-a-presentation-is-rendered)
-6. [Project structure](#project-structure)
-7. [Supported content and limitations](#supported-content-and-limitations)
-8. [Permissions and privacy](#permissions-and-privacy)
-9. [Development](#development)
-10. [Testing](#testing)
-11. [License](#license)
+4. [Word documents](#word-documents)
+5. [Architecture](#architecture)
+6. [How a presentation is rendered](#how-a-presentation-is-rendered)
+7. [Project structure](#project-structure)
+8. [Supported content and limitations](#supported-content-and-limitations)
+9. [Permissions and privacy](#permissions-and-privacy)
+10. [Development](#development)
+11. [Testing](#testing)
+12. [License](#license)
 
 ## Features
 
@@ -58,9 +60,10 @@ Firefox and Zen, building from source and the optional settings for downloads an
 
 - Toolbar icon, file picker, or drop a file anywhere on the page.
 - Downloads of presentation files also open in the viewer. The browser's own download is left to finish, so you keep the file whatever happens in the viewer. A file that turns out not to be a presentation or PDF (a sign-in page at a `.pdf` address, say) is left to the browser.
-- Right-click a presentation or PDF link and choose **Open in Opendeck**.
+- Right-click a presentation, PDF or Word link and choose **Open in Opendeck**.
+- **Word documents:** with *Open downloaded Word files* on (a separate setting, off until you turn it on), downloaded `.docx`, `.docm`, `.dotx` and `.dotm` files also open in Opendeck. Word links are never redirected; use the right-click item for them. Word documents open for reading, see [Word documents](#word-documents).
 - **PDFs:** with *Open downloaded presentations and PDFs* on, PDF downloads also open in Opendeck. With *Open PDF links in Opendeck* on (off by default), links to `.pdf` files open there instead of in the browser's own PDF viewer. A web page whose address ends in `.pdf` shows an error with a button that opens the page itself. PDFs get the same slide list, zoom, search, slideshow, printing and dark mode. Page rendering uses [pdf.js](https://github.com/mozilla/pdf.js), loaded only when you open a PDF.
-- Recent files (the last five) on the start screen and in the **More** menu. Each one can be removed on its own, and reopening it returns to the slide you last viewed. Reloading the tab reopens a file that was saved to Recents.
+- Recent files (the last five, presentations, PDFs and Word documents) on the start screen and in the **More** menu. Each one can be removed on its own, and reopening a presentation or PDF returns to the slide you last viewed. Reloading the tab reopens a file that was saved to Recents.
 - `.ppsx` shows open straight into the slideshow.
 - On a computer without the extension, or to open files from the file manager, use the installable [web app](#web-app).
 
@@ -83,6 +86,16 @@ Firefox and Zen, building from source and the optional settings for downloads an
 - Hidden slides are skipped (typing a hidden slide's number still opens it).
 - Speaker view with notes, the next slide and a timer; laser pointer; pen; slide grid; black and white screens; jump to a slide by number.
 - **Presenter window:** `O` (or the button in the speaker view) opens the speaker view in a separate window that you can move to another screen, while the slideshow window shows only the slide. Both windows stay in step: keys, clicks and the wheel work in either. The window closes when the slideshow ends.
+
+**Word documents**
+
+- Opens for reading. **Edit** turns on editing and a formatting toolbar; **Done** goes back to reading. A document that its author protected for filling in opens read-only.
+- **Save** (`Ctrl+S`) writes to the file you chose and asks again only for a new file (**Save as…**). **Download original** saves the file exactly as you opened it. The header says *Not saved*, *Saving…* or *Saved*.
+- A file changed on disk by another program since you opened it is never overwritten without your choice. Leaving with unsaved changes asks first.
+- Find and replace (`Ctrl+F`), the outline (`T`), zoom, go to page (`Ctrl+G`) and printing (`Ctrl+P`, every page as text).
+- **New Word document** starts a blank one, with Letter or A4 paper by language.
+- Unsaved changes are kept on this device and offered again after a crash or a closed tab; see [Recovery copies](#recovery-copies).
+- Macros are kept in the file and never run. Pictures and other content that a document loads from the web are never fetched.
 
 **Rendering fidelity**
 
@@ -126,7 +139,7 @@ Then in `chrome://extensions`:
 2. Click **Load unpacked** and select the **`dist/`** folder (not the project root).
 3. After every rebuild, click the extension's reload button and open a new viewer tab.
 
-On first install, the Settings page opens. To have downloads open in the viewer, turn on **Open downloaded presentations and PDFs**; to replace the browser's PDF viewer for links, turn on **Open PDF links in Opendeck**. Either grants optional access to websites, which you can limit or remove at any time. Right-clicking a link asks for that site only. Everything else works without it. The extension does not run in private windows. To open files from your computer directly (double-click or `file://` links), also enable **Allow access to file URLs** for the extension on `chrome://extensions`.
+On first install, the Settings page opens. To have downloads open in the viewer, turn on **Open downloaded presentations and PDFs** and/or **Open downloaded Word files** (two separate settings, both off until you turn them on); to replace the browser's PDF viewer for links, turn on **Open PDF links in Opendeck**. Each grants optional access to websites, which you can limit or remove at any time. Right-clicking a link asks for that site only. Everything else works without it. The extension does not run in private windows. To open files from your computer directly (double-click or `file://` links), also enable **Allow access to file URLs** for the extension on `chrome://extensions`.
 
 ## Using it
 
@@ -134,7 +147,7 @@ On first install, the Settings page opens. To have downloads open in the viewer,
 
 Windows hands a double-clicked file to the app it has chosen (PowerPoint, your PDF reader), never to an extension, and an extension cannot register itself as the handler. These routes do open local files in Opendeck:
 
-- the [web app](#web-app) (below), installed in Chrome or Edge: it registers for `.pptx`, `.ppsx`, `.pdf` and the other supported types, so **Open with** in the file manager (or making it the default app) opens a double-clicked file in Opendeck;
+- the [web app](#web-app) (below), installed in Chrome or Edge: it registers for the supported types, Word documents included, so **Open with** in the file manager (or making it the default app) opens a double-clicked file in Opendeck;
 - the toolbar button, then **Choose file**, or drag the file onto the Opendeck tab;
 - drag the file onto any browser tab, or open its `file:///…` address: a `.pptx` is caught as a download (once the viewer has read it, the browser's copy into your Downloads folder is cancelled; a copy that already finished, or a file that could not be opened, stays there) and a `.pdf` is redirected, when the matching option is on in Settings and "Allow access to file URLs" is on for the extension;
 - for PDFs: right-click the file, **Open with**, Edge or Chrome (or make the browser your PDF app), and a double-click opens it in Opendeck.
@@ -143,7 +156,7 @@ Windows hands a double-clicked file to the app it has chosen (PowerPoint, your P
 
 The website also serves the viewer as an installable web app at [`/app/`](https://opendeck.gopi.is-a.dev/app/), for computers without the extension and for opening files from the file manager. Open it in Chrome or Edge and choose **Install** in the address bar. It is the same viewer and renderer, with the same privacy: files are read on the device and never uploaded, and the app loads nothing from other sites (its content security policy allows only its own files).
 
-- **File handling:** the manifest's `file_handlers` list the presentation types and PDF. Once installed, the operating system offers Opendeck under **Open with**, and the file reaches the viewer through the File Handling API (`launchQueue`). This works in desktop Chromium browsers only.
+- **File handling:** the manifest's `file_handlers` list the presentation, PDF and Word types. Once installed, the operating system offers Opendeck under **Open with**, and the file reaches the viewer through the File Handling API (`launchQueue`). This works in desktop Chromium browsers only.
 - **Offline:** a service worker keeps a copy of every file of the app after the first visit, so the app starts without a network and opening a file makes no network request. A new version is downloaded into its own cache, all or nothing, and takes over only once no window runs the old one.
 - **Recents** are kept per site by the browser, so the web app's list is separate from the extension's.
 - Downloads and links are not taken over; that needs the extension.
@@ -178,6 +191,63 @@ The website also serves the viewer as an installable web app at [`/app/`](https:
 | `?` | Show the shortcut list |
 | `Esc` | Close the current panel or tool, then leave the slideshow |
 
+## Word documents
+
+Opendeck opens and edits Word files for everyday documents: letters, reports, forms and resumes. It is not a full replacement for Word. It reads `.docx`, `.docm`, `.dotx` and `.dotm`; older `.doc`, `.odt` and `.rtf` files are not supported.
+
+### Opening and editing
+
+- A file opens for reading. **Edit** turns on editing and the formatting toolbar; **Done** goes back to reading.
+- **New Word document** starts a blank one, with Letter or A4 paper depending on the language of the browser.
+- A template (`.dotx`, `.dotm`) is saved as a document by default (`.docx`, `.docm`), so the template file is not written over.
+- Macros are kept in the file and never run. Remote pictures and other content loaded from the web are never fetched.
+
+### What is shown and what is kept
+
+| Content | Shown | Editable | Notes |
+| --- | --- | --- | --- |
+| Text, character and paragraph styles | Yes | Yes | Fonts that are not packaged are replaced by similar ones |
+| Bullet and numbered lists | Yes | Yes | |
+| Tables | Yes | Yes | Merged cells and repeated header rows; row and column menu |
+| Pictures | Yes | Yes | |
+| Text boxes and tabs | Yes | Yes | |
+| Headers and footers, footnotes and endnotes | Yes | Yes | |
+| Contents (table of contents), fields and sections | Yes | Yes | Contents can be updated from the More menu |
+| Form controls (text, check box, drop-down, date) | Yes | Yes | In a document protected for filling in: read only |
+| Column, bar, line, area, pie and doughnut charts | Yes, drawn from the data in the file | No | Kept as they are when you save |
+| Other chart types | A box saying the chart is not shown | No | Kept as they are |
+| Comments | No: named in a notice | No | Kept in the file |
+| Tracked changes | Deletions named in a notice | No: not accepted or rejected here | Kept in the file |
+| Hidden text | No: named in a notice | No | Kept in the file |
+| Ink drawings, page background, embedded audio or video, embedded documents | No: named in a notice | No | Kept in the file |
+| Macros (`.docm`, `.dotm`) | Never run | No | Kept in the file |
+
+The notice above the page lists what is kept but not shown; it can be dismissed. A plain document shows no notice.
+
+### Saving
+
+- **Chrome and Edge:** the first **Save** asks where to save the file; later saves write to that file. **Save as…** asks again. The write replaces the file only when it is complete, and the file is read back to check its size.
+- **Firefox** cannot write to files. Each save downloads a copy with the same name, and the header says so.
+- **Before anything is written,** the new file is checked: every part of the original must still be there, except the pictures, charts, comments, notes and headers that the edit removed, and the main part must be a Word document. A file that fails the check is not written, and the changes stay open with a message.
+- **Changed on disk:** if the file was changed by another program or person since it was opened or last saved, Opendeck asks whether to cancel, save a copy, or replace it. Nothing is overwritten without that answer.
+- **Unsaved changes** are asked about before another file replaces them, and the browser asks before the tab closes.
+- **Download original** always saves the file exactly as it was opened.
+- In the installed [web app](#web-app), a Word file opened from the file manager is saved back to that file after the browser asks for permission.
+
+### Recovery copies
+
+While a document has unsaved changes, a copy of it is kept in this browser's storage on this device (the `opendeck-recovery` database). The copy is written a few seconds after the last change, and at the latest 30 seconds after the first change that is not in a copy yet. Documents over 100 MB are not kept.
+
+A copy is removed when you save, when you choose *Don't save*, when you delete it, and in any case after 30 days. If the browser or the tab is closed with unsaved changes, the next start asks *Recover unsaved changes?*; **Recover** reopens the document with its changes still unsaved, and **Delete** removes the copy. A copy never leaves the device.
+
+### Limits
+
+- Comments and tracked changes cannot be edited; they are kept in the file.
+- There is no spelling check.
+- A document protected for filling in opens read-only.
+- Text is laid out with the fonts that are packaged with Opendeck or installed on the computer, so line breaks can differ from Word.
+- Opendeck is for everyday documents. Check anything important in Word or LibreOffice before you rely on it.
+
 ## Architecture
 
 The project has three runtime parts that talk through the browser, not through shared code:
@@ -187,6 +257,10 @@ The project has three runtime parts that talk through the browser, not through s
 | **Service worker** | `public/background.js` | Notices presentation downloads and right-clicked links, fetches the file, and hands it to the viewer through IndexedDB. Asks the user to enable website access. |
 | **Viewer app** | `src/` (React) | The UI: slide list, canvas, search, slideshow, settings, printing, export. |
 | **Renderer** | `src/renderer/` (plain JS) | Turns the bytes of a presentation into a slide model and draws that model on a canvas. It has no dependency on React. |
+
+Word documents are handled by the viewer app, in `src/word/`. That folder is loaded only when a Word file is opened, and only `src/word/editor.tsx` imports the editor library (`@docx-editor.dev`, open packages only). The renderer is not used for Word documents.
+
+Size (measured on the 2.0 build): the Word screen adds about 5.8 MB of JavaScript (about 1.8 MB compressed), which is loaded only when a Word file is opened. The main viewer script is 329 KB (108 KB compressed) and does not include it. The package also carries about 10 MB of font files for the editor.
 
 ```mermaid
 flowchart LR
@@ -259,6 +333,8 @@ Each area of the viewer keeps its state in a hook in `hooks/` and draws through 
 | `lib/prefetch.ts`, `lib/renderQueue.ts` | Decode neighbouring slides' images ahead of time; limit thumbnail work to two at a time. |
 | `lib/slideText.ts` | Plain-text extraction for search, copy and the outline. |
 | `lib/recent.ts`, `lib/idb.ts` | Recent files (`pptx_recent` database) and the service-worker handoff reader (`pptx_viewer` database). |
+| `lib/recovery.ts` | Recovery copies of unsaved Word documents (`opendeck-recovery` database), kept on this device. |
+| `word/` | The Word screen (loaded on demand): `WordView` and its header, toolbar, outline, search, notice and print parts; `useWordFile` and `save.ts` (saving and its checks); `useRecovery` (copies while unsaved); `scan.ts` and `WordNotice` (content kept but not shown); `charts.tsx` and `chartSource.ts` (drawn charts); `editor.tsx`, the only file that imports the editor library. |
 | `lib/transitions.ts`, `lib/permissions.ts`, `lib/files.ts`, `lib/slideImage.ts` | Slide transitions, optional-permission helpers, accepted file types, slide-to-image helpers. |
 | `components/ui/` | shadcn/ui components (Base UI primitives) with Tailwind CSS. |
 
@@ -341,6 +417,7 @@ src/
   main.tsx, App.tsx     application shell (connects the hooks and components)
   hooks/                viewer state, one hook per area (document, recent, shortcuts, zoom, search, exports, …)
   components/           SearchBar, SettingsDialog, PasswordDialog, SlideCanvas, SlideTextLayer, PrintPages
+  word/                 the Word screen and saving (loaded only for Word files); see Word documents
     viewer/             start screen, document view, header, More menu, slide list
     slideshow/          Presenter and its parts (speaker panel, presenter window, grid, pen, laser, keys, wheel)
     ui/                 shadcn/ui components
@@ -391,6 +468,7 @@ PRIVACY.md
 | Transitions | Fade, push, cover, wipe (other effects fall back to a fade) | Other effect types and sounds |
 | Media | | Video and audio |
 | PDF | Viewing, text selection and search, slideshow, printing, dark mode; password-protected files (the password is asked for) | Forms, annotations, signing. Links are taken over for addresses ending in `.pdf`, including local `file://` PDFs when "Allow access to file URLs" is on |
+| Word documents | Text and styles, lists, tables, pictures, text boxes, tabs, headers and footers, notes, contents, fields, sections, form controls, charts of the common kinds; editing and saving (see [Word documents](#word-documents)) | Editing comments and tracked changes, spelling check, `.doc`, `.odt`, `.rtf`; macros are kept and never run; embedded audio and video are kept and not shown |
 
 Text metrics depend on the fonts installed on your computer, so line breaks can differ slightly from PowerPoint. To show the speaker view on another screen, open the presenter window (`O`) and move it there.
 
@@ -398,14 +476,14 @@ Text metrics depend on the fonts installed on your computer, so line breaks can 
 
 | Permission | Why |
 | --- | --- |
-| `downloads` | Notice a presentation download and open a copy in the viewer. The download itself finishes as usual. |
+| `downloads` | Notice a presentation, PDF or Word download and open a copy in the viewer. The download itself finishes as usual. |
 | `contextMenus` | The *Open in Opendeck* item on links. |
 | `declarativeNetRequestWithHostAccess` | Redirect rules, active only while *Open PDF links* is on and access exists, that send page loads of `.pdf` addresses to the viewer. No install warning. |
 | `notifications` | Report a file that could not be opened, or how to enable opening downloads. |
-| `storage` | Session-only memory for the service worker (downloads waiting for a name, the one-time notice), and the two settings. |
-| Website access (optional) | Fetch the file you downloaded, right-clicked or opened as a `.pdf` address, with that site's cookies. Requested from Settings or the right-click item, never at install. |
+| `storage` | Session-only memory for the service worker (downloads waiting for a name, the one-time notice), and the settings. |
+| Website access (optional) | Fetch the file you downloaded, right-clicked or opened as a `.pdf` address (or, for Word, downloaded or right-clicked), with that site's cookies. Requested from Settings or the right-click item, never at install. |
 
-Presentations are never sent anywhere, and the extension does not run in private windows. Recent files (up to five, 60 MB each) stay in this browser's local database until newer files replace them or you clear them in Settings. Full details: [PRIVACY.md](PRIVACY.md).
+Presentations, PDFs and Word documents are never sent anywhere, and the extension does not run in private windows. Recent files (up to five, 60 MB each) stay in this browser's local database until newer files replace them or you clear them in Settings. Recovery copies of unsaved Word changes stay on this device as described in [Recovery copies](#recovery-copies). Opening, editing and saving a Word file make no network request. Full details: [PRIVACY.md](PRIVACY.md).
 
 ## Development
 
@@ -421,6 +499,7 @@ Where to change things:
 
 - **A new preset shape**: add a case to `buildPath` in `render-canvas.js`.
 - **A new kind of content**: parse it in `parse-slide.js` into a shape type, then add a case to `drawShapeDispatch` in `render-canvas.js`.
+- **A Word feature**: the screen and saving are in `src/word/`. Import the editor library only in `src/word/editor.tsx` and use what it exports elsewhere.
 - **A new chart type**: map its element in `parse-chart.js` and draw it in `render-chart.js`.
 - **A new relationship-backed part** (for example another media type): read it in `unzip.js` and pass it through `loadPptx` in `lib/pptx.ts`.
 
@@ -436,6 +515,8 @@ npm test -- --only=slideshow,export   # only these files of tests/checks/
 ```
 
 `npm test` runs the built viewer in a real Chrome (via `playwright-core`; set `CHROME_PATH` if Chrome is not in a standard location, for example `CHROME_PATH=/usr/bin/chromium npm test`). It generates a deck that exercises inheritance, groups, crops, colour maps, tables, SmartArt, freeforms, shadows, charts, notes and animations; checks pixels on the canvas, search, the slideshow, the speaker view and recent files; and fails on any console error. With extra paths it opens each deck and checks that every slide draws. See [tests/README.md](tests/README.md) for the deck contents.
+
+The Word checks (`tests/checks/word-*.mjs`) run in the same way. They open the sample documents that `node tests/word/make-samples.mjs <folder>` writes (the same bytes on every run) and the hostile files of `tests/word/hostile.mjs`. They edit through the screen and save with `Ctrl+S` to a pretend disk, then check the saved XML: nothing else may change, undo must bring the original back, and the saved file must open again. The save dialog cannot be clicked from a test, so the page is given a pretend disk instead. `npm test -- --only=word-open,word-save` runs only some of them.
 
 The checks are grouped by area in `tests/checks/`, one file each: the renderer and the slide model (`renderer`, `model`, `parser`, `canvas`, `color`, `charts`, `cjk`, `builds`), the normal view (`viewer`, `viewer-input`, `navigation`, `search`, `highlight`, `links`, `text`, `dark`, `recent`, `export`), the slideshow (`slideshow`, `slideshow-input`, `presenter-window`), PDF (`pdf`, `pdf-images`) and your own decks (`decks`). Several of them import the renderer straight from `src/renderer/` and draw hand-built slide models, so they need no fixture deck. `tests/smoke.mjs` runs every file there in name order, so a new area gets a new file and no shared file changes. The server, browser, fixtures and helpers such as `check()`, `settle()` and `openFixture()` are in `tests/harness.mjs`.
 
