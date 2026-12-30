@@ -9,7 +9,9 @@ const IDB_STORE_NAME = 'pptx_store';
 // OOXML presentations: presentation, slideshow and template files (and their macro-enabled variants).
 // PDFs are handled too (rendered with pdf.js in the viewer).
 const PRESENTATION_EXTENSIONS = ['pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm', 'pdf'];
-const EXTENSION_RE = new RegExp(`\\.(${PRESENTATION_EXTENSIONS.join('|')})$`, 'i');
+// Word documents and templates (and their macro-enabled variants), opened in the viewer's editor.
+const WORD_EXTENSIONS = ['docx', 'docm', 'dotx', 'dotm'];
+const EXTENSION_RE = new RegExp(`\\.(${[...PRESENTATION_EXTENSIONS, ...WORD_EXTENSIONS].join('|')})$`, 'i');
 // Media types of the same files, with the extension each one stands for.
 const MIME_EXTENSIONS = {
   'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
@@ -19,8 +21,18 @@ const MIME_EXTENSIONS = {
   'application/vnd.ms-powerpoint.slideshow.macroenabled.12': 'ppsm',
   'application/vnd.ms-powerpoint.template.macroenabled.12': 'potm',
   'application/pdf': 'pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.template': 'dotx',
+  'application/vnd.ms-word.document.macroenabled.12': 'docm',
+  'application/vnd.ms-word.template.macroenabled.12': 'dotm',
 };
-const PRESENTATION_MIMES = new Set(Object.keys(MIME_EXTENSIONS));
+const DOCUMENT_MIMES = new Set(Object.keys(MIME_EXTENSIONS));
+/** 'word' for Word files, 'deck' for presentations and PDFs: each kind has its own setting. */
+const familyOfExt = (ext) => (WORD_EXTENSIONS.includes(ext.toLowerCase()) ? 'word' : 'deck');
+const familyOfName = (name) => {
+  const match = EXTENSION_RE.exec(name || '');
+  return match ? familyOfExt(match[1]) : null;
+};
 const STALE_HANDOFF_MS = 60 * 60 * 1000; // 1 hour
 
 // Access to websites is optional: the user turns it on in the viewer's settings, and the
@@ -49,15 +61,18 @@ const inContainer = (cookieStoreId) => !!cookieStoreId && cookieStoreId !== 'fir
 // ─── Settings ─────────────────────────────────────────────────────────────────
 // Set on the settings page (src/lib/permissions.ts). Each takes effect only with access.
 const DOWNLOADS_KEY = 'openDownloads'; // open downloaded presentations and PDFs
+const WORD_DOWNLOADS_KEY = 'openWordDownloads'; // open downloaded Word files (off unless chosen)
 const PDF_LINKS_KEY = 'openPdfLinks'; // open links to .pdf files here (off unless chosen)
 const setting = async (key) => (await chrome.storage.local.get(key))[key];
 
 // Versions before these settings had one switch: whoever had it on keeps their downloads
-// opening here. PDF links stay off until chosen.
+// opening here. PDF links and Word files stay off until chosen.
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   // A new install has nothing to carry over. null (not chosen yet) keeps a later update
   // from taking access given for one right-clicked link as the old switch being on.
-  if (reason === 'install') await chrome.storage.local.set({ [DOWNLOADS_KEY]: null });
+  if (reason === 'install') {
+    await chrome.storage.local.set({ [DOWNLOADS_KEY]: null, [WORD_DOWNLOADS_KEY]: null });
+  }
   if (reason !== 'update') return;
   if ((await setting(DOWNLOADS_KEY)) === undefined && (await hasSomeAccess())) {
     await chrome.storage.local.set({ [DOWNLOADS_KEY]: true });
@@ -86,7 +101,7 @@ async function notifyNeedsAccess() {
     type: 'basic',
     iconUrl: chrome.runtime.getURL('icons/icon128.png'),
     title: 'Opendeck — one more step',
-    message: 'Click here to allow opening downloaded presentations in the viewer. The file downloads normally until then.',
+    message: 'Click here to allow opening downloaded documents in the viewer. The file downloads normally until then.',
     priority: 1,
   });
 }
@@ -200,20 +215,32 @@ chrome.action.onClicked.addListener(() => {
 });
 
 // ─── PPTX detection ──────────────────────────────────────────────────────────
-function urlPathIsPresentation(url) {
-  if (!url) return false;
+/** The kind ('word' or 'deck') that the address's file name says, or null. */
+function familyOfUrl(url) {
+  if (!url) return null;
   try {
-    return EXTENSION_RE.test(new URL(url).pathname);
+    return familyOfName(new URL(url).pathname);
   } catch {
-    return false;
+    return null;
   }
 }
 
+/**
+ * The kind a download is taken to be, from its name, then its media type, then its address.
+ * Only a first guess: the file name chosen once the bytes are in has the last word.
+ */
+function familyOfItem(item) {
+  const mimeExt = mimeExtension(item.mime);
+  return familyOfName(item.filename)
+    || (mimeExt ? familyOfExt(mimeExt) : null)
+    || familyOfUrl(item.finalUrl) || familyOfUrl(item.url);
+}
+
+/** The extension a media type stands for, or undefined. */
+const mimeExtension = (type) => MIME_EXTENSIONS[(type || '').split(';')[0].trim().toLowerCase()];
+
 function isSupportedDocument(item) {
-  const byName = !!item.filename && EXTENSION_RE.test(item.filename);
-  const byMime = !!item.mime && PRESENTATION_MIMES.has(item.mime.toLowerCase());
-  const byUrl = urlPathIsPresentation(item.finalUrl) || urlPathIsPresentation(item.url);
-  return byName || byMime || byUrl;
+  return familyOfItem(item) !== null;
 }
 
 /**
@@ -265,16 +292,75 @@ function nameFromDisposition(header) {
 /**
  * Picks the file name to show, from the candidates in order of trust. The first
  * one with a known extension wins (null if it promises a different kind of file
- * than the bytes are). Without any, the first name gets an extension from the
- * media type, or from the bytes.
+ * than the bytes are). Without any, the first name gets the extension of the media
+ * type or, for a ZIP, the one zipKind() finds in the package (null when it is no
+ * document at all).
  */
-function chooseName(candidates, mime, kind) {
+function chooseName(candidates, fromMime, kind, zipKind) {
   const names = candidates.filter(Boolean);
   const named = names.find((n) => EXTENSION_RE.test(n));
   if (named) return nameFitsKind(named, kind) ? named : null;
-  const fromMime = MIME_EXTENSIONS[(mime || '').split(';')[0].trim().toLowerCase()];
-  const ext = fromMime && (fromMime === 'pdf') === (kind === 'pdf') ? fromMime : kind === 'pdf' ? 'pdf' : 'pptx';
-  return `${names[0] || 'document'}.${ext}`;
+  let ext = null;
+  if (kind === 'pdf') ext = 'pdf';
+  else if (fromMime && fromMime !== 'pdf') ext = fromMime;
+  else ext = zipKind();
+  return ext ? `${names[0] || 'document'}.${ext}` : null;
+}
+
+// ─── ZIP directory ───────────────────────────────────────────────────────────
+// Word and PowerPoint files are both ZIP packages. The names of their parts are listed at
+// the end of the file (the central directory), so the kind can be read without unpacking.
+// Damaged or cut-off input gives no names; it never throws.
+const EOCD_SIGNATURE = 0x06054b50; // end of central directory record
+const CENTRAL_SIGNATURE = 0x02014b50; // one entry of the central directory
+const EOCD_SIZE = 22; // the record without its comment
+const MAX_COMMENT = 0xffff; // a ZIP comment is at most this long
+
+/** The part names listed in a ZIP file's central directory, or [] when it cannot be read. */
+function zipEntryNames(buffer) {
+  try {
+    const bytes = new Uint8Array(buffer);
+    const view = new DataView(buffer);
+    const lowest = Math.max(0, bytes.length - EOCD_SIZE - MAX_COMMENT);
+    // Searched from the end: the record is last, unless a comment contains the signature.
+    for (let at = bytes.length - EOCD_SIZE; at >= lowest; at--) {
+      if (view.getUint32(at, true) !== EOCD_SIGNATURE) continue;
+      const count = view.getUint16(at + 10, true);
+      const size = view.getUint32(at + 12, true);
+      const offset = view.getUint32(at + 16, true);
+      if (count === 0xffff || offset === 0xffffffff) return []; // ZIP64 is not needed here
+      if (offset + size > at) continue; // this is not the real record
+      const names = readCentralDirectory(view, bytes, offset, count, at);
+      if (names) return names;
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+/** The names of `count` entries between `start` and `end`, or null if they do not fit there. */
+function readCentralDirectory(view, bytes, start, count, end) {
+  const names = [];
+  const decoder = new TextDecoder();
+  let at = start;
+  for (let i = 0; i < count; i++) {
+    if (at + 46 > end || view.getUint32(at, true) !== CENTRAL_SIGNATURE) return null;
+    const nameEnd = at + 46 + view.getUint16(at + 28, true);
+    const next = nameEnd + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+    if (nameEnd > end) return null;
+    names.push(decoder.decode(bytes.subarray(at + 46, nameEnd)));
+    at = next;
+  }
+  return names;
+}
+
+/** 'docx' when the ZIP has Word parts, 'pptx' when it has presentation parts, otherwise null. */
+function zipDocumentKind(buffer) {
+  const names = zipEntryNames(buffer);
+  if (names.some((n) => n.startsWith('word/'))) return 'docx';
+  if (names.some((n) => n.startsWith('ppt/'))) return 'pptx';
+  return null;
 }
 
 // ─── Download interception ────────────────────────────────────────────────────
@@ -365,7 +451,7 @@ async function sweepStaleHandoffs() {
 sweepStaleHandoffs();
 
 // ─── Fetch + store ────────────────────────────────────────────────────────────
-/** Thrown when the fetched bytes are not a presentation or PDF (a web page, say). */
+/** Thrown when the fetched bytes are not a document (a web page, say). */
 class NotADocumentError extends Error {}
 
 const startsWith = (bytes, at, signature) => signature.every((b, i) => bytes[at + i] === b);
@@ -392,13 +478,15 @@ function nameFitsKind(name, kind) {
 /**
  * Fetches the file and keeps it in IndexedDB for the viewer, which gets only an
  * opaque key in its address. Throws NotADocumentError, and stores nothing, when
- * the bytes are not a presentation or PDF.
+ * the bytes are not a document. Resolves to null, and stores nothing, when
+ * `accepts(kind)` says no to the kind the file name gives ('word' or 'deck').
  *
  * The name comes from the server's Content-Disposition header when it sends one,
- * then from `names` (in order; a function is called once the bytes are in), so a file found by its media type alone keeps its
- * real name and extension (a .ppsx then opens as a slideshow).
+ * then from `names` (in order; a function is called once the bytes are in), so a file
+ * found by its media type alone keeps its real name and extension (a .ppsx then opens
+ * as a slideshow).
  */
-async function fetchAndStore(url, names = [], mime = '', credentials = 'include') {
+async function fetchAndStore(url, names = [], mime = '', credentials = 'include', accepts = () => true) {
   const response = await fetch(url, { credentials });
   if (!response.ok) throw new Error(`Fetch failed: ${response.status} ${response.statusText}`);
 
@@ -406,10 +494,12 @@ async function fetchAndStore(url, names = [], mime = '', credentials = 'include'
   const kind = documentKind(bytes);
   const filename = kind && chooseName(
     [nameFromDisposition(response.headers.get('content-disposition')), ...(typeof names === 'function' ? await names() : names)],
-    response.headers.get('content-type') || mime,
+    mimeExtension(response.headers.get('content-type')) || mimeExtension(mime),
     kind,
+    () => zipDocumentKind(bytes),
   );
-  if (!filename) throw new NotADocumentError(`Not a presentation or PDF: ${url}`);
+  if (!filename) throw new NotADocumentError(`Not a document: ${url}`);
+  if (!accepts(familyOfName(filename))) return null;
 
   const handoffId = crypto.randomUUID();
   const db = await openIdb();
@@ -454,9 +544,14 @@ async function handlePptxDownload(item) {
     }
     // Not opened, because a fetch from here could get another account's file.
     if (!/^file:/i.test(url) && inContainer(item.cookieStoreId)) return;
-    const wanted = await setting(DOWNLOADS_KEY);
-    if (wanted === false) return; // turned off in the settings
-    if (wanted !== true || !(await hasSomeAccess())) {
+    const [deckSetting, wordSetting] = await Promise.all([setting(DOWNLOADS_KEY), setting(WORD_DOWNLOADS_KEY)]);
+    // Each kind has its own switch; only true turns it on.
+    const on = { deck: deckSetting === true, word: wordSetting === true };
+    const family = familyOfItem(item);
+    // Word is off unless chosen: nothing at all happens, not even a notice.
+    if (family === 'word' && !on.word) return;
+    if (family === 'deck' && deckSetting === false) return; // turned off in the settings
+    if (!on[family] || !(await hasSomeAccess())) {
       // Not turned on yet: explain how to.
       notifyNeedsAccess();
       return;
@@ -468,11 +563,14 @@ async function handlePptxDownload(item) {
     const names = () => chrome.downloads.search({ id: item.id })
       .then(([now]) => [baseName(now?.filename), baseName(item.filename), nameFromUrl(url)])
       .catch(() => [baseName(item.filename), nameFromUrl(url)]);
-    const handoffId = await fetchAndStore(url, names, item.mime);
-    if (/^file:/i.test(url)) await dropLocalCopy(item.id);
+    // The kind the final file name gives must be one that is turned on.
+    const handoffId = await fetchAndStore(url, names, item.mime, 'include', (kind) => on[kind]);
+    if (!handoffId) return;
     await chrome.tabs.create({
       url: `${VIEWER_URL}?mode=intercepted&handoff=${encodeURIComponent(handoffId)}`,
     });
+    // Only now, when the viewer has the file: a local copy is cancelled.
+    if (/^file:/i.test(url)) await dropLocalCopy(item.id);
   } catch (err) {
     if (err instanceof NotADocumentError) {
       // Not something the viewer can show: the download is all the user needs.
@@ -495,15 +593,16 @@ async function handlePptxDownload(item) {
 // ─── Right-click a link → "Open in Opendeck" ───────────────────────────────
 const MENU_ID = 'open-in-viewer';
 
+// Rebuilt on every install and update, so an updated extension gets the current file types.
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
+  chrome.contextMenus.removeAll(() => chrome.contextMenus.create({
     id: MENU_ID,
     title: 'Open in Opendeck',
     contexts: ['link'],
-    targetUrlPatterns: PRESENTATION_EXTENSIONS.flatMap((ext) => [
+    targetUrlPatterns: [...PRESENTATION_EXTENSIONS, ...WORD_EXTENSIONS].flatMap((ext) => [
       `*://*/*.${ext}`, `*://*/*.${ext}?*`, `file:///*.${ext}`,
     ]),
-  });
+  }));
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -547,7 +646,7 @@ async function openLink(url, tab, asked) {
         : container
           ? 'This file may need your sign-in in this container. Download it and open it with the toolbar button.'
           : err instanceof NotADocumentError
-            ? 'The link does not lead to a presentation or PDF file.'
+            ? 'The link does not lead to a presentation, document or PDF file.'
             : otherSite
               ? 'The file could not be fetched. It may be on another site: click here to allow all sites.'
               : 'The file could not be fetched.',
