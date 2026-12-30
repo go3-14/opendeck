@@ -507,23 +507,35 @@ export default async function run() {
     problems.push(...watch(page))
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await openWord(page, sample('02-styles.docx'))
-    await page.getByRole('button', { name: 'More actions' }).click()
-    await page.waitForSelector('[role=menu][data-open]')
-    // The menu's own box is animated: the animations that touch it, or its box, are measured.
-    const longest = () => page.evaluate(() => {
-      const menu = document.querySelector('[role=menu]')
-      const mine = document.getAnimations().filter((a) => a.effect?.target && (a.effect.target.contains(menu) || menu.contains(a.effect.target)))
-      return Math.max(0, ...mine.map((a) => a.effect.getComputedTiming().duration))
+    // Recorded as they start: on a slow machine a short animation is over before it can be asked about.
+    await page.evaluate(() => {
+      window.__motion = []
+      const longest = (list) => Math.max(0, ...list.split(',').map((d) => parseFloat(d) * (d.trim().endsWith('ms') ? 1 : 1000)))
+      for (const type of ['animationstart', 'transitionrun']) {
+        document.addEventListener(type, (e) => {
+          const menu = document.querySelector('[role=menu]')
+          if (!menu || !(e.target.contains(menu) || menu.contains(e.target))) return
+          const style = getComputedStyle(e.target)
+          window.__motion.push(longest(type === 'animationstart' ? style.animationDuration : style.transitionDuration))
+        }, true)
+      }
     })
-    const normal = await longest()
-    await page.keyboard.press('Escape')
-    await page.waitForSelector('[role=menu]', { state: 'detached' })
-    check('access motion: the menu animates when motion is allowed (control)', normal > 50, `longest ${normal} ms`)
+    /** Opens and closes the menu: how many animations started, and the longest one's length. */
+    const motion = async () => {
+      await page.evaluate(() => { window.__motion.length = 0 })
+      await page.getByRole('button', { name: 'More actions' }).click()
+      await page.waitForSelector('[role=menu][data-open]')
+      await page.waitForFunction(() => window.__motion.length > 0, null, { timeout: 5000 }).catch(() => {})
+      const all = await page.evaluate(() => [...window.__motion])
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('[role=menu]', { state: 'detached' })
+      return { count: all.length, longest: Math.max(0, ...all) }
+    }
+    const normal = await motion()
+    check('access motion: the menu animates when motion is allowed (control)', normal.longest > 50, JSON.stringify(normal))
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    await page.getByRole('button', { name: 'More actions' }).click()
-    await page.waitForSelector('[role=menu][data-open]')
-    const reduced = await longest()
-    check('access motion: the menu does not animate when reduced motion is on', reduced <= 5, `longest ${reduced} ms`)
+    const reduced = await motion()
+    check('access motion: the menu does not animate when reduced motion is on', reduced.count > 0 && reduced.longest <= 5, JSON.stringify(reduced))
     await page.close()
   }
 
