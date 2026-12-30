@@ -50,7 +50,7 @@ for (const required of ['manifest.json', 'background.js', 'viewer.html', 'THIRD_
   if (!files.includes(required)) problems.push(`missing ${required}`)
 }
 for (const f of files) {
-  if (/\.(pptx|ppsx|pptm|potx|map|log)$/i.test(f)) problems.push(`unexpected file in dist: ${f}`)
+  if (/\.(pp[ts][xm]|pot[xm]|do[ct][xm]|map|log)$/i.test(f)) problems.push(`unexpected file in dist: ${f}`)
 }
 if (!/^\d+\.\d+\.\d+$/.test(manifest.version)) problems.push(`odd version "${manifest.version}"`)
 if ((manifest.description || '').length > 132) problems.push('description is longer than 132 characters (store limit)')

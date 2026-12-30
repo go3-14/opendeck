@@ -128,6 +128,19 @@ export async function changedOnDisk(target: SaveTarget): Promise<boolean> {
   }
 }
 
+/**
+ * Asks for permission to write to a file the document was opened from, unless it has it.
+ * Throws a SaveError when it is refused. Must be called straight from a click.
+ */
+export async function allowWrite(handle: FileSystemFileHandle): Promise<void> {
+  // Permission queries are not in the standard TypeScript DOM types yet.
+  const asked = handle as FileSystemFileHandle & { queryPermission(o: { mode: 'readwrite' }): Promise<PermissionState>; requestPermission(o: { mode: 'readwrite' }): Promise<PermissionState> }
+  const mode = { mode: 'readwrite' as const }
+  if (await asked.queryPermission(mode) === 'granted') return
+  if (await asked.requestPermission(mode) === 'granted') return
+  throw new SaveError('Opendeck has no permission to write to this file. Your changes are still open.')
+}
+
 /** Replaces the file's bytes. The write is checked by reading the file back. */
 export async function writeFile(handle: FileSystemFileHandle, bytes: ArrayBuffer): Promise<SaveTarget> {
   let stream: FileSystemWritableFileStream | null = null
@@ -169,7 +182,10 @@ export function canPick(): boolean {
   return typeof window !== 'undefined' && typeof (window as SaveFilePickerWindow).showSaveFilePicker === 'function'
 }
 
-/** Asks where to save. Null when the user cancels. Must be called straight from a click. */
+/**
+ * Asks where to save. Null when the user cancels. The chosen file is empty from then on, so
+ * have the bytes ready. Must follow a click within a few seconds.
+ */
 export async function pickFile(suggestedName: string): Promise<FileSystemFileHandle | null> {
   const picker = (window as SaveFilePickerWindow).showSaveFilePicker
   if (!picker) return null

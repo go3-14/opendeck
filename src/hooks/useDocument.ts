@@ -6,6 +6,7 @@ import { prefetchAround } from '@/lib/prefetch'
 import { loadPptx, type Slide } from '@/lib/pptx'
 import { addRecent, loadRecent, setRecentIndex, type RecentEntry } from '@/lib/recent'
 import { clearCaches } from '@/renderer/render-canvas.js'
+import type { SaveTarget } from '@/word/save'
 
 export type Status = 'empty' | 'loading' | 'ready'
 
@@ -20,6 +21,8 @@ export interface OpenOptions {
   recovery?: string | null
   /** A new blank document: the Word screen opens it for editing at once. */
   fresh?: boolean
+  /** The file the bytes were read from, when it was opened from disk: a Word document is saved back to it. */
+  handle?: SaveTarget | null
 }
 
 /** How long the slide must stay put before it is saved as the place to resume from. */
@@ -57,7 +60,7 @@ export function useDocument(refreshRecent: () => void) {
   const [index, setIndex] = useState(0)
   // The file exactly as it was opened, so it can be saved again ("Download original").
   // `fresh` marks a new blank document, which the Word screen opens for editing.
-  const [original, setOriginal] = useState<{ bytes: ArrayBuffer; name: string; fresh: boolean } | null>(null)
+  const [original, setOriginal] = useState<{ bytes: ArrayBuffer; name: string; fresh: boolean; handle: SaveTarget | null } | null>(null)
   const [presenting, setPresenting] = useState(false)
   // Changes with every document shown; DocumentView is keyed by it, so per-document state starts fresh.
   const [docId, setDocId] = useState(0)
@@ -123,7 +126,7 @@ export function useDocument(refreshRecent: () => void) {
     setError(text)
   }, [])
 
-  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true, startIndex = 0, recovery = null, fresh = false }: OpenOptions = {}) => {
+  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true, startIndex = 0, recovery = null, fresh = false, handle = null }: OpenOptions = {}) => {
     if (!isCurrent(ticket)) return
     setError(null)
     setStatus('loading')
@@ -163,7 +166,7 @@ export function useDocument(refreshRecent: () => void) {
       setKind(opened)
       setSlides(loaded)
       setRelease(dispose ? { dispose } : null)
-      setOriginal({ bytes, name, fresh })
+      setOriginal({ bytes, name, fresh, handle })
       setFilename(name)
       setIndex(Math.max(0, Math.min(loaded.length - 1, Math.floor(startIndex) || 0)))
       setRecentId(null)
@@ -195,7 +198,7 @@ export function useDocument(refreshRecent: () => void) {
   }, [begin, isCurrent, refreshRecent, dropPasswordRequest])
 
   const openFile = useCallback(
-    async (file: File | undefined) => {
+    async (file: File | undefined, handle?: FileSystemFileHandle) => {
       if (!file) return
       if (!isSupportedFile(file.name)) {
         setError('Please choose a PowerPoint file (.pptx, .ppsx, .potx, …), a Word file (.docx, .dotx, …) or a PDF.')
@@ -203,7 +206,9 @@ export function useDocument(refreshRecent: () => void) {
       }
       if (!await mayLeave()) return
       const ticket = begin()
-      await openBytes(await file.arrayBuffer(), file.name, { ticket })
+      // The size and time are those of the file as read, so a change on disk after this is noticed.
+      const target = handle ? { handle, size: file.size, modified: file.lastModified } : null
+      await openBytes(await file.arrayBuffer(), file.name, { ticket, handle: target })
     },
     [begin, openBytes, mayLeave],
   )

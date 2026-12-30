@@ -23,7 +23,7 @@ if (!fs.existsSync(path.join(dist, 'viewer.html'))) {
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
-/** Scratch folder for this run; removed by finish(). */
+/** Scratch folder for this run; removed when the process ends. */
 export const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pptx-viewer-smoke-'))
 /** The generated 8-slide deck (tests/make-fixtures.mjs; contents in tests/README.md). */
 export const fixture = path.join(work, 'rich.pptx')
@@ -56,6 +56,10 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 export const origin = `http://127.0.0.1:${server.address().port}`
 /** The viewer page. */
 export const base = `${origin}/viewer.html`
+
+// Also when a run is stopped early or crashes: each folder is about 26 MB, often in memory.
+process.on('exit', () => fs.rmSync(work, { recursive: true, force: true }))
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1))
 
 // ─── Browser ──────────────────────────────────────────────────────────────────
 
@@ -90,7 +94,6 @@ export const check = (name, ok, detail = '') => {
 export async function finish() {
   await browser.close()
   server.close()
-  fs.rmSync(work, { recursive: true, force: true })
   console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed')
   process.exit(failures ? 1 : 0)
 }

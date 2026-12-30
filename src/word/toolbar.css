@@ -11,3 +11,14 @@
   margin: 0;
   background: transparent;
 }
+
+/* Animations of the menus, dialogs and popups are cut to a flash for people who ask the system
+   for less motion. The opening and closing still happen; they just do not slide or zoom. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}

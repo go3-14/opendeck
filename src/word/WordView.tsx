@@ -47,7 +47,7 @@ export default function WordView({ doc, ...props }: WordViewProps) {
   const [editing, setEditing] = useState(() => doc.original?.fresh === true)
   if (!doc.original) return null
   return (
-    <WordEditor bytes={doc.original.bytes} mode={editing ? 'edit' : 'view'} dark={dark && invertSlides}>
+    <WordEditor bytes={doc.original.bytes} mode={editing ? 'edit' : 'view'} dark={dark && invertSlides} name={doc.filename}>
       <WordScreen doc={doc} bytes={doc.original.bytes} editing={editing} setEditing={setEditing} {...props} />
     </WordEditor>
   )
@@ -65,8 +65,8 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
   const [outlineOpen, setOutlineOpen] = useState(() => window.innerWidth >= 700)
   const [searchOpen, setSearchOpen] = useState(false)
   const locked = useWordProtected()
-  const file = useWordFile({ opened: bytes, name: doc.filename, recovered: doc.recoveryId !== null, onSaved: doc.markSaved })
-  useRecovery({ name: doc.filename, recoveryId: doc.recoveryId, file })
+  const file = useWordFile({ opened: bytes, name: doc.filename, recovered: doc.recoveryId !== null, handle: doc.original?.handle ?? null, onSaved: doc.markSaved })
+  const { discard } = useRecovery({ name: doc.filename, recoveryId: doc.recoveryId, file })
   const { print, preparing, pages } = useWordPrint({ bytes, edited: file.revision > 0, onError: doc.setError })
   const unsaved = file.state === 'changed' || file.state === 'saving'
 
@@ -74,12 +74,15 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
   // asks before the tab closes.
   const [leaving, setLeaving] = useState<((leave: boolean) => void) | null>(null)
   const { setLeaveCheck } = doc
+  const discardCopy = useRef(discard)
+  useEffect(() => { discardCopy.current = discard })
   const latest = useRef(file)
   useEffect(() => { latest.current = file })
   useEffect(() => {
     setLeaveCheck(async () => !latest.current.hasUnsaved() || await new Promise<boolean>((resolve) => {
       setLeaving(() => (leave: boolean) => {
         setLeaving(null)
+        if (leave) discardCopy.current()
         resolve(leave)
       })
     }))
@@ -140,7 +143,6 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
       {editing && !failure && <WordToolbar />}
       {preparing && <p role="status" className="border-b bg-muted px-4 py-2 text-sm">Preparing the pages to print…</p>}
       {pages}
-      {searchOpen && <WordSearchBar editing={editing && !failure} onClose={() => setSearchOpen(false)} />}
       {doc.error && (
         <ErrorAlert error={doc.error} onDismiss={() => doc.setError(null)} className="rounded-none border-x-0 border-t-0" />
       )}
@@ -153,6 +155,7 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
         <div className="relative flex min-h-0 flex-1">
           {outlineOpen && <WordOutline />}
           <main className="flex min-w-0 flex-1 flex-col bg-muted" aria-busy={opening}>
+            {searchOpen && <WordSearchBar editing={editing} onClose={() => setSearchOpen(false)} />}
             <WordPages />
             <WordCharts bytes={bytes} />
           </main>

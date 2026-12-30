@@ -68,8 +68,9 @@ export const fakeDisk = (page) => page.addInitScript(() => {
   window.showSaveFilePicker = async (options) => {
     disk.picks.push(options?.suggestedName ?? '')
     if (disk.pick === null) throw new DOMException('cancelled', 'AbortError')
-    // Choosing a new name creates an empty file at once, as the real dialog does.
-    disk.files[disk.pick] ??= { bytes: new Uint8Array(0), modified: Date.now() }
+    if (disk.pickFail) { const why = disk.pickFail; disk.pickFail = null; throw new DOMException('failed', why) }
+    // The real dialog creates the chosen file, or empties the one that is there, at once.
+    disk.files[disk.pick] = { bytes: new Uint8Array(0), modified: Date.now() }
     return handle(disk.pick)
   }
 })
@@ -101,3 +102,56 @@ export async function typeInto(page, text) {
 /** Waits for the header to say the document is in this save state. */
 export const saveState = (page, state, timeout = 15000) =>
   page.waitForSelector(`[data-save-state="${state}"]`, { state: 'attached', timeout }).then(() => true, () => false)
+
+/** Makes the open editor's next save give back other bytes, as a fault in it would. */
+export const breakEditor = (page, bytes) => page.evaluate((base64) => {
+  const element = document.querySelector('.opendeck-word-pages')
+  let fiber = element[Object.keys(element).find((k) => k.startsWith('__reactFiber$'))]
+  const canSave = (v) => v && typeof v === 'object' && typeof v.save === 'function' && typeof v.load === 'function'
+  let editor = null
+  for (; fiber && !editor; fiber = fiber.return) {
+    const value = fiber.memoizedProps?.value
+    editor = canSave(value) ? value : value && typeof value === 'object' ? Object.values(value).find(canSave) ?? null : null
+  }
+  const real = editor.save
+  editor.save = async () => {
+    editor.save = real
+    return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)).buffer
+  }
+}, Buffer.from(bytes).toString('base64'))
+
+/**
+ * Gives the page a window.launchQueue, as an installed web app has. Call it before the page
+ * opens; launchFile() then hands the page a file as the operating system would.
+ */
+export const stubLaunchQueue = (page) => page.addInitScript(() => {
+  // Chrome has its own launchQueue, a read-only property: replace it.
+  Object.defineProperty(window, 'launchQueue', { configurable: true, value: { setConsumer: (consumer) => { window.__launch = consumer } } })
+})
+
+/**
+ * Puts bytes on the pretend disk and hands the page a handle to that file, as opening a file
+ * from the file manager does. `permission` answers the handle's permission questions:
+ * { query, request } with the states to give, or null for granted.
+ */
+export async function launchFile(page, name, bytes, { permission = null } = {}) {
+  // The app registers its consumer once its first effects have run.
+  await page.waitForFunction(() => typeof window.__launch === 'function')
+  await page.evaluate(async ({ name, base64, permission }) => {
+    const data = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+    const disk = window.__disk
+    // The picker only makes the handle; the pretend dialog is not counted as a dialog.
+    const { pick, picks } = disk
+    disk.pick = name
+    const handle = await window.showSaveFilePicker({ suggestedName: name })
+    disk.pick = pick
+    picks.length = picks.length - 1
+    // After the pretend dialog, which empties the file it is given.
+    disk.files[name] = { bytes: data, modified: Date.now() - 1000 }
+    if (permission) {
+      handle.queryPermission = async () => permission.query
+      handle.requestPermission = async () => permission.request
+    }
+    await window.__launch({ files: [handle] })
+  }, { name, base64: Buffer.from(bytes).toString('base64'), permission })
+}

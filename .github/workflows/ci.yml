@@ -6,6 +6,36 @@ on:
   pull_request:
 
 jobs:
+  # The end-to-end checks, in shares that run side by side. Together they cover every file.
+  smoke:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Install CJK fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+
+      - name: Build the extension
+        run: npm run build
+
+      - name: Smoke test in Chrome (share ${{ matrix.share }} of 4)
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: npm test -- --shard=${{ matrix.share }}/4
+
   build-and-test:
     runs-on: ubuntu-latest
     steps:
@@ -27,11 +57,6 @@ jobs:
 
       - name: Build the extension (type-check + bundle)
         run: npm run build
-
-      - name: Smoke test in Chrome
-        env:
-          CHROME_PATH: /usr/bin/google-chrome
-        run: npm test
 
       - name: Visual regression test
         env:

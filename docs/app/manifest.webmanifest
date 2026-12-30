@@ -1,7 +1,7 @@
 {
   "name": "Opendeck",
   "short_name": "Opendeck",
-  "description": "Open PowerPoint and PDF files on your device. Nothing is uploaded.",
+  "description": "Open Word, PowerPoint and PDF files on your device. Nothing is uploaded.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -15,6 +15,10 @@
     {
       "action": "./",
       "accept": {
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+        "application/vnd.ms-word.document.macroEnabled.12": [".docm"],
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.template": [".dotx"],
+        "application/vnd.ms-word.template.macroEnabled.12": [".dotm"],
         "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
         "application/vnd.ms-powerpoint.presentation.macroEnabled.12": [".pptm"],
         "application/vnd.openxmlformats-officedocument.presentationml.slideshow": [".ppsx"],

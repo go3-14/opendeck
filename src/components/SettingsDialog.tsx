@@ -30,6 +30,11 @@ const OPTIONS: { feature: Feature; label: string; detail: string }[] = [
     detail: 'The browser’s own download still finishes as usual.',
   },
   {
+    feature: 'wordDownloads',
+    label: 'Open downloaded Word files',
+    detail: 'Word documents and templates open here to read and edit. Macros never run.',
+  },
+  {
     feature: 'pdfLinks',
     label: 'Open PDF links in Opendeck',
     detail: 'Links to .pdf files open here instead of in the browser’s own PDF viewer.',
@@ -88,8 +93,8 @@ export function SettingsDialog({ open, onOpenChange, onClearRecent }: Props) {
 
           <Section title="Open in Opendeck">
             <p className="text-muted-foreground">
-              To show a presentation or PDF you download or follow a link to, the extension has to read that file once.
-              Turning on either option asks your browser for access to websites. Without it, you can still open files
+              To show a presentation, Word file or PDF you download or follow a link to, the extension has to read that file once.
+              Turning on any of these options asks your browser for access to websites. Without it, you can still open files
               with the button or by dropping them on this page.
             </p>
             {permissionsSupported ? (
