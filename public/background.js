@@ -26,7 +26,6 @@ const MIME_EXTENSIONS = {
   'application/vnd.ms-word.document.macroenabled.12': 'docm',
   'application/vnd.ms-word.template.macroenabled.12': 'dotm',
 };
-const DOCUMENT_MIMES = new Set(Object.keys(MIME_EXTENSIONS));
 /** 'word' for Word files, 'deck' for presentations and PDFs: each kind has its own setting. */
 const familyOfExt = (ext) => (WORD_EXTENSIONS.includes(ext.toLowerCase()) ? 'word' : 'deck');
 const familyOfName = (name) => {

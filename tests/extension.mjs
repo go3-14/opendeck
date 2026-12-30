@@ -735,7 +735,9 @@ else {
   check('the settings say when only some sites are allowed', (await settings.page.getByText('some sites only').count()) === 1)
   await (await settings.downloads()).check()
   await (await settings.pdfLinks()).check()
-  check('the PDF rules are installed with access to some sites', (await part.ruleCount(2)) === 2)
+  const partRules = await part.ruleCount(2)
+  check('the PDF rules are installed with access to some sites', partRules === 2,
+    `${partRules} rules; ${JSON.stringify(await settings.page.evaluate(async () => ({ stored: await chrome.storage.local.get(), origins: (await chrome.permissions.getAll()).origins })))}`)
   const allowed = await part.ctx.newPage()
   await allowed.goto('http://127.0.0.1:' + port + '/files/test.pdf').catch(() => undefined)
   await allowed.waitForSelector(SLIDE, { timeout: 15000 }).catch(() => undefined)
