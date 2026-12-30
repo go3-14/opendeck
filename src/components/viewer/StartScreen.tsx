@@ -35,9 +35,9 @@ export function StartScreen({ status, message, error, onDismissError, originalPa
       ) : (
         <>
           <div className="text-center">
-            <h1 className="text-lg font-medium">Open a presentation</h1>
+            <h1 className="text-lg font-medium">Open a file</h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Files stay on your device. Drop a .pptx file anywhere on this page.
+              PowerPoint, Word and PDF. Files stay on your device. Drop one anywhere on this page.
             </p>
           </div>
           {error && <ErrorAlert error={error} onDismiss={onDismissError} className="max-w-md" />}
