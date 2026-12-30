@@ -52,6 +52,12 @@ export function WordHeader({
   const settled = opening || layingOut ? null : pages
   const editor = useWordEditor()
   const page = useViewportPage(editor, [pages, zoom.zoom])
+  const [said, setSaid] = useState('')
+  useEffect(() => {
+    if (settled === null) return
+    const timer = window.setTimeout(() => setSaid(`Page ${page} of ${settled}`), 800)
+    return () => window.clearTimeout(timer)
+  }, [page, settled])
   // A document without headings has no outline to show, so the button is off and T does nothing.
   const { isEmpty: noHeadings } = useWordOutline()
   const showOutline = outlineOpen && !noHeadings
@@ -75,7 +81,7 @@ export function WordHeader({
     // As the window narrows, the controls hide in this order: theme (below 680 px), Fit width
     // (below 580), the zoom buttons (below 480), the page counter (below 400). Their keyboard
     // shortcuts keep working.
-    <header className="flex min-h-12 shrink-0 items-center gap-2 border-b px-4 max-[1099px]:flex-wrap max-[1099px]:py-1.5">
+    <header data-word-region="header" className="flex min-h-12 shrink-0 items-center gap-2 border-b px-4 max-[1099px]:flex-wrap max-[1099px]:py-1.5">
       {/* aria-disabled, not disabled: a disabled button gets no hover or focus, so its reason could not show. */}
       <Tip label={noHeadings ? 'This document has no headings' : 'Show or hide the outline (T)'}>
         <Button
@@ -94,6 +100,8 @@ export function WordHeader({
         {file.state === 'saved' && file.downloaded ? 'Saved a copy to your downloads' : SAVE_TEXT[file.state]}
         {locked && file.state === 'unchanged' && 'Locked against editing'}
       </span>
+      {/* Says the page once the view has rested on it, not at every scroll step. */}
+      <span role="status" className="sr-only">{said}</span>
       <div className="ml-auto flex items-center gap-1 max-[1099px]:flex-wrap max-[1099px]:justify-end">
         <PageNumber
           className="max-[399px]:hidden"

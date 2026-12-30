@@ -9,12 +9,17 @@ export function WordSearchBar({ onClose, editing = false }: { onClose: () => voi
   const { query, setQuery, matches, activeIndex, next, previous, truncated, isPending, matchCase, setMatchCase, clear, replace, replaceAll } = useWordSearch({ highlight: 'all' })
   const input = useRef<HTMLInputElement>(null)
   const [replacement, setReplacement] = useState('')
+  // The control that had the keyboard when the bar opened, given it back when the bar closes.
+  const [from] = useState(() => document.activeElement)
 
   // The library's highlights stay until cleared. Closing unmounts the bar, so clear then.
   // A ref keeps the effect from running on every render if clear changes identity.
   const clearRef = useRef(clear)
   clearRef.current = clear
-  useEffect(() => () => clearRef.current(), [])
+  useEffect(() => () => {
+    clearRef.current()
+    if (from instanceof HTMLElement && from.isConnected) from.focus()
+  }, [])
 
   useEffect(() => {
     input.current?.focus()
@@ -37,7 +42,7 @@ export function WordSearchBar({ onClose, editing = false }: { onClose: () => voi
   const replaceEvery = () => { replaceAll(replacement); input.current?.focus() }
 
   return (
-    <div className="shrink-0 border-b" role="search">
+    <div className="shrink-0 border-b" role="search" aria-label="Find in document" data-word-region="search">
       {/* Below 1100 px the field takes a line of its own and the buttons follow it. */}
       <div className="flex items-center gap-2 px-4 py-2 max-[1099px]:flex-wrap">
         <Input
