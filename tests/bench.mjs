@@ -8,6 +8,9 @@
 //   npm run bench -- path/to/decks       also every .pptx/.ppsx/.pdf in a folder (or single files)
 //   npm run bench -- --runs 7            repetitions per deck (default 5, median is reported)
 //   npm run bench -- --dist other/dist   time another build (e.g. an older commit's dist/)
+//
+// Also times the 200-page Word report (tests/word sample 25-long-report.docx): until its first
+// page is drawn, and until every page is laid out (the page count is then final).
 
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -143,11 +146,36 @@ for (const [label, file] of decks) {
   rows.push({ deck: label.length > 34 ? `${label.slice(0, 31)}...` : label, slides, MB: +(size / 1048576).toFixed(1), 'list ms': median(list), 'first slide ms': median(first) })
 }
 
+// ─── Word report ──────────────────────────────────────────────────────────────
+
+const wordDir = path.join(work, 'word')
+execFileSync(process.execPath, [path.join(root, 'tests', 'word', 'make-samples.mjs'), wordDir], { stdio: 'pipe' })
+const longReport = path.join(wordDir, '25-long-report.docx')
+const wordFirst = []
+const wordAll = []
+let wordPages = 0
+for (let i = 0; i < runs; i++) {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+  await page.goto(`${server.url}/viewer.html`)
+  const t0 = Date.now()
+  await page.locator('input[type=file]').setInputFiles(longReport)
+  await page.waitForSelector('.opendeck-word-pages .docx-page', { timeout: 120000 })
+  wordFirst.push(Date.now() - t0)
+  // The page count in the header reads "of N" only once every page is laid out.
+  await page.waitForFunction(() => /of \d+$/.test(document.querySelector('button[aria-label^="Go to page"]')?.getAttribute('aria-label') || ''), null, { timeout: 120000, polling: 20 })
+  wordAll.push(Date.now() - t0)
+  wordPages = await page.getAttribute('button[aria-label^="Go to page"]', 'aria-label').then((label) => Number(label.match(/ of (\d+)$/)[1]))
+  await page.close()
+}
+const wordRow = { document: '25-long-report.docx', pages: wordPages, 'first page ms': median(wordFirst), 'all pages ms': median(wordAll) }
+
 await browser.close()
 server.close()
 fs.rmSync(work, { recursive: true, force: true })
 
 console.log(`\nMedian of ${runs} runs (list = slide list shown, first slide = first slide drawn)\n`)
 console.table(rows)
+console.log(`\nWord report, median of ${runs} runs (first page = first page drawn, all pages = page count final)\n`)
+console.table([wordRow])
 console.log(`dist: ${dist}`)
 if (searchFound !== null) console.log(`Search for "${MARKER}" in the 500-page PDF ${searchFound ? 'found it on the last page' : 'did NOT find it on the last page'}`)
