@@ -37,6 +37,16 @@ export interface WordFileOptions {
 
 type Choice = 'replace' | 'copy' | 'cancel'
 
+/** The document, produced and checked, ready to be written. */
+interface Prepared {
+  rev: number
+  /** What it was checked against. */
+  base: ArrayBuffer
+  bytes: ArrayBuffer
+  /** The same, as a document rather than a template. */
+  asDoc: ArrayBuffer
+}
+
 const UNKNOWN = 'The document could not be saved. Your changes are still open.'
 
 /** The save state of the open document. */
@@ -63,6 +73,8 @@ export function useWordFile(options: WordFileOptions): WordFile {
   // The bytes a new save is checked against: the file as opened, then as last written.
   const base = useRef(options.opened)
   const running = useRef<Promise<boolean> | null>(null)
+  // Checked bytes kept for the next click, when the browser would not open its dialog in time.
+  const prepared = useRef<Prepared | null>(null)
   // The same as `written` and `failed`, for hasUnsaved, which cannot wait for a render.
   const outcome = useRef<{ written: number | null; failed: boolean }>({ written: null, failed: false })
   // A save that finishes after the screen is gone still writes, but sets no state.
@@ -93,53 +105,75 @@ export function useWordFile(options: WordFileOptions): WordFile {
     }))
   })
 
+  /** The document as it is now, checked. The same bytes again when nothing changed since. */
+  const prepare = async (): Promise<Prepared> => {
+    editorRef.current?.surface?.flushPendingInput()
+    const last = prepared.current
+    if (last && last.rev === revisionRef.current && last.base === base.current) return last
+    let rev = 0
+    let bytes: ArrayBuffer | null
+    try {
+      // The bytes are the document at the moment of this call, which first commits letters
+      // still waiting to be typed. So the revision is read after it: later edits are not in.
+      const taken = editorRef.current?.save()
+      rev = revisionRef.current
+      bytes = (await taken) ?? null
+    } catch (err) {
+      console.error('[Opendeck] The editor could not produce the document:', err)
+      throw new SaveError(UNKNOWN)
+    }
+    if (!bytes) throw new SaveError(UNKNOWN)
+    const asDoc = await asDocument(bytes)
+    await checkBytes(base.current, bytes)
+    if (asDoc !== bytes) await checkBytes(base.current, asDoc)
+    return { rev, base: base.current, bytes, asDoc }
+  }
+
   /**
-   * One save. `asNew` asks for a file even when there is one. The file picker is opened before
-   * anything else, because the browser only allows it straight after the click.
+   * One save. `asNew` asks for a file even when there is one. The save dialog empties the
+   * chosen file at once, before anything is written, and that may be the user's only copy. So
+   * the document is produced and checked first, and the dialog opens only when it is ready.
    */
   const run = async (asNew: boolean): Promise<boolean> => {
     // A template is saved as a document, so that the user's template is not written over.
     const name = savedName(latest.current.name)
     update(() => setError(null))
     let dest: FileSystemFileHandle | null = null
-    let picked = false
     try {
-      if (canPick()) {
-        if (asNew || !target.current) {
-          dest = await pickFile(name)
-          if (!dest) return false
-          picked = true
-        } else {
-          dest = target.current.handle
-        }
-      }
       update(() => setSaving(true))
+      const ready = await prepare()
 
-      if (dest && !picked && target.current && await changedOnDisk(target.current)) {
-        const choice = await ask(name)
-        if (choice === 'cancel') return false
-        if (choice === 'copy') {
-          dest = await pickFile(name)
-          if (!dest) return false
+      const pick = async () => {
+        try {
+          return await pickFile(name)
+        } catch (err) {
+          // The browser allows its dialog only for a few seconds after the click, and a very
+          // long document can take longer than that. The next click finds it ready.
+          if (!(err instanceof DOMException) || err.name !== 'SecurityError') throw err
+          prepared.current = ready
+          throw new SaveError('The document is ready to be saved. Choose Save again to pick the file.')
         }
       }
-
-      let rev = 0
-      let bytes: ArrayBuffer | null
-      try {
-        // The bytes are the document at the moment of this call, which first commits letters
-        // still waiting to be typed. So the revision is read after it: later edits are not in.
-        const taken = editorRef.current?.save()
-        rev = revisionRef.current
-        bytes = (await taken) ?? null
-      } catch (err) {
-        console.error('[Opendeck] The editor could not produce the document:', err)
-        throw new SaveError(UNKNOWN)
+      if (canPick()) {
+        const current = target.current
+        if (asNew || !current) {
+          dest = await pick()
+          if (!dest) return false
+        } else {
+          dest = current.handle
+          if (await changedOnDisk(current)) {
+            const choice = await ask(name)
+            if (choice === 'cancel') return false
+            if (choice === 'copy') {
+              dest = await pick()
+              if (!dest) return false
+            }
+          }
+        }
       }
-      if (!bytes) throw new SaveError(UNKNOWN)
+      const { rev } = ready
       // Unless the user typed a template's name in the save dialog: that file must be a template.
-      if (!/\.dot[xm]$/i.test(dest?.name ?? name)) bytes = await asDocument(bytes)
-      await checkBytes(base.current, bytes)
+      const bytes = /\.dot[xm]$/i.test(dest?.name ?? name) ? ready.bytes : ready.asDoc
 
       if (dest) {
         target.current = await writeFile(dest, bytes)
@@ -149,6 +183,7 @@ export function useWordFile(options: WordFileOptions): WordFile {
         update(() => setDownloaded(true))
       }
       base.current = bytes
+      prepared.current = null
       outcome.current = { written: rev, failed: false }
       update(() => {
         setWritten(rev)

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { unzipSync, zipSync } from 'fflate'
 import { browser, check, watch, work } from '../harness.mjs'
 import { damage, xmlText } from '../word/damage.mjs'
-import { EXPECTED, fakeDisk, onDisk, openWord, saveState, typeInto, wordSamples } from '../word/open.mjs'
+import { EXPECTED, breakEditor, fakeDisk, onDisk, openWord, saveState, typeInto, wordSamples } from '../word/open.mjs'
 
 const state = (page) => page.locator('[data-save-state]').getAttribute('data-save-state')
 const saveButton = (page) => page.getByRole('button', { name: 'Save', exact: true })
@@ -14,23 +14,6 @@ const disk = (page, set) => page.evaluate((s) => Object.assign(window.__disk, s)
 const alertText = (page) => page.locator('[role=alert]').innerText({ timeout: 10000 }).catch(() => '')
 const dialog = (page) => page.locator('[role=dialog], [role=alertdialog]')
 const has = (bytes, text) => bytes !== null && bytes.length > 0 && xmlText(bytes).includes(text)
-
-/** Makes the open editor's next save give back other bytes, as a fault in it would. */
-const breakEditor = (page, bytes) => page.evaluate((base64) => {
-  const element = document.querySelector('.opendeck-word-pages')
-  let fiber = element[Object.keys(element).find((k) => k.startsWith('__reactFiber$'))]
-  const canSave = (v) => v && typeof v === 'object' && typeof v.save === 'function' && typeof v.load === 'function'
-  let editor = null
-  for (; fiber && !editor; fiber = fiber.return) {
-    const value = fiber.memoizedProps?.value
-    editor = canSave(value) ? value : value && typeof value === 'object' ? Object.values(value).find(canSave) ?? null : null
-  }
-  const real = editor.save
-  editor.save = async () => {
-    editor.save = real
-    return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)).buffer
-  }
-}, Buffer.from(bytes).toString('base64'))
 
 async function newPage() {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, acceptDownloads: true })

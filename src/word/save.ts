@@ -169,7 +169,10 @@ export function canPick(): boolean {
   return typeof window !== 'undefined' && typeof (window as SaveFilePickerWindow).showSaveFilePicker === 'function'
 }
 
-/** Asks where to save. Null when the user cancels. Must be called straight from a click. */
+/**
+ * Asks where to save. Null when the user cancels. The chosen file is empty from then on, so
+ * have the bytes ready. Must follow a click within a few seconds.
+ */
 export async function pickFile(suggestedName: string): Promise<FileSystemFileHandle | null> {
   const picker = (window as SaveFilePickerWindow).showSaveFilePicker
   if (!picker) return null
