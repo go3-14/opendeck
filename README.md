@@ -244,6 +244,7 @@ A copy is removed when you save, when you choose *Don't save*, when you delete i
 
 - Comments and tracked changes cannot be edited; they are kept in the file.
 - There is no spelling check.
+- A screen reader reads the text of the page, but the editor library does not mark headings and lists there; the outline lists the headings. `F6` moves between the document and the toolbar.
 - A document protected for filling in opens read-only.
 - Text is laid out with the fonts that are packaged with Opendeck or installed on the computer, so line breaks can differ from Word.
 - Opendeck is for everyday documents. Check anything important in Word or LibreOffice before you rely on it.

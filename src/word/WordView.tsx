@@ -47,7 +47,7 @@ export default function WordView({ doc, ...props }: WordViewProps) {
   const [editing, setEditing] = useState(() => doc.original?.fresh === true)
   if (!doc.original) return null
   return (
-    <WordEditor bytes={doc.original.bytes} mode={editing ? 'edit' : 'view'} dark={dark && invertSlides}>
+    <WordEditor bytes={doc.original.bytes} mode={editing ? 'edit' : 'view'} dark={dark && invertSlides} name={doc.filename}>
       <WordScreen doc={doc} bytes={doc.original.bytes} editing={editing} setEditing={setEditing} {...props} />
     </WordEditor>
   )
@@ -143,7 +143,6 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
       {editing && !failure && <WordToolbar />}
       {preparing && <p role="status" className="border-b bg-muted px-4 py-2 text-sm">Preparing the pages to print…</p>}
       {pages}
-      {searchOpen && <WordSearchBar editing={editing && !failure} onClose={() => setSearchOpen(false)} />}
       {doc.error && (
         <ErrorAlert error={doc.error} onDismiss={() => doc.setError(null)} className="rounded-none border-x-0 border-t-0" />
       )}
@@ -156,6 +155,7 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
         <div className="relative flex min-h-0 flex-1">
           {outlineOpen && <WordOutline />}
           <main className="flex min-w-0 flex-1 flex-col bg-muted" aria-busy={opening}>
+            {searchOpen && <WordSearchBar editing={editing} onClose={() => setSearchOpen(false)} />}
             <WordPages />
             <WordCharts bytes={bytes} />
           </main>

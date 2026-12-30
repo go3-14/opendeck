@@ -42,7 +42,7 @@ export function WordSearchBar({ onClose, editing = false }: { onClose: () => voi
   const replaceEvery = () => { replaceAll(replacement); input.current?.focus() }
 
   return (
-    <div className="shrink-0 border-b" role="search" aria-label="Find in document" data-word-region="search">
+    <div className="shrink-0 border-b bg-background" role="search" aria-label="Find in document" data-word-region="search">
       {/* Below 1100 px the field takes a line of its own and the buttons follow it. */}
       <div className="flex items-center gap-2 px-4 py-2 max-[1099px]:flex-wrap">
         <Input
