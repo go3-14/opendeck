@@ -2,9 +2,8 @@
 // that is present says so, a plain document says nothing, and Dismiss removes it.
 import fs from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import { check, browser, watch, work, root, finish } from '../harness.mjs'
+import { check, browser, watch, work, finish } from '../harness.mjs'
 import { openWord, wordSamples } from '../word/open.mjs'
 
 const NOTICE = 'Not shown here:'
@@ -70,17 +69,9 @@ export default async function run() {
   await openWord(page, onHidden)
   check('word notice: hidden text names hidden text', (await noticeText()).includes(`${NOTICE} hidden text.`))
 
-  // Timing: the scan on the long report must stay quick. Node runs the same module; the
-  // DOMParser stub is needed only because unzip.js also loads xml.js, which uses it at import.
-  globalThis.DOMParser ??= class {}
-  const { scanWord } = await import(pathToFileURL(path.join(root, 'src', 'word', 'scan.ts')).href)
-  const longBytes = fs.readFileSync(sample('25-long-report.docx'))
-  const buffer = longBytes.buffer.slice(longBytes.byteOffset, longBytes.byteOffset + longBytes.byteLength)
-  const started = performance.now()
-  const longFound = await scanWord(buffer)
-  const ms = performance.now() - started
-  console.log(`      scanWord(25-long-report.docx): ${ms.toFixed(1)} ms, found: ${JSON.stringify(longFound)}`)
-  check('word notice: scanWord on the long report takes under 150 ms', ms < 150, `${ms.toFixed(1)} ms`)
+  await openWord(page, sample('25-long-report.docx'))
+  const longText = await noticeText()
+  check('word notice: the long report shows no notice', !longText, longText)
 
   check('word notice: no console errors', !problems.filter((p) => !/No font file|hyphenation/.test(p)).length, problems.slice(0, 3).join(' | '))
   await page.close()

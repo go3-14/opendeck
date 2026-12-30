@@ -31,7 +31,7 @@ const SUPPORTED_CHARTS = new Set([
 ])
 const MEDIA = /^word\/media\/.*\.(?:mp4|m4v|mov|avi|wmv|mpe?g|webm|mkv|mp3|m4a|wav|wma|aac|ogg|oga|flac|midi?)$/i
 /** Properties that describe a change rather than the text shown, and paragraph marks. */
-const PROPERTIES = /<w:(pPr|pPrChange|rPrChange)(?:\s[^>]*)?>[\s\S]*?<\/w:\1>/g
+const PROPERTIES = /<w:(pPr|pPrChange|rPrChange)(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/w:\1>/g
 
 /** A toggle such as w:vanish is on unless its val says otherwise. */
 function isOn(attrs: string): boolean {
