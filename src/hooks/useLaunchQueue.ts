@@ -9,7 +9,7 @@ interface LaunchQueue { setConsumer(consumer: (params: LaunchParams) => void): v
  * manifest lists the file types under file_handlers). Does nothing anywhere else: the
  * extension declares no file handlers, so its launch queue never receives a file.
  */
-export function useLaunchQueue(openFile: (file: File | undefined) => unknown) {
+export function useLaunchQueue(openFile: (file: File | undefined, handle?: FileSystemFileHandle) => unknown) {
   const latest = useRef(openFile)
   latest.current = openFile
   useEffect(() => {
@@ -18,7 +18,8 @@ export function useLaunchQueue(openFile: (file: File | undefined) => unknown) {
       const handle = params.files?.[0]
       if (handle?.kind !== 'file') return
       try {
-        void latest.current(await handle.getFile())
+        // The handle lets a Word document be saved back to the file it was opened from.
+        void latest.current(await handle.getFile(), handle)
       } catch (err) {
         console.error('[Opendeck] Could not read the file the app was opened with:', err)
       }

@@ -128,6 +128,19 @@ export async function changedOnDisk(target: SaveTarget): Promise<boolean> {
   }
 }
 
+/**
+ * Asks for permission to write to a file the document was opened from, unless it has it.
+ * Throws a SaveError when it is refused. Must be called straight from a click.
+ */
+export async function allowWrite(handle: FileSystemFileHandle): Promise<void> {
+  // Permission queries are not in the standard TypeScript DOM types yet.
+  const asked = handle as FileSystemFileHandle & { queryPermission(o: { mode: 'readwrite' }): Promise<PermissionState>; requestPermission(o: { mode: 'readwrite' }): Promise<PermissionState> }
+  const mode = { mode: 'readwrite' as const }
+  if (await asked.queryPermission(mode) === 'granted') return
+  if (await asked.requestPermission(mode) === 'granted') return
+  throw new SaveError('Opendeck has no permission to write to this file. Your changes are still open.')
+}
+
 /** Replaces the file's bytes. The write is checked by reading the file back. */
 export async function writeFile(handle: FileSystemFileHandle, bytes: ArrayBuffer): Promise<SaveTarget> {
   let stream: FileSystemWritableFileStream | null = null
