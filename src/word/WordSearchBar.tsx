@@ -1,13 +1,14 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useWordSearch } from '@/word/editor'
 import { cn } from '@/lib/utils'
 
-/** Finds text in the open Word document. */
-export function WordSearchBar({ onClose }: { onClose: () => void }) {
-  const { query, setQuery, matches, activeIndex, next, previous, truncated, isPending, matchCase, setMatchCase, clear } = useWordSearch({ highlight: 'all' })
+/** Finds text in the open Word document, and replaces it when the document is being edited. */
+export function WordSearchBar({ onClose, editing = false }: { onClose: () => void; editing?: boolean }) {
+  const { query, setQuery, matches, activeIndex, next, previous, truncated, isPending, matchCase, setMatchCase, clear, replace, replaceAll } = useWordSearch({ highlight: 'all' })
   const input = useRef<HTMLInputElement>(null)
+  const [replacement, setReplacement] = useState('')
 
   // The library's highlights stay until cleared. Closing unmounts the bar, so clear then.
   // A ref keeps the effect from running on every render if clear changes identity.
@@ -30,6 +31,10 @@ export function WordSearchBar({ onClose }: { onClose: () => void }) {
   const count = !query.trim() || isPending ? ''
     : matches.length ? `${Math.max(activeIndex, 0) + 1} / ${matches.length}${truncated ? '+' : ''}`
     : 'No results'
+
+  // Replace works on the match the caret is on; the first press only selects one.
+  const replaceOne = () => { replace(replacement); input.current?.focus() }
+  const replaceEvery = () => { replaceAll(replacement); input.current?.focus() }
 
   return (
     <div className="shrink-0 border-b" role="search">
@@ -60,6 +65,23 @@ export function WordSearchBar({ onClose }: { onClose: () => void }) {
         </Button>
         <Button variant="ghost" size="sm" className="ml-auto" onClick={onClose}>Close</Button>
       </div>
+      {editing && (
+        <div className="flex items-center gap-2 px-4 pb-2">
+          <Input
+            value={replacement}
+            placeholder="Replace with"
+            aria-label="Replace with"
+            className="h-8 max-w-sm"
+            onChange={(e) => setReplacement(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') { e.preventDefault(); replaceOne() }
+              else if (e.key === 'Escape') { e.preventDefault(); onClose() }
+            }}
+          />
+          <Button variant="ghost" size="sm" disabled={!matches.length} onClick={replaceOne}>Replace</Button>
+          <Button variant="ghost" size="sm" disabled={!matches.length} onClick={replaceEvery}>Replace all</Button>
+        </div>
+      )}
     </div>
   )
 }
