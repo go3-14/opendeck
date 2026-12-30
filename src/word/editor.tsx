@@ -27,7 +27,7 @@ export function WordEditor({ bytes, mode, dark, children }: EditorProps) {
   // The library may keep the array it is given; the viewer's copy must stay as it was opened.
   const document = useMemo(() => new Uint8Array(bytes.slice(0)), [bytes])
   return (
-    <DocxEditor.Root document={document} fonts={fonts} mode={mode} colorMode={dark ? 'dark' : 'light'} zoomMode="auto">
+    <DocxEditor.Root document={document} fonts={fonts} mode={mode} colorMode={dark ? 'dark' : 'light'} zoomMode="auto" popups={{ contextMenu: false }}>
       {children}
     </DocxEditor.Root>
   )
@@ -38,6 +38,9 @@ export function WordPages() {
   return (
     <DocxEditor.Viewport className="opendeck-word-pages" style={{ flex: 1, minHeight: 0 }}>
       <DocxEditor.Content />
+      {/* Popovers the library does not mount by itself: the link editor and the row and column menu. */}
+      <DocxEditor.HyperLink />
+      <DocxEditor.TableMenu />
     </DocxEditor.Viewport>
   )
 }
@@ -99,5 +102,8 @@ export function useWordLayingOut() {
   }, [editor])
   return layingOut
 }
+
+/** The library's toolbar parts (Bold, FontFamily, ...). WordToolbar arranges them. */
+export const WordFormatting = DocxEditor.Toolbar
 
 export { useDocumentOutline as useWordOutline, useDocumentSearch as useWordSearch, useZoom as useWordZoom }

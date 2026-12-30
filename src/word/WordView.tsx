@@ -140,7 +140,7 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
       {editing && !failure && <WordToolbar />}
       {preparing && <p role="status" className="border-b bg-muted px-4 py-2 text-sm">Preparing the pages to print…</p>}
       {pages}
-      {searchOpen && <WordSearchBar onClose={() => setSearchOpen(false)} />}
+      {searchOpen && <WordSearchBar editing={editing && !failure} onClose={() => setSearchOpen(false)} />}
       {doc.error && (
         <ErrorAlert error={doc.error} onDismiss={() => doc.setError(null)} className="rounded-none border-x-0 border-t-0" />
       )}
