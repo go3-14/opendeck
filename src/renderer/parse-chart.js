@@ -13,7 +13,7 @@
 //   valueFormat: { code: string|null, linked: boolean } (the value axis's number format),
 //   groups: [{ kind, barDir, grouping, gapWidth, overlap, holeSize, firstAngle,
 //              series: [{ name, color, pointColors, categories, values, formatCode,
-//                         labels: { value, percent, category, format }|null, marker }] }]
+//                         labels: { value, percent, category, format }|null, marker, smooth }] }]
 // }
 //
 // formatCode is an Excel number format ("0%", "#,##0.00", "$#,##0"); null means General.
@@ -143,6 +143,8 @@ function parseGroup(el, kind, theme, firstSeriesIndex) {
       formatCode: cachedFormat(child(ser, 'val')),
       labels: labelFlags(child(ser, 'dLbls')) || groupLabels,
       marker,
+      // Only line series can be smoothed. A <c:smooth> without val means on; no element means off.
+      smooth: kind === 'line' && child(ser, 'smooth') != null && isOn(child(ser, 'smooth')),
     });
   });
   return group;
