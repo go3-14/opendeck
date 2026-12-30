@@ -18,6 +18,8 @@ export interface OpenOptions {
   startIndex?: number
   /** The recovery copy these bytes came from: the document has unsaved changes. */
   recovery?: string | null
+  /** A new blank document: the Word screen opens it for editing at once. */
+  fresh?: boolean
 }
 
 /** How long the slide must stay put before it is saved as the place to resume from. */
@@ -54,7 +56,8 @@ export function useDocument(refreshRecent: () => void) {
   const [slides, setSlides] = useState<Slide[]>([])
   const [index, setIndex] = useState(0)
   // The file exactly as it was opened, so it can be saved again ("Download original").
-  const [original, setOriginal] = useState<{ bytes: ArrayBuffer; name: string } | null>(null)
+  // `fresh` marks a new blank document, which the Word screen opens for editing.
+  const [original, setOriginal] = useState<{ bytes: ArrayBuffer; name: string; fresh: boolean } | null>(null)
   const [presenting, setPresenting] = useState(false)
   // Changes with every document shown; DocumentView is keyed by it, so per-document state starts fresh.
   const [docId, setDocId] = useState(0)
@@ -120,7 +123,7 @@ export function useDocument(refreshRecent: () => void) {
     setError(text)
   }, [])
 
-  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true, startIndex = 0, recovery = null }: OpenOptions = {}) => {
+  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true, startIndex = 0, recovery = null, fresh = false }: OpenOptions = {}) => {
     if (!isCurrent(ticket)) return
     setError(null)
     setStatus('loading')
@@ -160,7 +163,7 @@ export function useDocument(refreshRecent: () => void) {
       setKind(opened)
       setSlides(loaded)
       setRelease(dispose ? { dispose } : null)
-      setOriginal({ bytes, name })
+      setOriginal({ bytes, name, fresh })
       setFilename(name)
       setIndex(Math.max(0, Math.min(loaded.length - 1, Math.floor(startIndex) || 0)))
       setRecentId(null)
@@ -238,6 +241,16 @@ export function useDocument(refreshRecent: () => void) {
       .catch(() => undefined)
   }, [isCurrent, refreshRecent])
 
+  /** A new document in place of the open one, after the same question about unsaved changes. */
+  const openNew = useCallback(
+    async (bytes: ArrayBuffer, name: string) => {
+      if (!await mayLeave()) return
+      const ticket = begin()
+      await openBytes(bytes, name, { ticket, remember: false, fresh: true })
+    },
+    [begin, openBytes, mayLeave],
+  )
+
   const go = useCallback(
     (i: number) => setIndex(Math.max(0, Math.min(slides.length - 1, i))),
     [slides.length],
@@ -259,7 +272,7 @@ export function useDocument(refreshRecent: () => void) {
   return {
     status, message, error, setError, kind, filename, slides, index, setIndex, go, original,
     presenting, setPresenting, docId, passwordRequest,
-    begin, isCurrent, startLoading, fail, openBytes, openFile, openRecent, recoveryId, setLeaveCheck, markSaved,
+    begin, isCurrent, startLoading, fail, openBytes, openFile, openRecent, openNew, recoveryId, setLeaveCheck, markSaved,
   }
 }
 

@@ -45,6 +45,11 @@ function Screens({ doc, recent }: { doc: DocumentState; recent: ReturnType<typeo
 
   const chooseFile = () => fileInput.current?.click()
   const openSettings = () => setSettingsOpen(true)
+  // The blank document's bytes are built when asked for, so the code stays out of the main bundle.
+  const newWord = async () => {
+    const { blankWord } = await import('@/lib/newWord')
+    await doc.openNew(await blankWord(), 'Document.docx')
+  }
   const shared = (
     <>
       <FileInput inputRef={fileInput} onFile={(file) => void doc.openFile(file)} />
@@ -68,6 +73,7 @@ function Screens({ doc, recent }: { doc: DocumentState; recent: ReturnType<typeo
         recent={recent}
         onOpenRecent={(entry) => void doc.openRecent(entry)}
         onChooseFile={chooseFile}
+        onNewWord={() => void newWord()}
         onOpenSettings={openSettings}
       >
         {shared}
@@ -84,6 +90,7 @@ function Screens({ doc, recent }: { doc: DocumentState; recent: ReturnType<typeo
           recent={recent.recent}
           dragging={dragging}
           onChooseFile={chooseFile}
+          onNewWord={() => void newWord()}
           onOpenSettings={openSettings}
         >
           {shared}

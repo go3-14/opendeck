@@ -21,6 +21,7 @@ export interface WordHeaderProps {
   recent: RecentEntry[]
   onOpenRecent: (entry: RecentEntry) => void
   onChooseFile: () => void
+  onNewWord: () => void
   onOpenSettings: () => void
   onPrint: () => void
   editing: boolean
@@ -36,7 +37,7 @@ const SAVE_TEXT: Record<SaveState, string> = { unchanged: '', changed: 'Not save
 
 /** The toolbar above an open Word document. */
 export function WordHeader({
-  filename, original, outlineOpen, onToggleOutline, searchOpen, onToggleSearch, recent, onOpenRecent, onChooseFile, onOpenSettings, onPrint,
+  filename, original, outlineOpen, onToggleOutline, searchOpen, onToggleSearch, recent, onOpenRecent, onChooseFile, onNewWord, onOpenSettings, onPrint,
   editing, locked, canEdit, onEdit, onDone, file,
 }: WordHeaderProps) {
   const themeState = useTheme()
@@ -132,6 +133,7 @@ export function WordHeader({
           recent={recent}
           onOpenRecent={onOpenRecent}
           onChooseFile={onChooseFile}
+          onNewWord={onNewWord}
           onOpenSettings={onOpenSettings}
           onPrint={onPrint}
         />
