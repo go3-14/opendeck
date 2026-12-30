@@ -31,9 +31,27 @@ for (const file of fs.readdirSync(assets).filter((f) => f.endsWith('.map'))) {
   }
 }
 // ...plus packages whose CSS or font files are bundled (they have no JavaScript in the map).
-for (const name of ['@fontsource-variable/geist', 'tw-animate-css', 'tailwindcss', 'shadcn']) packageDirs.add(name)
+for (const name of ['@fontsource-variable/geist', '@docx-editor.dev/fonts', 'tw-animate-css', 'tailwindcss', 'shadcn']) packageDirs.add(name)
 
 const LICENSE_FILES = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'LICENCE', 'LICENSE-MIT', 'LICENSE.markdown', 'license', 'license.md']
+
+/** Every file under a folder, as paths relative to it, sorted. */
+function filesUnder(dir, rel = '') {
+  if (!fs.existsSync(dir)) return []
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
+    d.isDirectory() ? filesUnder(path.join(dir, d.name), path.join(rel, d.name)) : [path.join(rel, d.name)],
+  ).sort()
+}
+
+/**
+ * Notices a package ships besides its own licence: THIRD_PARTY_NOTICES files at its root and
+ * everything in its licenses/ folder (the open-source code and fonts it bundles).
+ */
+function extraNotices(dir) {
+  const notices = fs.readdirSync(dir).filter((f) => /^THIRD_PARTY_NOTICES/i.test(f) && fs.statSync(path.join(dir, f)).isFile())
+  const licenses = filesUnder(path.join(dir, 'licenses')).map((f) => path.join('licenses', f))
+  return [...notices, ...licenses].map((file) => ({ file: file.replace(/\\/g, '/'), text: fs.readFileSync(path.join(dir, file), 'utf8').trim() }))
+}
 
 function describe(name) {
   const dir = path.join(root, 'node_modules', name)
@@ -42,7 +60,10 @@ function describe(name) {
   const file = LICENSE_FILES.map((f) => path.join(dir, f)).find((f) => fs.existsSync(f))
   const text = file ? fs.readFileSync(file, 'utf8').trim() : ''
   const repo = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url || pkg.homepage || ''
-  return { name, version: pkg.version, license: license || 'UNKNOWN', repo: repo.replace(/^git\+/, '').replace(/\.git$/, ''), text }
+  return {
+    name, version: pkg.version, license: license || 'UNKNOWN', repo: repo.replace(/^git\+/, '').replace(/\.git$/, ''), text,
+    notices: extraNotices(dir),
+  }
 }
 
 const entries = [...packageDirs].sort().map(describe)
@@ -59,14 +80,19 @@ const out = [
   ...entries.map((e) => `- ${e.name} ${e.version}: ${e.license}`),
   '',
   ...entries.flatMap((e) => [
-    '='.repeat(78),
-    `${e.name} ${e.version}  (${e.license})`,
-    e.repo ? e.repo : '',
-    notes[e.name] || '',
-    '-'.repeat(78),
-    e.text || `No licence file shipped with the package; licensed under ${e.license}.`,
+    ...[
+      '='.repeat(78),
+      `${e.name} ${e.version}  (${e.license})`,
+      e.repo ? e.repo : '',
+      notes[e.name] || '',
+      '-'.repeat(78),
+      e.text || `No licence file shipped with the package; licensed under ${e.license}.`,
+      '',
+    ].filter((line) => line !== ''),
+    // Notices of what the package bundles, after its own licence, each under its file name.
+    ...e.notices.flatMap((n) => ['', `-- ${n.file} --`, '', n.text]),
     '',
-  ].filter((line, i, all) => line !== '' || i === all.length - 1)),
+  ]),
 ].join('\n')
 
 fs.writeFileSync(path.join(root, 'public', 'THIRD_PARTY_LICENSES.txt'), `${out}\n`)
