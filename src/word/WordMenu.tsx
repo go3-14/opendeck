@@ -13,6 +13,7 @@ interface Props {
   recent: RecentEntry[]
   onOpenRecent: (entry: RecentEntry) => void
   onChooseFile: () => void
+  onNewWord: () => void
   onOpenSettings: () => void
   onPrint: () => void
   /** Null while there is nothing of the user's to save. */
@@ -20,7 +21,7 @@ interface Props {
 }
 
 /** The Word header's More menu. */
-export function WordMenu({ original, recent, onOpenRecent, onChooseFile, onOpenSettings, onPrint, onSaveAs }: Props) {
+export function WordMenu({ original, recent, onOpenRecent, onChooseFile, onNewWord, onOpenSettings, onPrint, onSaveAs }: Props) {
   const { invertSlides } = useTheme()
   // The file as it was opened, byte for byte.
   const downloadOriginal = () => {
@@ -33,6 +34,7 @@ export function WordMenu({ original, recent, onOpenRecent, onChooseFile, onOpenS
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-60">
         <DropdownMenuItem onClick={onChooseFile}>Open another file…</DropdownMenuItem>
+        <DropdownMenuItem onClick={onNewWord}>New Word document</DropdownMenuItem>
         <RecentMenuGroup recent={recent} onOpen={onOpenRecent} />
         {onSaveAs && <DropdownMenuItem onClick={onSaveAs}>Save as…</DropdownMenuItem>}
         <DropdownMenuItem onClick={onPrint}>Print…</DropdownMenuItem>

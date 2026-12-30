@@ -21,6 +21,7 @@ export interface WordViewProps {
   recent: RecentEntry[]
   dragging: boolean
   onChooseFile: () => void
+  onNewWord: () => void
   onOpenSettings: () => void
   /** The file input and settings dialog, which live outside the screens. */
   children: ReactNode
@@ -42,7 +43,8 @@ const FAILURES: Record<OpenFailure, string> = {
  */
 export default function WordView({ doc, ...props }: WordViewProps) {
   const { dark, invertSlides } = useTheme()
-  const [editing, setEditing] = useState(false)
+  // A new blank document starts in editing; a file opened from disk starts for reading.
+  const [editing, setEditing] = useState(() => doc.original?.fresh === true)
   if (!doc.original) return null
   return (
     <WordEditor bytes={doc.original.bytes} mode={editing ? 'edit' : 'view'} dark={dark && invertSlides}>
@@ -57,7 +59,7 @@ interface ScreenProps extends WordViewProps {
   setEditing: (editing: boolean) => void
 }
 
-function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChooseFile, onOpenSettings, children }: ScreenProps) {
+function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChooseFile, onNewWord, onOpenSettings, children }: ScreenProps) {
   const { opening, failure } = useWordStatus()
   const [outlineOpen, setOutlineOpen] = useState(true)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -118,6 +120,7 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
         recent={recent}
         onOpenRecent={(entry) => void doc.openRecent(entry)}
         onChooseFile={onChooseFile}
+        onNewWord={onNewWord}
         onOpenSettings={onOpenSettings}
         onPrint={() => void print()}
         editing={editing}
