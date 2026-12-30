@@ -12,6 +12,7 @@ const tinted = 'border-y bg-muted/50'
 const promises = [
   'No uploads and no servers: files are read and drawn inside your browser.',
   'No analytics, no tracking, no ads, no account.',
+  'Word documents are opened, edited and saved without any network request.',
   'Website access is optional and not requested at install.',
   'The extension does not run in private or incognito windows.',
   'This website loads no third-party scripts, fonts or trackers.',
@@ -20,7 +21,7 @@ const promises = [
 const questions: [string, ReactNode][] = [
   [
     'What does the browser prompt about websites mean?',
-    'Browsers word this permission broadly ("read and change your data on all websites"). Opendeck asks for it only when you turn on opening downloads or PDF links, or use "Open in Opendeck" on a link (which asks for that one site). It uses it to fetch the file you downloaded, right-clicked or opened, and nothing else. It does not read or change web pages.',
+    'Browsers word this permission broadly ("read and change your data on all websites"). Opendeck asks for it only when you turn on opening downloads (presentations, PDFs or Word files) or PDF links, or use "Open in Opendeck" on a link (which asks for that one site). It uses it to fetch the file you downloaded, right-clicked or opened, and nothing else. It does not read or change web pages.',
   ],
   [
     'Are my cookies used?',
@@ -28,7 +29,11 @@ const questions: [string, ReactNode][] = [
   ],
   [
     'What is stored on my computer?',
-    'Recent files: up to five (60 MB each, 200 MB together), with their names, sizes, when you opened them and the slide you last viewed. Your settings and theme. A short-lived copy of a file being handed to the viewer, deleted as soon as it is read.',
+    'Recent files: up to five (60 MB each, 200 MB together), with their names, sizes, when you opened them and the slide you last viewed. Your settings and theme. A short-lived copy of a file being handed to the viewer, deleted as soon as it is read. While a Word document has unsaved changes, a recovery copy of it, deleted when you save or discard it, and in any case after 30 days.',
+  ],
+  [
+    'What about my Word documents?',
+    'They are read, edited and saved inside your browser, with no network request and no upload. Macros are kept in the file and never run. Pictures and other content a document loads from the web are never loaded. Chrome and Edge save to the file you choose; Firefox, which cannot write to files, downloads a copy of each save.',
   ],
   [
     'What happens to my downloads?',
@@ -36,7 +41,7 @@ const questions: [string, ReactNode][] = [
   ],
   [
     'How do I take access back or delete my data?',
-    'Turn the options off in Settings, or limit and remove site access on your browser’s extensions page. Settings has "Clear recent files". Removing the extension deletes everything it stored.',
+    'Turn the options off in Settings, or limit and remove site access on your browser’s extensions page. Settings has "Clear recent files". Saving or discarding a Word document deletes its recovery copy. Removing the extension deletes everything it stored.',
   ],
   [
     'Can anything leave my computer?',
@@ -45,11 +50,11 @@ const questions: [string, ReactNode][] = [
 ]
 
 const permissions: [string, string][] = [
-  ['downloads', 'Notice when a PowerPoint or PDF file starts downloading, so a copy can open in the viewer.'],
+  ['downloads', 'Notice when a PowerPoint, PDF or Word file starts downloading, so a copy can open in the viewer.'],
   ['contextMenus', 'Add "Open in Opendeck" to the right-click menu of presentation and PDF links.'],
   ['declarativeNetRequestWithHostAccess', 'While "Open PDF links" is on, send pages with a .pdf address to the viewer. No install warning.'],
   ['notifications', 'Say when a file could not be opened, or how to turn on opening downloads.'],
-  ['storage', 'Keep your two settings, and remember briefly which downloads are still waiting for a name.'],
+  ['storage', 'Keep your settings, and remember briefly which downloads are still waiting for a name.'],
   ['Website access (optional)', 'Fetch the file you downloaded, right-clicked or opened. You grant it, and you can remove it.'],
 ]
 
@@ -60,7 +65,7 @@ export function Privacy() {
         <div className={cn(wrap, 'py-20 text-center')}>
           <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-5xl">Your files are yours</h1>
           <p className="mx-auto mt-4 max-w-2xl text-lg text-muted-foreground text-pretty">
-            Opendeck opens PowerPoint and PDF files entirely on your device. Here is exactly what it does, and what it asks your browser for.
+            Opendeck opens PowerPoint, PDF and Word files entirely on your device, and saves Word files there too. Here is exactly what it does, and what it asks your browser for.
           </p>
         </div>
       </div>
