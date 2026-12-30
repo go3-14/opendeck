@@ -116,7 +116,7 @@ function Footer({ page, root }: { page: PageName; root: string }) {
       <div className={cn(wrap, 'grid gap-10 sm:grid-cols-2 lg:grid-cols-4')}>
         <div>
           <p className="flex items-center gap-2 font-semibold"><img src={icon} alt="" className="size-5" />Opendeck</p>
-          <p className="mt-2 max-w-xs text-muted-foreground">PowerPoint and PDF files, opened on your own device.</p>
+          <p className="mt-2 max-w-xs text-muted-foreground">PowerPoint, Word and PDF files, opened on your own device.</p>
         </div>
         {columns.map(([title, items]) => (
           <nav key={title} aria-label={title}>

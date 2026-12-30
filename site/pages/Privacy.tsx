@@ -29,7 +29,7 @@ const questions: [string, ReactNode][] = [
   ],
   [
     'What is stored on my computer?',
-    'Recent files: up to five (60 MB each, 200 MB together), with their names, sizes, when you opened them and the slide you last viewed. Your settings and theme. A short-lived copy of a file being handed to the viewer, deleted as soon as it is read. While a Word document has unsaved changes, a recovery copy of it, deleted when you save or discard it, and in any case after 30 days.',
+    'Recent files: up to five (60 MB each, 200 MB together), with their names, sizes, when you opened them and the slide you last viewed. Your settings and theme. A short-lived copy of a file being handed to the viewer, deleted as soon as it is read. While a Word document has unsaved changes, a recovery copy of it, deleted when you save or discard it, or the first time you open Opendeck after 30 days.',
   ],
   [
     'What about my Word documents?',

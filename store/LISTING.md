@@ -7,7 +7,7 @@ Everything to paste into the Chrome Web Store developer dashboard (and Microsoft
 | Field | Value |
 | --- | --- |
 | Name | Opendeck |
-| Summary (132 characters max) | Free, open-source viewer and editor for PowerPoint, Word and PDF files, with search and a slideshow. Files never leave your device. |
+| Summary (132 characters max) | View PowerPoint and PDF files, and edit Word documents. Free and open source, with a slideshow. Files never leave your device. |
 | Category | Productivity |
 | Language | English |
 | Icon | `public/icons/icon128.png` (also in the zip) |
@@ -63,7 +63,7 @@ PRIVATE BY DESIGN
 • Downloads from the web are never cancelled: the viewer opens a copy and the file stays in your downloads
 • Does not run in private windows
 • Recent files (the last five) stay in your browser and can be cleared at any time
-• Word recovery copies stay on your device and are deleted when you save or discard them, and after 30 days at the latest
+• Word recovery copies stay on your device and are deleted when you save or discard them, or the first time you open Opendeck after 30 days
 
 Open source (MIT): https://github.com/go3-14/opendeck
 

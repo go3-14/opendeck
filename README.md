@@ -238,7 +238,7 @@ The notice above the page lists what is kept but not shown; it can be dismissed.
 
 While a document has unsaved changes, a copy of it is kept in this browser's storage on this device (the `opendeck-recovery` database). The copy is written a few seconds after the last change, and at the latest 30 seconds after the first change that is not in a copy yet. Documents over 100 MB are not kept.
 
-A copy is removed when you save, when you choose *Don't save*, when you delete it, and in any case after 30 days. If the browser or the tab is closed with unsaved changes, the next start asks *Recover unsaved changes?*; **Recover** reopens the document with its changes still unsaved, and **Delete** removes the copy. A copy never leaves the device.
+A copy is removed when you save, when you choose *Don't save*, when you delete it, or the first time you open Opendeck after 30 days. If the browser or the tab is closed with unsaved changes, the next start asks *Recover unsaved changes?*; **Recover** reopens the document with its changes still unsaved, and **Delete** removes the copy. A copy never leaves the device.
 
 ### Limits
 
@@ -258,7 +258,7 @@ The project has three runtime parts that talk through the browser, not through s
 | **Viewer app** | `src/` (React) | The UI: slide list, canvas, search, slideshow, settings, printing, export. |
 | **Renderer** | `src/renderer/` (plain JS) | Turns the bytes of a presentation into a slide model and draws that model on a canvas. It has no dependency on React. |
 
-Word documents are handled by the viewer app, in `src/word/`. That folder is loaded only when a Word file is opened, and only `src/word/editor.tsx` imports the editor library (`@docx-editor.dev`, open packages only). The renderer is not used for Word documents.
+Word documents are handled by the viewer app, in `src/word/`. That folder is loaded only when a Word file is opened, and only `src/word/editor.tsx` and `src/word/print.ts` import the editor library (`@docx-editor.dev`, open packages only). The renderer is not used for Word documents.
 
 Size (measured on the 2.0 build): the Word screen adds about 5.8 MB of JavaScript (about 1.8 MB compressed), which is loaded only when a Word file is opened. The main viewer script is 329 KB (108 KB compressed) and does not include it. The package also carries about 10 MB of font files for the editor.
 
@@ -334,7 +334,7 @@ Each area of the viewer keeps its state in a hook in `hooks/` and draws through 
 | `lib/slideText.ts` | Plain-text extraction for search, copy and the outline. |
 | `lib/recent.ts`, `lib/idb.ts` | Recent files (`pptx_recent` database) and the service-worker handoff reader (`pptx_viewer` database). |
 | `lib/recovery.ts` | Recovery copies of unsaved Word documents (`opendeck-recovery` database), kept on this device. |
-| `word/` | The Word screen (loaded on demand): `WordView` and its header, toolbar, outline, search, notice and print parts; `useWordFile` and `save.ts` (saving and its checks); `useRecovery` (copies while unsaved); `scan.ts` and `WordNotice` (content kept but not shown); `charts.tsx` and `chartSource.ts` (drawn charts); `editor.tsx`, the only file that imports the editor library. |
+| `word/` | The Word screen (loaded on demand): `WordView` and its header, toolbar, outline, search, notice and print parts; `useWordFile` and `save.ts` (saving and its checks); `useRecovery` (copies while unsaved); `scan.ts` and `WordNotice` (content kept but not shown); `charts.tsx` and `chartSource.ts` (drawn charts); `editor.tsx`, which with `print.ts` is the only place that imports the editor library. |
 | `lib/transitions.ts`, `lib/permissions.ts`, `lib/files.ts`, `lib/slideImage.ts` | Slide transitions, optional-permission helpers, accepted file types, slide-to-image helpers. |
 | `components/ui/` | shadcn/ui components (Base UI primitives) with Tailwind CSS. |
 
@@ -499,7 +499,7 @@ Where to change things:
 
 - **A new preset shape**: add a case to `buildPath` in `render-canvas.js`.
 - **A new kind of content**: parse it in `parse-slide.js` into a shape type, then add a case to `drawShapeDispatch` in `render-canvas.js`.
-- **A Word feature**: the screen and saving are in `src/word/`. Import the editor library only in `src/word/editor.tsx` and use what it exports elsewhere.
+- **A Word feature**: the screen and saving are in `src/word/`. Import the editor library only in `src/word/editor.tsx` (and `print.ts`) and use what it exports elsewhere.
 - **A new chart type**: map its element in `parse-chart.js` and draw it in `render-chart.js`.
 - **A new relationship-backed part** (for example another media type): read it in `unzip.js` and pass it through `loadPptx` in `lib/pptx.ts`.
 
