@@ -24,7 +24,7 @@ export function WordNotice({ bytes }: { bytes: ArrayBuffer }) {
   if (dismissed || failure || !found.length) return null
   const ending = found.length === 1 ? 'It stays in the file.' : 'They stay in the file.'
   return (
-    <div role="status" className="flex items-center gap-3 border-b bg-muted px-4 py-2 text-sm">
+    <div role="status" data-word-region="notice" className="flex items-center gap-3 border-b bg-muted px-4 py-2 text-sm">
       <p className="min-w-0 flex-1">Not shown here: {found.join(', ')}. {ending}</p>
       <Button variant="ghost" size="sm" onClick={() => setDismissed(true)}>Dismiss</Button>
     </div>
