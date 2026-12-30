@@ -1,22 +1,27 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ErrorAlert } from '@/components/viewer/ErrorAlert'
 import type { DocumentState } from '@/hooks/useDocument'
 import type { RecentEntry } from '@/lib/recent'
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { WordCharts } from '@/word/charts'
-import { WordEditor, WordPages, useWordStatus, type OpenFailure } from '@/word/editor'
+import { WordEditor, WordPages, useWordProtected, useWordStatus, type OpenFailure } from '@/word/editor'
+import { SaveDialogs } from '@/word/SaveDialogs'
+import { useRecovery } from '@/word/useRecovery'
+import { useWordFile } from '@/word/useWordFile'
 import { WordHeader } from '@/word/WordHeader'
 import { WordNotice } from '@/word/WordNotice'
 import { WordOutline } from '@/word/WordOutline'
 import { useWordPrint } from '@/word/WordPrint'
 import { WordSearchBar } from '@/word/WordSearchBar'
+import { WordToolbar } from '@/word/WordToolbar'
 
 export interface WordViewProps {
   doc: DocumentState
   recent: RecentEntry[]
   dragging: boolean
   onChooseFile: () => void
+  onNewWord: () => void
   onOpenSettings: () => void
   /** The file input and settings dialog, which live outside the screens. */
   children: ReactNode
@@ -38,19 +43,68 @@ const FAILURES: Record<OpenFailure, string> = {
  */
 export default function WordView({ doc, ...props }: WordViewProps) {
   const { dark, invertSlides } = useTheme()
+  // A new blank document starts in editing; a file opened from disk starts for reading.
+  const [editing, setEditing] = useState(() => doc.original?.fresh === true)
   if (!doc.original) return null
   return (
-    <WordEditor bytes={doc.original.bytes} mode="view" dark={dark && invertSlides}>
-      <WordScreen doc={doc} bytes={doc.original.bytes} {...props} />
+    <WordEditor bytes={doc.original.bytes} mode={editing ? 'edit' : 'view'} dark={dark && invertSlides}>
+      <WordScreen doc={doc} bytes={doc.original.bytes} editing={editing} setEditing={setEditing} {...props} />
     </WordEditor>
   )
 }
 
-function WordScreen({ doc, bytes, recent, dragging, onChooseFile, onOpenSettings, children }: WordViewProps & { bytes: ArrayBuffer }) {
+interface ScreenProps extends WordViewProps {
+  bytes: ArrayBuffer
+  editing: boolean
+  setEditing: (editing: boolean) => void
+}
+
+function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChooseFile, onNewWord, onOpenSettings, children }: ScreenProps) {
   const { opening, failure } = useWordStatus()
   const [outlineOpen, setOutlineOpen] = useState(true)
   const [searchOpen, setSearchOpen] = useState(false)
-  const { print, preparing, pages } = useWordPrint({ bytes, onError: doc.setError })
+  const locked = useWordProtected()
+  const file = useWordFile({ opened: bytes, name: doc.filename, recovered: doc.recoveryId !== null, onSaved: doc.markSaved })
+  useRecovery({ name: doc.filename, recoveryId: doc.recoveryId, file })
+  const { print, preparing, pages } = useWordPrint({ bytes, edited: file.revision > 0, onError: doc.setError })
+  const unsaved = file.state === 'changed' || file.state === 'saving'
+
+  // Unsaved changes are asked about before another file replaces them, and the browser
+  // asks before the tab closes.
+  const [leaving, setLeaving] = useState<((leave: boolean) => void) | null>(null)
+  const { setLeaveCheck } = doc
+  const latest = useRef(file)
+  useEffect(() => { latest.current = file })
+  useEffect(() => {
+    setLeaveCheck(async () => !latest.current.hasUnsaved() || await new Promise<boolean>((resolve) => {
+      setLeaving(() => (leave: boolean) => {
+        setLeaving(null)
+        resolve(leave)
+      })
+    }))
+    const onUnload = (e: BeforeUnloadEvent) => { if (latest.current.hasUnsaved()) e.preventDefault() }
+    window.addEventListener('beforeunload', onUnload)
+    return () => {
+      setLeaveCheck(null)
+      window.removeEventListener('beforeunload', onUnload)
+    }
+  }, [setLeaveCheck])
+
+  // Asked during a save that then finished: there is nothing left to ask about.
+  useEffect(() => {
+    if (leaving && !unsaved) leaving(true)
+  }, [leaving, unsaved])
+
+  // Ctrl+S must never offer to save the web page.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 's') return
+      e.preventDefault()
+      if (latest.current.hasUnsaved()) void latest.current.save()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
 
   useEffect(() => {
     document.title = `${doc.filename} – Opendeck`
@@ -70,15 +124,27 @@ function WordScreen({ doc, bytes, recent, dragging, onChooseFile, onOpenSettings
         recent={recent}
         onOpenRecent={(entry) => void doc.openRecent(entry)}
         onChooseFile={onChooseFile}
+        onNewWord={onNewWord}
         onOpenSettings={onOpenSettings}
         onPrint={() => void print()}
+        editing={editing}
+        locked={locked}
+        // Editing starts from a document that is fully open, so nothing is typed into a half-read one.
+        canEdit={!opening && !failure}
+        onEdit={() => setEditing(true)}
+        onDone={() => setEditing(false)}
+        file={file}
       />
+      <SaveDialogs name={doc.filename} file={file} leaving={leaving} />
+      {editing && !failure && <WordToolbar />}
       {preparing && <p role="status" className="border-b bg-muted px-4 py-2 text-sm">Preparing the pages to print…</p>}
       {pages}
-      {searchOpen && <WordSearchBar onClose={() => setSearchOpen(false)} />}
+      {searchOpen && <WordSearchBar editing={editing && !failure} onClose={() => setSearchOpen(false)} />}
       {doc.error && (
         <ErrorAlert error={doc.error} onDismiss={() => doc.setError(null)} className="rounded-none border-x-0 border-t-0" />
       )}
+      {file.error && <ErrorAlert error={file.error} onDismiss={file.clearError} className="rounded-none border-x-0 border-t-0" />}
+      {doc.status === 'loading' && <p role="status" className="border-b bg-muted px-4 py-2 text-sm">{doc.message}</p>}
       <WordNotice bytes={bytes} />
       {failure ? (
         <p role="alert" className="m-auto max-w-md p-6 text-sm">Could not open the file: {FAILURES[failure]}</p>

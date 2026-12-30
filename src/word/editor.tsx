@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { packagedFonts } from '@docx-editor.dev/fonts'
 import {
-  DocxEditor, useDocumentOutline, useDocumentSearch, useDocxEditor, useEditorState, useFonts, useZoom,
+  DocxEditor, useDocumentOutline, useDocumentSearch, useDocxEditor, useEditorEvent, useEditorState, useFonts, useZoom,
 } from '@docx-editor.dev/react'
 import '@docx-editor.dev/core/styles/editor.css'
 
@@ -27,7 +27,7 @@ export function WordEditor({ bytes, mode, dark, children }: EditorProps) {
   // The library may keep the array it is given; the viewer's copy must stay as it was opened.
   const document = useMemo(() => new Uint8Array(bytes.slice(0)), [bytes])
   return (
-    <DocxEditor.Root document={document} fonts={fonts} mode={mode} colorMode={dark ? 'dark' : 'light'} zoomMode="auto">
+    <DocxEditor.Root document={document} fonts={fonts} mode={mode} colorMode={dark ? 'dark' : 'light'} zoomMode="auto" popups={{ contextMenu: false }}>
       {children}
     </DocxEditor.Root>
   )
@@ -38,6 +38,9 @@ export function WordPages() {
   return (
     <DocxEditor.Viewport className="opendeck-word-pages" style={{ flex: 1, minHeight: 0 }}>
       <DocxEditor.Content />
+      {/* Popovers the library does not mount by itself: the link editor and the row and column menu. */}
+      <DocxEditor.HyperLink />
+      <DocxEditor.TableMenu />
     </DocxEditor.Viewport>
   )
 }
@@ -70,6 +73,16 @@ export function useWordStatus() {
   return { opening, failure, page, pages }
 }
 
+/** Calls `onChange` for every edit, undo and redo, but not when a document is loaded. */
+export function useWordChange(onChange: () => void) {
+  useEditorEvent('change', (change) => { if (!change.source) onChange() })
+}
+
+/** Whether the file asks not to be edited (Word's "Restrict Editing"). */
+export function useWordProtected() {
+  return useEditorState((s) => s.documentProtection?.enforced === true)
+}
+
 /**
  * True while the pages after the first ones are still being laid out, when the page total
  * is not final yet. Use it once per document: the editor reports to one listener.
@@ -89,5 +102,26 @@ export function useWordLayingOut() {
   }, [editor])
   return layingOut
 }
+
+/**
+ * Makes the selection fit for a link. Shift+End at the end of a paragraph also selects the
+ * paragraph's end, which reaches into the next one, and the library refuses a link over two
+ * paragraphs. Returns a function to call before the link box opens.
+ */
+export function useFitSelectionForLink() {
+  const editor = useDocxEditor()
+  return () => {
+    const surface = editor?.surface
+    const selection = surface?.state().selection
+    if (!editor || !surface || !selection || /\n./s.test(surface.selectedText())) return
+    const { anchor, head } = selection
+    if (anchor.paragraphId === head.paragraphId || head.offset !== 0) return
+    const length = editor.getParagraphText(anchor.paragraphId)?.text.length ?? 0
+    if (length > anchor.offset) surface.setSelection({ anchor, head: { paragraphId: anchor.paragraphId, offset: length } })
+  }
+}
+
+/** The library's toolbar parts (Bold, FontFamily, ...). WordToolbar arranges them. */
+export const WordFormatting = DocxEditor.Toolbar
 
 export { useDocumentOutline as useWordOutline, useDocumentSearch as useWordSearch, useZoom as useWordZoom }

@@ -7,6 +7,7 @@ import type { RecentEntry } from '@/lib/recent'
 import { nextTheme, setTheme, useTheme } from '@/lib/theme'
 import { useWordEditor, useWordLayingOut, useWordStatus, useWordZoom } from '@/word/editor'
 import { WordMenu } from '@/word/WordMenu'
+import type { SaveState, WordFile } from '@/word/useWordFile'
 import { useWordShortcuts } from '@/word/useWordShortcuts'
 
 export interface WordHeaderProps {
@@ -20,13 +21,24 @@ export interface WordHeaderProps {
   recent: RecentEntry[]
   onOpenRecent: (entry: RecentEntry) => void
   onChooseFile: () => void
+  onNewWord: () => void
   onOpenSettings: () => void
   onPrint: () => void
+  editing: boolean
+  /** The file asks not to be edited, so it opens for reading only. */
+  locked: boolean
+  canEdit: boolean
+  onEdit: () => void
+  onDone: () => void
+  file: WordFile
 }
+
+const SAVE_TEXT: Record<SaveState, string> = { unchanged: '', changed: 'Not saved', saving: 'Saving…', saved: 'Saved' }
 
 /** The toolbar above an open Word document. */
 export function WordHeader({
-  filename, original, outlineOpen, onToggleOutline, searchOpen, onToggleSearch, recent, onOpenRecent, onChooseFile, onOpenSettings, onPrint,
+  filename, original, outlineOpen, onToggleOutline, searchOpen, onToggleSearch, recent, onOpenRecent, onChooseFile, onNewWord, onOpenSettings, onPrint,
+  editing, locked, canEdit, onEdit, onDone, file,
 }: WordHeaderProps) {
   const themeState = useTheme()
   const zoom = useWordZoom()
@@ -34,6 +46,7 @@ export function WordHeader({
   const fitted = zoom.mode.type === 'fit' && zoom.mode.maxZoom !== 1
   const { pages, opening } = useWordStatus()
   const layingOut = useWordLayingOut()
+  const unsaved = file.state === 'changed' || file.state === 'saving'
   const [jumping, setJumping] = useState(false)
   const settled = opening || layingOut ? null : pages
   const editor = useWordEditor()
@@ -61,6 +74,10 @@ export function WordHeader({
         </Button>
       </Tip>
       <span className="min-w-0 truncate text-sm font-medium">{filename}</span>
+      <span role="status" data-save-state={file.state} className="shrink-0 text-sm text-muted-foreground">
+        {file.state === 'saved' && file.downloaded ? 'Saved a copy to your downloads' : SAVE_TEXT[file.state]}
+        {locked && file.state === 'unchanged' && 'Locked against editing'}
+      </span>
       <div className="ml-auto flex items-center gap-1">
         <PageNumber
           page={page}
@@ -101,11 +118,22 @@ export function WordHeader({
             {themeState.theme === 'auto' ? <MonitorIcon /> : themeState.theme === 'dark' ? <MoonIcon /> : <SunIcon />}
           </Button>
         </Tip>
+        {editing && <Button variant="outline" size="sm" onClick={onDone}>Done</Button>}
+        {!editing && !locked && (
+          <Button variant={unsaved ? 'outline' : 'default'} size="sm" disabled={!canEdit} onClick={onEdit}>Edit</Button>
+        )}
+        {(editing || unsaved) && (
+          <Tip label="Save (Ctrl+S)">
+            <Button size="sm" disabled={file.state !== 'changed'} onClick={() => void file.save()}>Save</Button>
+          </Tip>
+        )}
         <WordMenu
+          onSaveAs={editing || file.revision > 0 ? () => void file.saveAs() : null}
           original={original}
           recent={recent}
           onOpenRecent={onOpenRecent}
           onChooseFile={onChooseFile}
+          onNewWord={onNewWord}
           onOpenSettings={onOpenSettings}
           onPrint={onPrint}
         />

@@ -20,13 +20,14 @@ interface Props {
   recent: RecentState
   onOpenRecent: (entry: RecentEntry) => void
   onChooseFile: () => void
+  onNewWord: () => void
   onOpenSettings: () => void
   /** The file input and settings dialog, which live outside the screens. */
   children: ReactNode
 }
 
 /** What shows before a document is open: the loading message, or the file picker and recent files. */
-export function StartScreen({ status, message, error, onDismissError, originalPage, dragging, recent, onOpenRecent, onChooseFile, onOpenSettings, children }: Props) {
+export function StartScreen({ status, message, error, onDismissError, originalPage, dragging, recent, onOpenRecent, onChooseFile, onNewWord, onOpenSettings, children }: Props) {
   return (
     <div className={cn('flex h-screen flex-col items-center justify-center gap-4 p-6', dragging && 'bg-accent')}>
       {children}
@@ -46,7 +47,10 @@ export function StartScreen({ status, message, error, onDismissError, originalPa
               Open the original page
             </Button>
           )}
-          <Button onClick={onChooseFile}>Choose file</Button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button onClick={onChooseFile}>Choose file</Button>
+            <Button variant="outline" onClick={onNewWord}>New Word document</Button>
+          </div>
           {permissionsSupported && (
             <Button variant="ghost" size="sm" onClick={onOpenSettings}>
               Settings

@@ -1,0 +1,13 @@
+/* The library's toolbar, restyled to sit under Opendeck's header. The row wraps onto more
+   lines when the window is narrow. Nothing here may clip: the style, font and colour menus
+   open from inside the bar. */
+.word-toolbar__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 16px;
+  border-radius: 0;
+  margin: 0;
+  background: transparent;
+}
