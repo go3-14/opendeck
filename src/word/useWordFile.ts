@@ -1,3 +1,8 @@
+import { useEffect, useRef, useState } from 'react'
+import { mimeFor, saveBlob } from '@/lib/download'
+import { useWordChange, useWordEditor } from '@/word/editor'
+import { SaveError, canPick, changedOnDisk, checkBytes, pickFile, writeFile, type SaveTarget } from '@/word/save'
+
 /** What the header shows about the file. A failed save goes back to 'changed' with an error. */
 export type SaveState = 'unchanged' | 'changed' | 'saving' | 'saved'
 
@@ -27,8 +32,148 @@ export interface WordFileOptions {
   onSaved: (bytes: ArrayBuffer, name: string) => void
 }
 
+type Choice = 'replace' | 'copy' | 'cancel'
+
+const UNKNOWN = 'The document could not be saved. Your changes are still open.'
+
 /** The save state of the open document. */
-export function useWordFile(_options: WordFileOptions): WordFile {
-  const no = async () => false
-  return { state: 'unchanged', revision: 0, save: no, saveAs: no, error: null, clearError: () => {}, downloaded: false, conflict: null }
+export function useWordFile(options: WordFileOptions): WordFile {
+  const { recovered } = options
+  const editor = useWordEditor()
+  const [revision, setRevision] = useState(0)
+  // The revision the last successful write holds, or null when nothing was written yet.
+  const [written, setWritten] = useState<number | null>(null)
+  // True after a failed save, until one succeeds: the document is still unsaved.
+  const [failed, setFailed] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [downloaded, setDownloaded] = useState(false)
+  const [conflict, setConflict] = useState<WordFile['conflict']>(null)
+
+  // Read by save(), which may run long after the render that started it.
+  const latest = useRef(options)
+  latest.current = options
+  const editorRef = useRef(editor)
+  editorRef.current = editor
+  const revisionRef = useRef(0)
+  const target = useRef<SaveTarget | null>(null)
+  // The bytes a new save is checked against: the file as opened, then as last written.
+  const base = useRef(options.opened)
+  const running = useRef<Promise<boolean> | null>(null)
+  // A save that finishes after the screen is gone still writes, but sets no state.
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  const update = (fn: () => void) => { if (mounted.current) fn() }
+
+  useWordChange(() => {
+    revisionRef.current += 1
+    setRevision(revisionRef.current)
+  })
+
+  // Derived, so that an edit after a write can never leave the state at 'saved'.
+  const dirty = failed || (written === null ? recovered || revision > 0 : revision !== written)
+  const state: SaveState = saving ? 'saving' : dirty ? 'changed' : written !== null ? 'saved' : 'unchanged'
+
+  /** Asks what to do about a file changed on disk; resolves with the user's answer. */
+  const ask = (name: string) => new Promise<Choice>((resolve) => {
+    update(() => setConflict({
+      name,
+      answer: (choice) => {
+        update(() => setConflict(null))
+        resolve(choice)
+      },
+    }))
+  })
+
+  /**
+   * One save. `asNew` asks for a file even when there is one. The file picker is opened before
+   * anything else, because the browser only allows it straight after the click.
+   */
+  const run = async (asNew: boolean): Promise<boolean> => {
+    const name = latest.current.name
+    update(() => setError(null))
+    let dest: FileSystemFileHandle | null = null
+    let picked = false
+    try {
+      if (canPick()) {
+        if (asNew || !target.current) {
+          dest = await pickFile(name)
+          if (!dest) return false
+          picked = true
+        } else {
+          dest = target.current.handle
+        }
+      }
+      update(() => setSaving(true))
+
+      if (dest && !picked && target.current && await changedOnDisk(target.current)) {
+        const choice = await ask(name)
+        if (choice === 'cancel') return false
+        if (choice === 'copy') {
+          dest = await pickFile(name)
+          if (!dest) return false
+        }
+      }
+
+      // The revision is noted as the bytes are taken: edits after this are not in the write.
+      const rev = revisionRef.current
+      let bytes: ArrayBuffer | null
+      try {
+        bytes = (await editorRef.current?.save()) ?? null
+      } catch (err) {
+        console.error('[Opendeck] The editor could not produce the document:', err)
+        throw new SaveError(UNKNOWN)
+      }
+      if (!bytes) throw new SaveError(UNKNOWN)
+      await checkBytes(base.current, bytes)
+
+      if (dest) {
+        target.current = await writeFile(dest, bytes)
+        update(() => setDownloaded(false))
+      } else {
+        saveBlob(new Blob([bytes], { type: mimeFor(name) }), name)
+        update(() => setDownloaded(true))
+      }
+      base.current = bytes
+      update(() => {
+        setWritten(rev)
+        setFailed(false)
+      })
+      if (mounted.current) latest.current.onSaved(bytes, dest ? dest.name : name)
+      return true
+    } catch (err) {
+      let message = UNKNOWN
+      if (err instanceof SaveError) message = err.message
+      else console.error('[Opendeck] Save failed:', err)
+      update(() => {
+        setError(message)
+        setFailed(true)
+      })
+      return false
+    } finally {
+      update(() => setSaving(false))
+    }
+  }
+
+  /** Starts a save, or returns the one already running, so a second press writes nothing new. */
+  const start = (asNew: boolean): Promise<boolean> => {
+    if (!running.current) {
+      running.current = run(asNew).finally(() => { running.current = null })
+    }
+    return running.current
+  }
+
+  return {
+    state,
+    revision,
+    save: () => start(false),
+    saveAs: () => start(true),
+    error,
+    clearError: () => update(() => setError(null)),
+    downloaded,
+    conflict,
+  }
 }
