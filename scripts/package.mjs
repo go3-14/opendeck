@@ -49,8 +49,10 @@ const problems = []
 for (const required of ['manifest.json', 'background.js', 'viewer.html', 'THIRD_PARTY_LICENSES.txt', ...Object.values(manifest.icons || {})]) {
   if (!files.includes(required)) problems.push(`missing ${required}`)
 }
+// The start screen's own samples are the only documents that belong in a package.
+const samples = ['samples/sample.docx', 'samples/sample.pptx']
 for (const f of files) {
-  if (/\.(pp[ts][xm]|pot[xm]|do[ct][xm]|map|log)$/i.test(f)) problems.push(`unexpected file in dist: ${f}`)
+  if (!samples.includes(f) && /\.(pp[ts][xm]|pot[xm]|do[ct][xm]|map|log)$/i.test(f)) problems.push(`unexpected file in dist: ${f}`)
 }
 if (!/^\d+\.\d+\.\d+$/.test(manifest.version)) problems.push(`odd version "${manifest.version}"`)
 if ((manifest.description || '').length > 132) problems.push('description is longer than 132 characters (store limit)')

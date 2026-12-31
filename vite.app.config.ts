@@ -99,6 +99,9 @@ function offline(): Plugin {
         fs.cpSync(path.join(pdfjs, dir), path.join(outDir, 'pdfjs', dir), { recursive: true })
       }
 
+      // The start screen's sample files: small, and kept on install so they open offline.
+      fs.cpSync(path.join(root, 'public', 'samples'), path.join(outDir, 'samples'), { recursive: true })
+
       fs.copyFileSync(path.join(root, 'public', 'THIRD_PARTY_LICENSES.txt'), path.join(outDir, 'THIRD_PARTY_LICENSES.txt'))
 
       const all = listFiles(outDir).filter((f) => f !== 'sw.js' && !/(^|\/)LICENSE[^/]*$/.test(f)).sort()
@@ -125,10 +128,24 @@ function offline(): Plugin {
   }
 }
 
+/** The dev server's copy of the sample files, which a build copies from public/ (see offline). */
+function devSamples(): Plugin {
+  return {
+    name: 'opendeck-dev-samples',
+    configureServer(server) {
+      server.middlewares.use('/samples', (req, res, next) => {
+        const file = path.join(root, 'public', 'samples', path.basename((req.url ?? '').split('?')[0]))
+        if (fs.existsSync(file) && fs.statSync(file).isFile()) res.end(fs.readFileSync(file))
+        else next()
+      })
+    },
+  }
+}
+
 export default defineConfig({
   root: 'site/app',
   base: './',
-  plugins: [react(), tailwindcss(), offline()],
+  plugins: [react(), tailwindcss(), devSamples(), offline()],
   resolve: {
     alias: { '@': path.resolve(root, './src') },
   },

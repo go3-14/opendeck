@@ -1,12 +1,14 @@
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { ErrorAlert } from '@/components/viewer/ErrorAlert'
 import { RecentList } from '@/components/viewer/RecentFiles'
+import { Welcome } from '@/components/Welcome'
 import type { Status } from '@/hooks/useDocument'
 import type { RecentState } from '@/hooks/useRecent'
 import { openOriginalPage } from '@/lib/originalPage'
 import { permissionsSupported } from '@/lib/permissions'
 import type { RecentEntry } from '@/lib/recent'
+import { SAMPLES, type Sample } from '@/lib/samples'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -21,15 +23,17 @@ interface Props {
   onOpenRecent: (entry: RecentEntry) => void
   onChooseFile: () => void
   onNewWord: () => void
+  onOpenSample: (sample: Sample) => void
   onOpenSettings: () => void
   /** The file input and settings dialog, which live outside the screens. */
   children: ReactNode
 }
 
 /** What shows before a document is open: the loading message, or the file picker and recent files. */
-export function StartScreen({ status, message, error, onDismissError, originalPage, dragging, recent, onOpenRecent, onChooseFile, onNewWord, onOpenSettings, children }: Props) {
+export function StartScreen({ status, message, error, onDismissError, originalPage, dragging, recent, onOpenRecent, onChooseFile, onNewWord, onOpenSample, onOpenSettings, children }: Props) {
+  const chooseButton = useRef<HTMLButtonElement>(null)
   return (
-    <div className={cn('flex h-screen flex-col items-center justify-center gap-4 p-6', dragging && 'bg-accent')}>
+    <div className={cn('flex h-screen flex-col items-center justify-center-safe gap-4 overflow-y-auto p-6', dragging && 'bg-accent')}>
       {children}
       {status === 'loading' ? (
         <p className="text-sm text-muted-foreground" role="status">{message}</p>
@@ -48,9 +52,18 @@ export function StartScreen({ status, message, error, onDismissError, originalPa
             </Button>
           )}
           <div className="flex flex-wrap items-center justify-center gap-2">
-            <Button onClick={onChooseFile}>Choose file</Button>
+            <Button ref={chooseButton} onClick={onChooseFile}>Choose file</Button>
             <Button variant="outline" onClick={onNewWord}>New Word document</Button>
           </div>
+          <div role="group" aria-label="Sample files" className="flex flex-wrap items-center justify-center gap-1">
+            <span className="text-sm text-muted-foreground">Or try a sample:</span>
+            {SAMPLES.map((sample) => (
+              <Button key={sample.file} variant="ghost" size="sm" aria-label={`${sample.label} sample`} onClick={() => onOpenSample(sample)}>
+                {sample.label}
+              </Button>
+            ))}
+          </div>
+          <Welcome onOpenSettings={onOpenSettings} onDismissed={() => chooseButton.current?.focus()} />
           {permissionsSupported && (
             <Button variant="ghost" size="sm" onClick={onOpenSettings}>
               Settings

@@ -3,7 +3,7 @@ import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { RecentMenuGroup } from '@/components/viewer/RecentFiles'
-import { REPORT_URL } from '@/components/viewer/MoreMenu'
+import { openReport } from '@/components/ReportDialog'
 import { mimeFor, saveBlob } from '@/lib/download'
 import type { RecentEntry } from '@/lib/recent'
 import { setInvertSlides, useTheme } from '@/lib/theme'
@@ -45,9 +45,7 @@ export function WordMenu({ original, recent, onOpenRecent, onChooseFile, onNewWo
           Darken pages in dark mode
         </DropdownMenuCheckboxItem>
         <DropdownMenuItem onClick={onOpenSettings}>Settings…</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => window.open(REPORT_URL, '_blank', 'noopener,noreferrer')}>
-          Report a problem
-        </DropdownMenuItem>
+        <DropdownMenuItem onClick={openReport}>Report a problem</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
