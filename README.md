@@ -434,6 +434,7 @@ src/
     parse-chart.js      chart model
     render-canvas.js    drawing pipeline, text layout, shapes, tables, images
     render-chart.js     chart drawing
+    tiff.js             TIFF pictures (loaded only when a deck has one)
     dark.js             colour inversion for dark mode (wraps the 2D context)
     fallback-notice.js  badge for unsupported content
 site/                   marketing site (built to docs/, served by GitHub Pages)
@@ -461,7 +462,7 @@ PRIVACY.md
 | Text | Style inheritance, bullets and numbering, spacing, alignment, anchoring, shrink-on-overflow, fields (slide number), super and subscript, hyperlinks (web and email), Chinese and Japanese line breaking | Right-to-left and vertical text, text effects, WordArt, links to other slides |
 | Shapes | Many presets, freeform paths, groups, rotation and flips, connectors with arrowheads and dashes, shadows | Glow, reflection, 3D |
 | Fills | Solid, linear and radial gradient, picture; pattern fills approximated by their foreground colour | |
-| Pictures | PNG, JPEG, GIF, BMP, WebP, SVG; cropping and shape clipping | EMF, WMF |
+| Pictures | PNG, JPEG, GIF, BMP, WebP, SVG; TIFF (8-bit grey, RGB, RGBA or palette, and 1-bit; uncompressed, PackBits, LZW or Deflate); cropping and shape clipping | EMF, WMF, other kinds of TIFF (16-bit, CMYK, JPEG or fax compression) |
 | Tables | Table styles, banding, first/last row and column, merged cells, explicit borders and fills, rows that grow to fit their text | |
 | Charts | Column, bar, line, area, pie, doughnut; clustered, stacked and 100% stacked; several types on shared axes; titles, legends, data labels, number formats; categories that are dates (1900 and 1904 systems, crowded labels thinned out) | Scatter, bubble, radar, stock, 3D appearance, secondary axes |
 | SmartArt | Drawn from the fallback drawing PowerPoint saves | Diagrams saved without one |
