@@ -463,7 +463,7 @@ PRIVACY.md
 | Fills | Solid, linear and radial gradient, picture; pattern fills approximated by their foreground colour | |
 | Pictures | PNG, JPEG, GIF, BMP, WebP, SVG; cropping and shape clipping | EMF, WMF |
 | Tables | Table styles, banding, first/last row and column, merged cells, explicit borders and fills, rows that grow to fit their text | |
-| Charts | Column, bar, line, area, pie, doughnut; clustered, stacked and 100% stacked; several types on shared axes; titles, legends, data labels, number formats | Scatter, bubble, radar, stock, 3D appearance, secondary axes |
+| Charts | Column, bar, line, area, pie, doughnut; clustered, stacked and 100% stacked; several types on shared axes; titles, legends, data labels, number formats; categories that are dates (1900 and 1904 systems, crowded labels thinned out) | Scatter, bubble, radar, stock, 3D appearance, secondary axes |
 | SmartArt | Drawn from the fallback drawing PowerPoint saves | Diagrams saved without one |
 | Animation | Entrance and exit effects of whole shapes or of single paragraphs (builds by paragraph), one click at a time | Emphasis, motion paths, timing and easing, triggers |
 | Transitions | Fade, push, cover, wipe (other effects fall back to a fade) | Other effect types and sounds |

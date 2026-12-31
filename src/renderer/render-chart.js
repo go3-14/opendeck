@@ -446,8 +446,16 @@ function drawCartesian(ctx, chart, groups, area, fs) {
   if (chart.showCategoryAxis) {
     ctx.fillStyle = TEXT;
     ctx.font = font(fs);
-    const crowded = !horizontal && categories.some((c) => ctx.measureText(String(c ?? '')).width > slot * 0.95);
+    // Crowded dates are thinned out and stay level (rotated, they would be cut off);
+    // crowded text labels are all kept, rotated.
+    let every = 1;
+    if (chart.dateCategories && !horizontal) {
+      const widest = categories.reduce((w, c) => Math.max(w, ctx.measureText(String(c ?? '')).width), 0);
+      every = Math.max(1, Math.ceil((widest + fs * 0.6) / slot));
+    }
+    const crowded = !horizontal && !chart.dateCategories && categories.some((c) => ctx.measureText(String(c ?? '')).width > slot * 0.95);
     categories.forEach((c, i) => {
+      if (i % every) return;
       const label = String(c ?? '');
       if (horizontal) {
         ctx.textAlign = 'right';
