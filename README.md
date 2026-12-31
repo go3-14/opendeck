@@ -78,7 +78,7 @@ Firefox and Zen, building from source and the optional settings for downloads an
 - **Hyperlinks:** linked text is drawn in the theme's hyperlink colour and underlined. `http`, `https` and `mailto` links can be clicked (or reached with `Tab`) and open in a new tab; in the slideshow a click on a link opens it and stays on the slide. Links to other slides and other kinds of address are shown but not clickable.
 - Search slide text, table cells and speaker notes (`Ctrl+F`). Matching slides are marked in the slide list, every match on the shown slide or PDF page is highlighted (the current one more strongly), and `Enter` / `Shift+Enter` step through them one at a time, across slides.
 - Copy the current slide as an image or as text, copy a text outline of the whole deck (with notes), **download the original file** (the exact `.pptx` or `.pdf` you opened, useful for PDF links, which open in Opendeck instead of the browser's viewer), **export a presentation as a PDF file** (one page per slide, each page the size and orientation of its slide, no print dialog), **export the text and notes as Markdown**, print (`Ctrl+P`), print with the speaker notes under each slide, or export every slide as a ZIP of PNGs. Hidden slides are left out of printing, PDF and Markdown export.
-- **Report a problem** in the More menu opens the bug-report form with only the extension version filled in; no file name or content is sent.
+- **Report a problem** in the More menu first shows the text the GitHub form will be filled in with (Opendeck version, browser, file type and, for Word, the kinds of content that are not shown), which you can change. It holds no file name and nothing from the file.
 
 **Slideshow**
 
@@ -487,6 +487,8 @@ Text metrics depend on the fonts installed on your computer, so line breaks can 
 Presentations, PDFs and Word documents are never sent anywhere, and the extension does not run in private windows. Recent files (up to five, 60 MB each) stay in this browser's local database until newer files replace them or you clear them in Settings. Recovery copies of unsaved Word changes stay on this device as described in [Recovery copies](#recovery-copies). Opening, editing and saving a Word file make no network request. Full details: [PRIVACY.md](PRIVACY.md).
 
 ## Development
+
+To report a file that looks wrong, or to send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```bash
 npm run dev         # Vite dev server for the viewer page (no service worker)

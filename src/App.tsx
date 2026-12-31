@@ -1,5 +1,6 @@
 import { Suspense, lazy, useRef, useState } from 'react'
 import { PasswordDialog } from '@/components/PasswordDialog'
+import { ReportDialog } from '@/components/ReportDialog'
 import { Button } from '@/components/ui/button'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { DocumentView } from '@/components/viewer/DocumentView'
@@ -11,6 +12,7 @@ import { useDragDrop } from '@/hooks/useDragDrop'
 import { useLaunchQueue } from '@/hooks/useLaunchQueue'
 import { useOpenFromUrl } from '@/hooks/useOpenFromUrl'
 import { useRecent } from '@/hooks/useRecent'
+import { loadSample, type Sample } from '@/lib/samples'
 import type { WordViewProps } from '@/word/WordView'
 
 // The Word screen and its editor are a separate download, fetched when a Word file opens.
@@ -67,11 +69,26 @@ function Screens({ doc, recent }: { doc: DocumentState; recent: ReturnType<typeo
     const { blankWord } = await import('@/lib/newWord')
     await doc.openNew(await blankWord(), 'Document.docx')
   }
+  // Not added to Recents, and with no file behind it: the first save asks where.
+  const openSample = async (sample: Sample) => {
+    const ticket = doc.begin()
+    doc.startLoading('Opening…')
+    let bytes: ArrayBuffer
+    try {
+      bytes = await loadSample(sample)
+    } catch (err) {
+      console.error('[Opendeck] Could not load the sample:', err)
+      if (doc.isCurrent(ticket)) doc.fail('Could not load the sample. Check your connection and try again.')
+      return
+    }
+    await doc.openBytes(bytes, sample.name, { ticket, remember: false })
+  }
   const shared = (
     <>
       <FileInput inputRef={fileInput} onFile={(file) => void doc.openFile(file)} />
       <PasswordDialog request={doc.passwordRequest} />
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onClearRecent={recent.clear} />
+      <ReportDialog filename={doc.filename} word={doc.kind === 'word' ? doc.original?.bytes ?? null : null} />
     </>
   )
 
@@ -91,6 +108,7 @@ function Screens({ doc, recent }: { doc: DocumentState; recent: ReturnType<typeo
         onOpenRecent={(entry) => void doc.openRecent(entry)}
         onChooseFile={chooseFile}
         onNewWord={() => void newWord()}
+        onOpenSample={(sample) => void openSample(sample)}
         onOpenSettings={openSettings}
       >
         {shared}
