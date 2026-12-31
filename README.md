@@ -488,6 +488,8 @@ Presentations, PDFs and Word documents are never sent anywhere, and the extensio
 
 ## Development
 
+To report a file that looks wrong, or to send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ```bash
 npm run dev         # Vite dev server for the viewer page (no service worker)
 npm run typecheck   # TypeScript check
