@@ -154,6 +154,7 @@ await step('marketing site loads', async () => {
     ['home', '/', /PowerPoint, Word and PDF/],
     ['how it works', '/how-it-works/', /How Opendeck works/],
     ['privacy', '/privacy/', /Your files are yours/],
+    ['what works', '/what-works/', /What works/],
   ]) {
     const page = await context.newPage()
     const problems = watch(page)

@@ -190,6 +190,7 @@ export function HowItWorks() {
           <p className="mt-8 flex flex-wrap gap-3">
             <a className={cn(buttonVariants(), 'h-11 px-5 text-base')} href={`${REPO}#architecture`}>Read the full write-up <ArrowIcon className="size-4" /></a>
             <a className={cn(buttonVariants({ variant: 'outline' }), 'h-11 px-5 text-base')} href="../#demo">Try the demo</a>
+            <a className={cn(buttonVariants({ variant: 'outline' }), 'h-11 px-5 text-base')} href="../what-works/">What works</a>
           </p>
         </div>
       </section>
