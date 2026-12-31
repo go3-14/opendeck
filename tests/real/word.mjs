@@ -101,7 +101,8 @@ async function typeMarker(page) {
       const line = page.locator(body).nth(i)
       await line.evaluate((e) => e.scrollIntoView({ block: 'center' }))
       const box = await line.evaluate((e) => e.getBoundingClientRect().toJSON())
-      await page.mouse.click(box.x + Math.max(2, box.width / 2), box.y + box.height / 2)
+      // Near the start: the middle of a line above a table can be under the table's column handle.
+      await page.mouse.click(box.x + 3, box.y + box.height / 2)
       await page.keyboard.press('End')
       await page.keyboard.type(` ${MARK}`)
       await page.waitForTimeout(500)
