@@ -321,9 +321,67 @@ function duotoned(img, colors) {
   return canvas;
 }
 
-/** Draws a picture fill over the box (x, y, w, h). The caller has set the clip. */
-function drawImageFill(ctx, fill, img, x, y, w, h) {
-  blit(ctx, fill.duotone ? duotoned(img, fill.duotone) : img, fill.crop, x, y, w, h);
+const TILE_PIXELS = 4e6; // largest tile built for a cropped or mirrored picture
+
+/** The picture one repeat of a tiled fill shows: cropped, and doubled where it mirrors. */
+function tileSource(img, crop, flipX, flipY) {
+  if (!crop && !flipX && !flipY) return img;
+  const [iw, ih] = naturalSize(img);
+  const cw = iw * (1 - (crop?.l ?? 0) - (crop?.r ?? 0));
+  const ch = ih * (1 - (crop?.t ?? 0) - (crop?.b ?? 0));
+  if (!(cw > 0 && ch > 0)) return null;
+  const [nx, ny] = [flipX ? 2 : 1, flipY ? 2 : 1];
+  const k = Math.min(1, Math.sqrt(TILE_PIXELS / (cw * ch * nx * ny)));
+  const w = Math.max(1, Math.round(cw * k));
+  const h = Math.max(1, Math.round(ch * k));
+  const canvas = document.createElement('canvas');
+  canvas.width = w * nx;
+  canvas.height = h * ny;
+  const g = canvas.getContext('2d');
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < ny; j++) {
+      g.save();
+      g.translate(i ? 2 * w : 0, j ? 2 * h : 0);
+      g.scale(i ? -1 : 1, j ? -1 : 1);
+      blit(g, img, crop, 0, 0, w, h);
+      g.restore();
+    }
+  }
+  return canvas;
+}
+
+/**
+ * Draws a picture fill over the box (x, y, w, h). A stretched picture is cut to the
+ * current clip by the caller; a tiled one fills the current path. K: pixels per point.
+ */
+function drawImageFill(ctx, fill, img, x, y, w, h, K) {
+  const picture = fill.duotone ? duotoned(img, fill.duotone) : img;
+  const { tile, crop } = fill;
+  if (!tile) {
+    blit(ctx, picture, crop, x, y, w, h);
+    return;
+  }
+  // A tile is the picture's printed size (pixels at its own resolution), scaled.
+  const [iw, ih] = naturalSize(img);
+  const [dpiX, dpiY] = fill.loadBlob.dpi ?? [96, 96];
+  const size = (pixels, cut, dpi, scale) => Math.max(0.5, (pixels * (1 - cut) * 72 * scale * K) / dpi);
+  const tw = size(iw, (crop?.l ?? 0) + (crop?.r ?? 0), dpiX, tile.sx);
+  const th = size(ih, (crop?.t ?? 0) + (crop?.b ?? 0), dpiY, tile.sy);
+  const source = tileSource(picture, crop, tile.flipX, tile.flipY);
+  if (!source) return;
+  const [sw, sh] = naturalSize(source);
+  // A pattern costs the same however many tiles fit, unlike drawing them one by one.
+  const pattern = ctx.createPattern(source, 'repeat');
+  if (!pattern) return;
+  pattern.setTransform(new DOMMatrix([
+    (tw * (tile.flipX ? 2 : 1)) / sw, 0, 0, (th * (tile.flipY ? 2 : 1)) / sh,
+    x + (w - tw) * tile.ax + tile.tx * K, y + (h - th) * tile.ay + tile.ty * K,
+  ]));
+  ctx.save();
+  ctx.globalAlpha *= fill.alpha ?? 1;
+  ctx.fillStyle = pattern;
+  ctx.fill();
+  ctx.restore();
 }
 
 // ─── Geometry ─────────────────────────────────────────────────────────────────
@@ -1007,8 +1065,8 @@ function drawShape(ctx, s, K) {
       const img = loadedImage(s.fill.loadBlob);
       if (img) {
         ctx.save();
-        ctx.clip();
-        drawImageFill(ctx, s.fill, img, -w / 2, -h / 2, w, h);
+        if (!s.fill.tile) ctx.clip();
+        drawImageFill(ctx, s.fill, img, -w / 2, -h / 2, w, h, K);
         ctx.restore();
         buildPath(ctx, s.geometry, -w / 2, -h / 2, w, h, s.adj, s.custom);
       }
@@ -1305,7 +1363,11 @@ function drawSlideOffscreen(slide, scale, dpr, step, invert, images) {
       ctx.fillRect(0, 0, cssW, cssH);
     } else if (background?.type === 'image') {
       const img = loadedImage(background.loadBlob);
-      if (img) drawImageFill(ctx, background, img, 0, 0, cssW, cssH);
+      if (img) {
+        ctx.beginPath();
+        ctx.rect(0, 0, cssW, cssH);
+        drawImageFill(ctx, background, img, 0, 0, cssW, cssH, scale);
+      }
     }
     for (const shape of shapes || []) drawShapeDispatch(ctx, shape, scale); // z-order = array order
     // The canvas was scaled by dpr: express the transforms in CSS pixels at this render scale.

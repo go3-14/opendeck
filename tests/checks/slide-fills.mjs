@@ -2,6 +2,7 @@
 // Each deck is the fixture deck with some parts added or rewritten.
 import fs from 'node:fs'
 import path from 'node:path'
+import { crc32 } from 'node:zlib'
 import JSZip from 'jszip'
 import { PNG } from 'pngjs'
 import { browser, check, fixture, near, openDeck, pixel, showSlide, watch, work } from '../harness.mjs'
@@ -84,6 +85,78 @@ async function themeBackground() {
   })
 }
 
+// ─── Tiled picture fills ─────────────────────────────────────────────────────
+
+/** `data` (a PNG) with a pHYs chunk that gives it 72 dots per inch: one pixel per point. */
+function at72dpi(data) {
+  const chunk = Buffer.alloc(21)
+  chunk.writeUInt32BE(9, 0)
+  chunk.write('pHYs', 4)
+  chunk.writeUInt32BE(2835, 8)
+  chunk.writeUInt32BE(2835, 12)
+  chunk[16] = 1
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, 17)), 17)
+  return Buffer.concat([data.subarray(0, 33), chunk, data.subarray(33)])
+}
+
+// A rectangle over the whole slide, filled with a 40 × 40 point tile: left half red, right half blue.
+const tiled = (attributes, blip = '') => (xml) => xml.replace('</p:spTree>',
+  '<p:sp><p:nvSpPr><p:cNvPr id="90" name="Tiled"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>' +
+  '<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="6858000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>' +
+  `<a:blipFill><a:blip xmlns:r="${REL}" r:embed="rIdTile">${blip}</a:blip><a:tile ${attributes}/></a:blipFill></p:spPr></p:sp></p:spTree>`)
+
+const RED = [255, 0, 0]
+const BLUE = [0, 0, 255]
+
+async function tiles() {
+  const parts = (slide) => ({
+    'ppt/media/tile.png': at72dpi(png(40, 40, (x) => (x < 20 ? RED : BLUE))),
+    'ppt/slides/_rels/slide7.xml.rels': (xml) => xml.replace('</Relationships>',
+      `<Relationship Id="rIdTile" Type="${REL}/image" Target="../media/tile.png"/></Relationships>`),
+    'ppt/slides/slide7.xml': slide,
+  })
+  /** The colours at points along a row near the bottom of the slide must be as listed. */
+  const row = async (page, name, expected) => {
+    const got = []
+    for (const [x] of expected) got.push(await pixel(page, x, 505))
+    check(name, expected.every(([, colour], i) => near(got[i], colour, 30)), `got ${got.join(' / ')}`)
+  }
+  const cases = [
+    // Tiles from x = 0: red 0-20, blue 20-40, repeating.
+    ['repeats at its own size', 'algn="tl"', [[10, RED], [30, BLUE], [410, RED], [430, BLUE]]],
+    ['is scaled by sx', 'sx="200000" algn="tl"', [[30, RED], [50, BLUE], [70, BLUE], [90, RED]]],
+    ['moves by tx', 'tx="254000" algn="tl"', [[10, BLUE], [30, RED], [50, BLUE]]],
+    ['is anchored by algn', 'algn="tr"', [[950, BLUE], [930, RED], [10, RED]]],
+    ['mirrors with flip', 'flip="x" algn="tl"', [[10, RED], [30, BLUE], [50, BLUE], [70, RED]]],
+  ]
+  for (const [what, attributes, expected] of cases) {
+    const name = `a tiled fill ${what}`
+    await scenario(name, await variant(`tile-${cases.findIndex((c) => c[0] === what)}`, parts(tiled(attributes))),
+      (page) => row(page, name, expected))
+  }
+  const plain = await variant('tile-dark', parts(tiled('algn="tl"')))
+  await scenario('a tiled fill in dark mode', plain, async (page) => {
+    await row(page, 'a tiled fill keeps its colours in dark mode', [[10, RED], [30, BLUE]])
+    const thumb = await page.locator('[aria-label="Slide 7"] canvas').evaluate((c) => {
+      const d = c.getContext('2d').getImageData(0, Math.floor(c.height * 0.93), c.width, 1).data
+      let red = 0
+      let blue = 0
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i] > 180 && d[i + 2] < 80) red++
+        if (d[i + 2] > 180 && d[i] < 80) blue++
+      }
+      return [red, blue, c.width]
+    })
+    check('a tiled fill repeats in the thumbnail', thumb[0] > thumb[2] / 5 && thumb[1] > thumb[2] / 5, `red, blue, width: ${thumb}`)
+  }, { colorScheme: 'dark' })
+  // Absurd values must neither throw nor hang.
+  const hostile = await variant('tile-hostile', parts(tiled('sx="1" sy="0" tx="999999999999" algn="constructor"', '<a:alphaModFix amt="x"/>')))
+  await scenario('a tiled fill with absurd values', hostile, async (page) => {
+    check('a tiled fill with absurd values is drawn without failing', (await page.locator('[role=alert]').count()) === 0)
+  })
+}
+
 export default async function slideFills() {
   await themeBackground()
+  await tiles()
 }

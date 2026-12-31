@@ -19,6 +19,25 @@ const MIME_BY_EXT = {
   svg: 'image/svg+xml',
 };
 
+/** [x, y] dots per inch of a PNG or JPEG, as its header states them; 96 when it does not. */
+function pictureDpi(b) {
+  const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let dpi = null;
+  if (b.length > 24 && view.getUint32(0) === 0x89504e47) {
+    // PNG: chunks of length, type, data and checksum. pHYs comes before the picture data.
+    for (let at = 8; at + 17 <= b.length; at += 12 + view.getUint32(at)) {
+      const type = view.getUint32(at + 4);
+      if (type === 0x49444154) break; // IDAT
+      if (type === 0x70485973 && b[at + 16] === 1) dpi = [view.getUint32(at + 8) * 0.0254, view.getUint32(at + 12) * 0.0254];
+    }
+  } else if (b.length > 18 && view.getUint32(0) === 0xffd8ffe0 && view.getUint32(6) === 0x4a464946) {
+    // JPEG with a JFIF header: units 1 = per inch, 2 = per centimetre.
+    const k = b[13] === 1 ? 1 : b[13] === 2 ? 2.54 : 0;
+    dpi = [view.getUint16(14) * k, view.getUint16(16) * k];
+  }
+  return dpi?.every((v) => v >= 1 && v <= 10000) ? dpi : [96, 96];
+}
+
 /** Sorts names by their trailing number: slide2.xml < slide10.xml. */
 function sortByIndex(names) {
   const num = (s) => parseInt(s.match(/(\d+)\.xml$/)?.[1] ?? '0', 10);
@@ -346,10 +365,14 @@ export async function unzipPptx(arrayBuffer) {
     const ext = p.split('.').pop()?.toLowerCase();
     if (!p.startsWith('ppt/media/') || !MIME_BY_EXT[ext]) continue;
     let pending = null;
-    media.set(p, () => {
-      pending ??= readLimited(zip, zip.file(p), ZIP_LIMITS.mediaPart).then((buf) => new Blob([buf], { type: MIME_BY_EXT[ext] }));
+    const load = () => {
+      pending ??= readLimited(zip, zip.file(p), ZIP_LIMITS.mediaPart).then((buf) => {
+        load.dpi = pictureDpi(buf); // tiled fills are sized by it
+        return new Blob([buf], { type: MIME_BY_EXT[ext] });
+      });
       return pending;
-    });
+    };
+    media.set(p, load);
   }
 
   return {

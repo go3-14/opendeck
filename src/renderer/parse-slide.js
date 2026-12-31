@@ -16,7 +16,7 @@
 // hidden = true when the slide is hidden in PowerPoint (show="0" on <p:sld>)
 // Fill  = {type:'none'} | {type:'solid', color} |
 //         {type:'gradient', stops:[{pos,color}], angle, radial} |
-//         {type:'image', loadBlob, crop, duotone?}
+//         {type:'image', loadBlob, crop, duotone?, tile?, alpha?}
 // Line  = { color, width, dash, head, tail }
 // Shape = shape | image | table | group | unsupported  (see the parse* functions)
 
@@ -82,6 +82,24 @@ function parseSrcRect(el) {
   return crop.l || crop.t || crop.r || crop.b ? crop : null;
 }
 
+// Where the first tile sits in the box, as fractions of the space left over.
+const TILE_ALIGN = {
+  tl: [0, 0], t: [0.5, 0], tr: [1, 0], l: [0, 0.5], ctr: [0.5, 0.5], r: [1, 0.5], bl: [0, 1], b: [0.5, 1], br: [1, 1],
+};
+
+/** <a:tile> → { tx, ty (points), sx, sy (fractions of the picture's size), flipX, flipY, ax, ay }, or null. */
+function parseTile(el) {
+  if (!el) return null;
+  const scale = (name) => Math.abs(intAttr(el, name, 100000)) / 100000 || 1;
+  const flip = el.getAttribute('flip') || '';
+  const align = el.getAttribute('algn');
+  const [ax, ay] = Object.hasOwn(TILE_ALIGN, align) ? TILE_ALIGN[align] : TILE_ALIGN.tl;
+  return {
+    tx: emu(el.getAttribute('tx')), ty: emu(el.getAttribute('ty')), sx: scale('sx'), sy: scale('sy'),
+    flipX: flip.includes('x'), flipY: flip.includes('y'), ax, ay,
+  };
+}
+
 /** <a:duotone> → [dark, light] colours, or null. */
 function parseDuotone(el, pc, phClr) {
   const colors = [...(el?.children || [])].map((c) => resolveColorEl(c, pc.theme, phClr));
@@ -123,6 +141,12 @@ function parseFillEl(fillEl, pc, phClr) {
       // Themes recolour a grey texture with their own colours; without this it stays grey.
       const duotone = pc.fromTheme && parseDuotone(child(child(fillEl, 'blip'), 'duotone'), pc, phClr);
       if (duotone) fill.duotone = duotone;
+      const tile = parseTile(child(fillEl, 'tile'));
+      if (tile) {
+        fill.tile = tile;
+        const amt = child(child(fillEl, 'blip'), 'alphaModFix')?.getAttribute('amt');
+        if (amt) fill.alpha = Math.max(0, Math.min(1, (parseInt(amt, 10) || 0) / 100000));
+      }
       return fill;
     }
     case 'pattFill': {
