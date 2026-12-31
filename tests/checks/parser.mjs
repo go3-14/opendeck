@@ -154,8 +154,6 @@ async function defaultTextStyles() {
   await scenario('default text: a text box uses the presentation\'s default size and colour', async () => {
     const file = await variant('default-text', {
       'ppt/presentation.xml': (xml) => xml.replace('</p:presentation>', `${defaultTextStyle(4000, 'FF00FF')}</p:presentation>`),
-      // The fixture master's otherStyle sets 18 pt, which would win over the default: leave it empty.
-      'ppt/slideMasters/slideMaster1.xml': (xml) => xml.replace(/<p:otherStyle>.*<\/p:otherStyle>/, '<p:otherStyle/>'),
       'ppt/slides/slide7.xml': addTextBox,
     })
     const { page, problems } = await openVariant(file, 'default text')
@@ -169,7 +167,7 @@ async function defaultTextStyles() {
     await page.close()
   })
 
-  await scenario('default text: the master\'s otherStyle wins over defaultTextStyle', async () => {
+  await scenario('default text: a text box ignores the master\'s otherStyle, as PowerPoint does', async () => {
     const file = await variant('other-style', {
       'ppt/presentation.xml': (xml) => xml.replace('</p:presentation>', `${defaultTextStyle(4000, 'FF00FF')}</p:presentation>`),
       'ppt/slideMasters/slideMaster1.xml': (xml) => xml.replace(/<p:otherStyle>.*<\/p:otherStyle>/,
@@ -178,10 +176,10 @@ async function defaultTextStyles() {
     })
     const { page } = await openVariant(file, 'other style')
     await within(20000, showSlide(page, 7), 'slide 7')
-    const green = await inkRows(page, TEXT_BOX, [0, 176, 80])
-    const height = green ? green[1] - green[0] : 0
-    check('default text: otherStyle\'s colour is used', green != null && (await countColour(page, TEXT_BOX, [255, 0, 255], 40)) === 0)
-    check('default text: otherStyle\'s size is used', height > 8 && height < 18, `text is ${height.toFixed(1)} pt tall`)
+    const rows = await inkRows(page, TEXT_BOX, [255, 0, 255])
+    const height = rows ? rows[1] - rows[0] : 0
+    check('default text: otherStyle\'s colour is not used', rows != null && (await countColour(page, TEXT_BOX, [0, 176, 80], 40)) === 0)
+    check('default text: otherStyle\'s size is not used', height > 22, `text is ${height.toFixed(1)} pt tall`)
     // Placeholders keep their own master styles: the title is not magenta or green.
     check('default text: the title placeholder keeps titleStyle', (await countColour(page, [36, 20, 924, 100], [255, 0, 255], 40)) === 0)
     await page.close()

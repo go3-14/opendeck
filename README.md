@@ -379,7 +379,7 @@ Converts the XML of a slide, its layout and its master into a renderer-neutral m
 | Text style | master `txStyles` (title, body or other), master placeholder list style, layout list style, slide list style, paragraph properties, run properties |
 | Text box properties (insets, anchor, autofit) | master, layout, slide `bodyPr` |
 | Default fill, line and font colour | the shape's theme `style` references |
-| Background | slide, layout, master (solid, gradient, picture or theme reference) |
+| Background | slide, layout, master (solid, gradient, picture or theme reference; a theme picture is recoloured with the theme's duotone) |
 | Colours | theme scheme through the colour map, with layout and slide overrides |
 
 The slide model is `{ width, height, background, shapes[], animation, transition, notes }`. Shapes are one of: `shape` (any preset or freeform geometry, with optional text, fill, line, shadow), `image` (with crop), `table` (with table-style fills and borders), `chart`, `group` (children already mapped into slide coordinates) or `unsupported` (drawn as a badge). Master and layout graphics are prepended behind the slide's own shapes, honouring "hide background graphics".
@@ -460,8 +460,8 @@ PRIVACY.md
 | --- | --- | --- |
 | Text | Style inheritance, bullets and numbering, spacing, alignment, anchoring, shrink-on-overflow, fields (slide number), super and subscript, hyperlinks (web and email), Chinese and Japanese line breaking | Right-to-left and vertical text, text effects, WordArt, links to other slides |
 | Shapes | Many presets, freeform paths, groups, rotation and flips, connectors with arrowheads and dashes, shadows | Glow, reflection, 3D |
-| Fills | Solid, linear and radial gradient, picture; pattern fills approximated by their foreground colour | |
-| Pictures | PNG, JPEG, GIF, BMP, WebP, SVG; cropping and shape clipping | EMF, WMF |
+| Fills | Solid, linear and radial gradient, picture (stretched or tiled); pattern fills approximated by their foreground colour | |
+| Pictures | PNG, JPEG, GIF, BMP, WebP, SVG; cropping and shape clipping; the stored preview picture of embedded (OLE) objects | EMF, WMF, previews in those formats included |
 | Tables | Table styles, banding, first/last row and column, merged cells, explicit borders and fills, rows that grow to fit their text | |
 | Charts | Column, bar, line, area, pie, doughnut; clustered, stacked and 100% stacked; several types on shared axes; titles, legends, data labels, number formats | Scatter, bubble, radar, stock, 3D appearance, secondary axes |
 | SmartArt | Drawn from the fallback drawing PowerPoint saves | Diagrams saved without one |

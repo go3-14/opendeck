@@ -64,8 +64,8 @@ export async function loadPptx(
   clearXmlCache()
   onProgress?.('Reading file…')
   const {
-    slideXmls, layoutXmls, masterXmls, themeXml, themeXmls, media,
-    slideRels, imageRels, diagrams, charts, links, notes, tableStylesXml, presentationXml, slidePaths, layoutPaths, masterPaths,
+    slideXmls, layoutXmls, masterXmls, themeXml, themeXmls, themePath, themePaths, media,
+    slideRels, imageRels, vmlImages, diagrams, charts, links, notes, tableStylesXml, presentationXml, slidePaths, layoutPaths, masterPaths,
   } = await unzipPptx(bytes)
 
   if (!slideXmls.length) throw new Error('No slides found in this file.')
@@ -93,12 +93,17 @@ export async function loadPptx(
         parseSlide(slideXmls[i], themeCtx, media, slideSize, imageRels.get(slidePaths[i]) || new Map(), {
           layoutXml,
           masterXml,
+          // The theme actually used above, so its picture fills resolve against its own relationships.
+          themeImageRels: imageRels.get((rels.masterPath && themePaths.get(rels.masterPath)) || themePath || ''),
           layoutImageRels: imageRels.get(layoutPaths[layoutIdx >= 0 ? layoutIdx : 0]) || new Map(),
           masterImageRels: imageRels.get(masterPaths[masterIdx >= 0 ? masterIdx : 0]) || new Map(),
           links: links.get(slidePaths[i]),
           layoutLinks: links.get(layoutPaths[layoutIdx >= 0 ? layoutIdx : 0]),
           masterLinks: links.get(masterPaths[masterIdx >= 0 ? masterIdx : 0]),
           slideNumber: i + 1,
+          vmlImages: vmlImages.get(slidePaths[i]),
+          layoutVmlImages: vmlImages.get(layoutPaths[layoutIdx >= 0 ? layoutIdx : 0]),
+          masterVmlImages: vmlImages.get(masterPaths[masterIdx >= 0 ? masterIdx : 0]),
           diagrams: diagrams.get(slidePaths[i]),
           charts: charts.get(slidePaths[i]),
           notes: notes.get(slidePaths[i]),

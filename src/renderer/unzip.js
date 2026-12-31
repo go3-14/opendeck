@@ -19,6 +19,25 @@ const MIME_BY_EXT = {
   svg: 'image/svg+xml',
 };
 
+/** [x, y] dots per inch of a PNG or JPEG, as its header states them; 96 when it does not. */
+function pictureDpi(b) {
+  const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let dpi = null;
+  if (b.length > 24 && view.getUint32(0) === 0x89504e47) {
+    // PNG: chunks of length, type, data and checksum. pHYs comes before the picture data.
+    for (let at = 8; at + 17 <= b.length; at += 12 + view.getUint32(at)) {
+      const type = view.getUint32(at + 4);
+      if (type === 0x49444154) break; // IDAT
+      if (type === 0x70485973 && b[at + 16] === 1) dpi = [view.getUint32(at + 8) * 0.0254, view.getUint32(at + 12) * 0.0254];
+    }
+  } else if (b.length > 18 && view.getUint32(0) === 0xffd8ffe0 && view.getUint32(6) === 0x4a464946) {
+    // JPEG with a JFIF header: units 1 = per inch, 2 = per centimetre.
+    const k = b[13] === 1 ? 1 : b[13] === 2 ? 2.54 : 0;
+    dpi = [view.getUint16(14) * k, view.getUint16(16) * k];
+  }
+  return dpi?.every((v) => v >= 1 && v <= 10000) ? dpi : [96, 96];
+}
+
 /** Sorts names by their trailing number: slide2.xml < slide10.xml. */
 function sortByIndex(names) {
   const num = (s) => parseInt(s.match(/(\d+)\.xml$/)?.[1] ?? '0', 10);
@@ -167,6 +186,28 @@ async function readRels(zip, partPath, external = null) {
   return out;
 }
 
+// A preview drawing is a few hundred bytes per object; a far larger one is not read.
+const VML_CHARS = 4 * MB;
+
+/**
+ * The pictures of a VML drawing as shape id → relationship id. VML is often not
+ * well-formed XML, so it is scanned, in one pass, rather than parsed.
+ */
+function vmlPictures(vml) {
+  const out = new Map();
+  const attr = (tag, name) => new RegExp(`\\s${name}\\s*=\\s*(["'])([^"'<>]*)\\1`).exec(tag)?.[2];
+  const tagAt = (text, at) => text.slice(at, text.indexOf('>', at) + 1);
+  for (const shape of vml.split(/<v:shape(?=\s)/).slice(1)) {
+    const tag = tagAt(shape, 0);
+    const at = shape.indexOf('<v:imagedata');
+    const rId = at >= 0 ? attr(tagAt(shape, at), 'o:relid') : null;
+    // PowerPoint names a shape in o:spid when its id is a name rather than _x0000_sNNN.
+    const id = attr(tag, 'o:spid') ?? attr(tag, 'id');
+    if (id && rId) out.set(id, rId);
+  }
+  return out;
+}
+
 /** Slide paths in presentation order (<p:sldIdLst>), or null if unavailable. */
 async function orderedSlidePaths(zip, existingSlidePaths) {
   const presEntry = zip.file('ppt/presentation.xml');
@@ -198,9 +239,12 @@ async function orderedSlidePaths(zip, existingSlidePaths) {
  *   masterXmls: string[],
  *   themeXml: string|null,
  *   themeXmls: Map<string, string>,
+ *   themePath: string|null,
+ *   themePaths: Map<string, string>,
  *   media: Map<string, () => Promise<Blob>>,
  *   slideRels: Map<string, {layoutPath: string, masterPath: string}>,
  *   imageRels: Map<string, Map<string, string>>,
+ *   vmlImages: Map<string, Map<string, string>>,
  *   diagrams: Map<string, Map<string, {xml: string, images: Map<string, string>, links: Map<string, string>}>>,
  *   charts: Map<string, Map<string, string>>,
  *   links: Map<string, Map<string, string>>,
@@ -212,8 +256,10 @@ async function orderedSlidePaths(zip, existingSlidePaths) {
  *   masterPaths: string[]
  * }>}
  *   - themeXml: first theme (fallback); themeXmls: theme of each master, by master path
+ *   - themePath, themePaths: where those themes are, to look them up in imageRels
  *   - media: lazy loaders keyed by zip path; each reads and caches its Blob on first call
- *   - imageRels: rId → media path for every slide, layout and master
+ *   - imageRels: rId → media path for every slide, layout, master and theme
+ *   - vmlImages: by part, VML shape id → media path of an embedded object's preview
  *   - diagrams: per slide, the SmartArt data-model rId → the pre-drawn fallback
  *     drawing PowerPoint stores next to it (what we render instead of the badge):
  *     its XML, and its own image (rId → media path) and hyperlink relationships
@@ -265,9 +311,16 @@ export async function unzipPptx(arrayBuffer) {
   }
 
   const themeXmls = new Map();
+  const themePaths = new Map(); // master path → theme path
   for (const masterPath of masterPaths) {
     const themeTarget = firstTarget(masterPath, '/theme');
-    if (themeTarget && zip.file(themeTarget)) themeXmls.set(masterPath, await text(themeTarget));
+    if (!themeTarget || !zip.file(themeTarget)) continue;
+    themeXmls.set(masterPath, await text(themeTarget));
+    themePaths.set(masterPath, themeTarget);
+  }
+  // A theme's fill styles can be pictures, named by the theme's own relationships.
+  for (const part of new Set([themePath, ...themePaths.values()])) {
+    if (part) relsByPart.set(part, await readRels(zip, part));
   }
 
   const imageRels = new Map();
@@ -277,6 +330,22 @@ export async function unzipPptx(arrayBuffer) {
       if (rel.type.endsWith('/image')) images.set(rel.id, rel.target);
     }
     imageRels.set(part, images);
+  }
+
+  // ── OLE previews kept as VML: the picture of each embedded object ──────────
+  const vmlImages = new Map(); // part → Map(shape id → media path)
+  for (const [part, rels] of relsByPart) {
+    const images = new Map();
+    for (const rel of rels) {
+      if (!rel.type.endsWith('/vmlDrawing') || !zip.file(rel.target)) continue;
+      const vml = await text(rel.target);
+      if (vml.length > VML_CHARS) continue;
+      const targets = new Map((await readRels(zip, rel.target)).filter((r) => r.type.endsWith('/image')).map((r) => [r.id, r.target]));
+      for (const [id, rId] of vmlPictures(vml)) {
+        if (targets.has(rId)) images.set(id, targets.get(rId));
+      }
+    }
+    if (images.size) vmlImages.set(part, images);
   }
 
   // ── SmartArt: PowerPoint saves a pre-rendered drawing for every diagram ─────
@@ -336,14 +405,18 @@ export async function unzipPptx(arrayBuffer) {
     const ext = p.split('.').pop()?.toLowerCase();
     if (!p.startsWith('ppt/media/') || !MIME_BY_EXT[ext]) continue;
     let pending = null;
-    media.set(p, () => {
-      pending ??= readLimited(zip, zip.file(p), ZIP_LIMITS.mediaPart).then((buf) => new Blob([buf], { type: MIME_BY_EXT[ext] }));
+    const load = () => {
+      pending ??= readLimited(zip, zip.file(p), ZIP_LIMITS.mediaPart).then((buf) => {
+        load.dpi = pictureDpi(buf); // tiled fills are sized by it
+        return new Blob([buf], { type: MIME_BY_EXT[ext] });
+      });
       return pending;
-    });
+    };
+    media.set(p, load);
   }
 
   return {
-    slideXmls, layoutXmls, masterXmls, themeXml, themeXmls, media,
-    slideRels, imageRels, diagrams, charts, links, notes, tableStylesXml, presentationXml, slidePaths, layoutPaths, masterPaths,
+    slideXmls, layoutXmls, masterXmls, themeXml, themeXmls, themePath, themePaths, media,
+    slideRels, imageRels, vmlImages, diagrams, charts, links, notes, tableStylesXml, presentationXml, slidePaths, layoutPaths, masterPaths,
   };
 }
