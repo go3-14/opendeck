@@ -684,7 +684,28 @@ function parsePic(el, pc) {
   };
 }
 
-/** <p:graphicFrame>: tables are parsed; charts, SmartArt and OLE become badges. */
+/**
+ * The stored preview of an embedded object, as an image shape, or null. The preview is a
+ * <p:pic> inside <p:oleObj>; older files keep it in the part's VML drawing instead.
+ */
+function parseOlePreview(graphicData, pc, box) {
+  const oleObjs = [...graphicData.getElementsByTagName('*')].filter((e) => e.localName === 'oleObj');
+  const image = (loadBlob, crop) => ({ type: 'image', ...box, flipH: false, flipV: false, loadBlob, crop, geometry: 'rect', line: null, shadow: null });
+  for (const ole of oleObjs) {
+    const blipFill = child(child(ole, 'pic'), 'blipFill');
+    const loadBlob = blipLoader(child(blipFill, 'blip'), pc);
+    if (loadBlob) return image(loadBlob, parseSrcRect(blipFill));
+  }
+  for (const ole of oleObjs) {
+    const mediaPath = pc.vmlImages?.get(ole.getAttribute('spid'));
+    // A preview in a format the browser cannot draw (WMF, EMF) has no loader.
+    const loadBlob = mediaPath && pc.media.get(mediaPath);
+    if (loadBlob) return image(loadBlob, null);
+  }
+  return null;
+}
+
+/** <p:graphicFrame>: tables, charts, SmartArt and embedded objects' previews; else a badge. */
 function parseGraphicFrame(el, pc) {
   const ph = pc.placeholders ? getPh(el) : null;
   const chain = [...placeholderParents(ph, pc), el];
@@ -705,6 +726,11 @@ function parseGraphicFrame(el, pc) {
     const dataModelId = findFirst(graphicData, 'relIds')?.getAttribute('r:dm');
     const drawing = dataModelId ? pc.diagrams?.get(dataModelId) : null;
     if (drawing) return parseDiagramDrawing(drawing, pc, box);
+  }
+
+  if (uri.endsWith('/ole')) {
+    const preview = parseOlePreview(graphicData, pc, box);
+    if (preview) return preview;
   }
 
   const label = uri.includes('chart') ? 'Chart' : uri.includes('diagram') ? 'SmartArt' : 'Embedded object';
@@ -1154,6 +1180,9 @@ export function parseSlideSize(presentationXml) {
  * @param {Map<string,string>} [inherit.layoutImageRels]
  * @param {Map<string,string>} [inherit.masterImageRels]
  * @param {Map<string,string>} [inherit.themeImageRels]   theme rId → media path
+ * @param {Map<string,string>} [inherit.vmlImages]        slide VML shape id → media path
+ * @param {Map<string,string>} [inherit.layoutVmlImages]
+ * @param {Map<string,string>} [inherit.masterVmlImages]
  * @param {number} [inherit.slideNumber]    1-based, for slide-number fields
  * @param {Map<string,{xml:string, images:Map<string,string>, links:Map<string,string>}>} [inherit.diagrams]
  *        SmartArt data-model rId → fallback drawing (from unzip.js)
@@ -1184,12 +1213,12 @@ export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels 
   };
   const layoutPc = {
     theme: themeCtx, media, rels: inherit.layoutImageRels || new Map(), links: inherit.layoutLinks, slideNumber, placeholders: null, textDefaults,
-    themeRels: inherit.themeImageRels,
+    themeRels: inherit.themeImageRels, vmlImages: inherit.layoutVmlImages,
   };
-  const masterPc = { ...layoutPc, rels: inherit.masterImageRels || new Map(), links: inherit.masterLinks };
+  const masterPc = { ...layoutPc, rels: inherit.masterImageRels || new Map(), links: inherit.masterLinks, vmlImages: inherit.masterVmlImages };
   const slidePc = {
     theme: themeCtx, media, rels: slideImageRels, links: inherit.links, slideNumber, textDefaults,
-    themeRels: inherit.themeImageRels,
+    themeRels: inherit.themeImageRels, vmlImages: inherit.vmlImages,
     diagrams: inherit.diagrams, charts: inherit.charts, tableStylesXml: inherit.tableStylesXml,
     placeholders: {
       layoutList: indexPlaceholders(layoutDoc),

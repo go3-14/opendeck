@@ -461,7 +461,7 @@ PRIVACY.md
 | Text | Style inheritance, bullets and numbering, spacing, alignment, anchoring, shrink-on-overflow, fields (slide number), super and subscript, hyperlinks (web and email), Chinese and Japanese line breaking | Right-to-left and vertical text, text effects, WordArt, links to other slides |
 | Shapes | Many presets, freeform paths, groups, rotation and flips, connectors with arrowheads and dashes, shadows | Glow, reflection, 3D |
 | Fills | Solid, linear and radial gradient, picture (stretched or tiled); pattern fills approximated by their foreground colour | |
-| Pictures | PNG, JPEG, GIF, BMP, WebP, SVG; cropping and shape clipping | EMF, WMF |
+| Pictures | PNG, JPEG, GIF, BMP, WebP, SVG; cropping and shape clipping; the stored preview picture of embedded (OLE) objects | EMF, WMF, previews in those formats included |
 | Tables | Table styles, banding, first/last row and column, merged cells, explicit borders and fills, rows that grow to fit their text | |
 | Charts | Column, bar, line, area, pie, doughnut; clustered, stacked and 100% stacked; several types on shared axes; titles, legends, data labels, number formats | Scatter, bubble, radar, stock, 3D appearance, secondary axes |
 | SmartArt | Drawn from the fallback drawing PowerPoint saves | Diagrams saved without one |

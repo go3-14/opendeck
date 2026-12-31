@@ -65,7 +65,7 @@ export async function loadPptx(
   onProgress?.('Reading file…')
   const {
     slideXmls, layoutXmls, masterXmls, themeXml, themeXmls, themePath, themePaths, media,
-    slideRels, imageRels, diagrams, charts, links, notes, tableStylesXml, presentationXml, slidePaths, layoutPaths, masterPaths,
+    slideRels, imageRels, vmlImages, diagrams, charts, links, notes, tableStylesXml, presentationXml, slidePaths, layoutPaths, masterPaths,
   } = await unzipPptx(bytes)
 
   if (!slideXmls.length) throw new Error('No slides found in this file.')
@@ -101,6 +101,9 @@ export async function loadPptx(
           layoutLinks: links.get(layoutPaths[layoutIdx >= 0 ? layoutIdx : 0]),
           masterLinks: links.get(masterPaths[masterIdx >= 0 ? masterIdx : 0]),
           slideNumber: i + 1,
+          vmlImages: vmlImages.get(slidePaths[i]),
+          layoutVmlImages: vmlImages.get(layoutPaths[layoutIdx >= 0 ? layoutIdx : 0]),
+          masterVmlImages: vmlImages.get(masterPaths[masterIdx >= 0 ? masterIdx : 0]),
           diagrams: diagrams.get(slidePaths[i]),
           charts: charts.get(slidePaths[i]),
           notes: notes.get(slidePaths[i]),

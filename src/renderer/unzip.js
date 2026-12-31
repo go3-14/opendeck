@@ -186,6 +186,28 @@ async function readRels(zip, partPath, external = null) {
   return out;
 }
 
+// A preview drawing is a few hundred bytes per object; a far larger one is not read.
+const VML_CHARS = 4 * MB;
+
+/**
+ * The pictures of a VML drawing as shape id → relationship id. VML is often not
+ * well-formed XML, so it is scanned, in one pass, rather than parsed.
+ */
+function vmlPictures(vml) {
+  const out = new Map();
+  const attr = (tag, name) => new RegExp(`\\s${name}\\s*=\\s*(["'])([^"'<>]*)\\1`).exec(tag)?.[2];
+  const tagAt = (text, at) => text.slice(at, text.indexOf('>', at) + 1);
+  for (const shape of vml.split(/<v:shape(?=\s)/).slice(1)) {
+    const tag = tagAt(shape, 0);
+    const at = shape.indexOf('<v:imagedata');
+    const rId = at >= 0 ? attr(tagAt(shape, at), 'o:relid') : null;
+    // PowerPoint names a shape in o:spid when its id is a name rather than _x0000_sNNN.
+    const id = attr(tag, 'o:spid') ?? attr(tag, 'id');
+    if (id && rId) out.set(id, rId);
+  }
+  return out;
+}
+
 /** Slide paths in presentation order (<p:sldIdLst>), or null if unavailable. */
 async function orderedSlidePaths(zip, existingSlidePaths) {
   const presEntry = zip.file('ppt/presentation.xml');
@@ -222,6 +244,7 @@ async function orderedSlidePaths(zip, existingSlidePaths) {
  *   media: Map<string, () => Promise<Blob>>,
  *   slideRels: Map<string, {layoutPath: string, masterPath: string}>,
  *   imageRels: Map<string, Map<string, string>>,
+ *   vmlImages: Map<string, Map<string, string>>,
  *   diagrams: Map<string, Map<string, {xml: string, images: Map<string, string>, links: Map<string, string>}>>,
  *   charts: Map<string, Map<string, string>>,
  *   links: Map<string, Map<string, string>>,
@@ -236,6 +259,7 @@ async function orderedSlidePaths(zip, existingSlidePaths) {
  *   - themePath, themePaths: where those themes are, to look them up in imageRels
  *   - media: lazy loaders keyed by zip path; each reads and caches its Blob on first call
  *   - imageRels: rId → media path for every slide, layout, master and theme
+ *   - vmlImages: by part, VML shape id → media path of an embedded object's preview
  *   - diagrams: per slide, the SmartArt data-model rId → the pre-drawn fallback
  *     drawing PowerPoint stores next to it (what we render instead of the badge):
  *     its XML, and its own image (rId → media path) and hyperlink relationships
@@ -308,6 +332,22 @@ export async function unzipPptx(arrayBuffer) {
     imageRels.set(part, images);
   }
 
+  // ── OLE previews kept as VML: the picture of each embedded object ──────────
+  const vmlImages = new Map(); // part → Map(shape id → media path)
+  for (const [part, rels] of relsByPart) {
+    const images = new Map();
+    for (const rel of rels) {
+      if (!rel.type.endsWith('/vmlDrawing') || !zip.file(rel.target)) continue;
+      const vml = await text(rel.target);
+      if (vml.length > VML_CHARS) continue;
+      const targets = new Map((await readRels(zip, rel.target)).filter((r) => r.type.endsWith('/image')).map((r) => [r.id, r.target]));
+      for (const [id, rId] of vmlPictures(vml)) {
+        if (targets.has(rId)) images.set(id, targets.get(rId));
+      }
+    }
+    if (images.size) vmlImages.set(part, images);
+  }
+
   // ── SmartArt: PowerPoint saves a pre-rendered drawing for every diagram ─────
   const diagrams = new Map();
   for (const slidePath of slidePaths) {
@@ -377,6 +417,6 @@ export async function unzipPptx(arrayBuffer) {
 
   return {
     slideXmls, layoutXmls, masterXmls, themeXml, themeXmls, themePath, themePaths, media,
-    slideRels, imageRels, diagrams, charts, links, notes, tableStylesXml, presentationXml, slidePaths, layoutPaths, masterPaths,
+    slideRels, imageRels, vmlImages, diagrams, charts, links, notes, tableStylesXml, presentationXml, slidePaths, layoutPaths, masterPaths,
   };
 }

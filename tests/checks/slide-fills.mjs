@@ -156,7 +156,45 @@ async function tiles() {
   })
 }
 
+// ─── Previews of embedded objects ────────────────────────────────────────────
+
+// Three embedded objects on slide 7: a preview in a VML drawing, a preview in <p:pic>
+// (with a different one in VML), and one whose VML preview is a WMF.
+const oleObject = (id, x, inner = '') =>
+  `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Object ${id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>` +
+  `<p:xfrm><a:off x="${x}" y="5080000"/><a:ext cx="1270000" cy="1270000"/></p:xfrm><a:graphic>` +
+  '<a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">' +
+  `<p:oleObj spid="_x0000_s${id}" name="Object" imgW="100" imgH="100" progId="Package"><p:embed/>${inner}</p:oleObj></a:graphicData></a:graphic></p:graphicFrame>`
+
+async function olePreviews() {
+  const pic = '<p:pic><p:nvPicPr><p:cNvPr id="0" name=""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>' +
+    `<p:blipFill><a:blip xmlns:r="${REL}" r:embed="rIdPic"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr/></p:pic>`
+  const shape = (id, rId) => ` <v:shape id="_x0000_s${id}" type="#_x0000_t75" style='width:1pt'>\n  <v:imagedata o:relid="${rId}" o:title=""/>\n </v:shape>`
+  const file = await variant('ole', {
+    'ppt/media/ole-blue.png': png(8, 8, () => BLUE),
+    'ppt/media/ole-red.png': png(8, 8, () => RED),
+    'ppt/media/ole.wmf': Buffer.from('not a picture'),
+    // As PowerPoint writes it: not well-formed XML (an unquoted namespace prefix, <br>).
+    'ppt/drawings/vmlDrawing1.vml': `<xml xmlns:v="urn:schemas-microsoft-com:vml"><br>${shape(1025, 'rId1')}${shape(1026, 'rId1')}${shape(1027, 'rId2')}</xml>`,
+    'ppt/drawings/_rels/vmlDrawing1.vml.rels': relationships([['rId1', 'image', '../media/ole-red.png'], ['rId2', 'image', '../media/ole.wmf']]),
+    'ppt/slides/_rels/slide7.xml.rels': (xml) => xml.replace('</Relationships>',
+      `<Relationship Id="rIdVml" Type="${REL}/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/>` +
+      `<Relationship Id="rIdPic" Type="${REL}/image" Target="../media/ole-blue.png"/></Relationships>`),
+    'ppt/slides/slide7.xml': (xml) => xml.replace('</p:spTree>',
+      `${oleObject(1025, 635000)}${oleObject(1026, 3175000, pic)}${oleObject(1027, 5715000)}</p:spTree>`),
+  })
+  await scenario('embedded objects', file, async (page) => {
+    const vml = await pixel(page, 100, 450)
+    const inline = await pixel(page, 300, 450)
+    const wmf = await pixel(page, 500, 450)
+    check('an embedded object shows its VML preview', near(vml, RED, 30), `got ${vml}`)
+    check('an embedded object\'s p:pic preview wins over VML', near(inline, BLUE, 30), `got ${inline}`)
+    check('an embedded object with a WMF preview stays a placeholder', !near(wmf, RED, 30) && !near(wmf, BLUE, 30), `got ${wmf}`)
+  })
+}
+
 export default async function slideFills() {
   await themeBackground()
   await tiles()
+  await olePreviews()
 }
