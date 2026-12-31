@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { use, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ErrorAlert } from '@/components/viewer/ErrorAlert'
 import type { DocumentState } from '@/hooks/useDocument'
 import type { RecentEntry } from '@/lib/recent'
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { WordCharts } from '@/word/charts'
-import { WordEditor, WordPages, useWordProtected, useWordStatus, type OpenFailure } from '@/word/editor'
+import { WordEditor, WordPages, useWordProtected, useWordRefusal, useWordStatus, type OpenFailure, type Refusal } from '@/word/editor'
+import { withoutDeadLinks } from '@/word/links'
 import { SaveDialogs } from '@/word/SaveDialogs'
 import { useRecovery } from '@/word/useRecovery'
 import { useWordFile } from '@/word/useWordFile'
@@ -37,18 +38,37 @@ const FAILURES: Record<OpenFailure, string> = {
   unknown: 'something in it could not be read.',
 }
 
+const REFUSALS: Record<Refusal, string> = {
+  'broken-file': 'This file is missing something it refers to, such as a picture, so it cannot be edited here. You can still read, search and print it.',
+  'fixed-part': 'That could not be changed: this part of the document is fixed or locked.',
+}
+
+// The bytes the editor gets, prepared once per opened file.
+const editable = new WeakMap<ArrayBuffer, Promise<ArrayBuffer>>()
+function editableBytes(bytes: ArrayBuffer): Promise<ArrayBuffer> {
+  let ready = editable.get(bytes)
+  if (!ready) editable.set(bytes, ready = withoutDeadLinks(bytes))
+  return ready
+}
+
 /**
  * The open Word document: header, notice, outline, search bar and pages. Loaded on demand
  * by App, and keyed by the document, so the state here starts fresh for every file.
  */
-export default function WordView({ doc, ...props }: WordViewProps) {
+export default function WordView(props: WordViewProps) {
+  if (!props.doc.original) return null
+  return <OpenWord {...props} original={props.doc.original} />
+}
+
+function OpenWord({ doc, original, ...props }: WordViewProps & { original: NonNullable<DocumentState['original']> }) {
+  // App shows "Opening…" until this is ready.
+  const ready = use(editableBytes(original.bytes))
   const { dark, invertSlides } = useTheme()
   // A new blank document starts in editing; a file opened from disk starts for reading.
-  const [editing, setEditing] = useState(() => doc.original?.fresh === true)
-  if (!doc.original) return null
+  const [editing, setEditing] = useState(() => original.fresh === true)
   return (
-    <WordEditor bytes={doc.original.bytes} mode={editing ? 'edit' : 'view'} dark={dark && invertSlides} name={doc.filename}>
-      <WordScreen doc={doc} bytes={doc.original.bytes} editing={editing} setEditing={setEditing} {...props} />
+    <WordEditor bytes={ready} mode={editing ? 'edit' : 'view'} dark={dark && invertSlides} name={doc.filename}>
+      <WordScreen doc={doc} bytes={original.bytes} editing={editing} setEditing={setEditing} {...props} />
     </WordEditor>
   )
 }
@@ -65,8 +85,9 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
   const [outlineOpen, setOutlineOpen] = useState(() => window.innerWidth >= 700)
   const [searchOpen, setSearchOpen] = useState(false)
   const locked = useWordProtected()
+  const { refusal, clearRefusal } = useWordRefusal()
   const file = useWordFile({ opened: bytes, name: doc.filename, recovered: doc.recoveryId !== null, handle: doc.original?.handle ?? null, onSaved: doc.markSaved })
-  const { discard } = useRecovery({ name: doc.filename, recoveryId: doc.recoveryId, file })
+  const { discard } = useRecovery({ name: doc.filename, recoveryId: doc.recoveryId, opened: bytes, file })
   const { print, preparing, pages } = useWordPrint({ bytes, edited: file.revision > 0, onError: doc.setError })
   const unsaved = file.state === 'changed' || file.state === 'saving'
 
@@ -147,6 +168,7 @@ function WordScreen({ doc, bytes, editing, setEditing, recent, dragging, onChoos
         <ErrorAlert error={doc.error} onDismiss={() => doc.setError(null)} className="rounded-none border-x-0 border-t-0" />
       )}
       {file.error && <ErrorAlert error={file.error} onDismiss={file.clearError} className="rounded-none border-x-0 border-t-0" />}
+      {refusal && editing && <ErrorAlert error={REFUSALS[refusal]} onDismiss={clearRefusal} className="rounded-none border-x-0 border-t-0" />}
       {doc.status === 'loading' && <p role="status" className="border-b bg-muted px-4 py-2 text-sm">{doc.message}</p>}
       <WordNotice bytes={bytes} />
       {failure ? (

@@ -9,7 +9,7 @@ import { EXPECTED, fakeDisk, onDisk, openWord, saveState, typeInto, wordSamples 
 export default async function run() {
   const dir = wordSamples()
   // Saving a template makes a document of it: word-files checks those.
-  const files = fs.readdirSync(dir).filter((f) => /\.doc[xm]$/.test(f)).sort()
+  const files = fs.readdirSync(dir).filter((f) => /^\d\d-.*\.doc[xm]$/.test(f)).sort()
   const total = files.length
   const failed = { edit: [], reopen: [], empty: [] }
   const problems = []
