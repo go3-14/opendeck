@@ -288,6 +288,44 @@ function blit(ctx, img, crop, x, y, w, h) {
   if (sw > 0 && sh > 0) ctx.drawImage(img, crop.l * iw, crop.t * ih, sw, sh, x, y, w, h);
 }
 
+// ─── Picture fills ────────────────────────────────────────────────────────────
+
+const DUOTONE_PIXELS = 4e6; // a recoloured picture is kept at most this large
+const recoloured = new WeakMap(); // decoded picture → { key, canvas }
+
+const rgbOf = (css) => (css.startsWith('#')
+  ? [1, 3, 5].map((i) => parseInt(css.slice(i, i + 2), 16))
+  : css.match(/[\d.]+/g).slice(0, 3).map(Number));
+
+/** `img` with its brightness mapped from the first colour (black) to the second (white). */
+function duotoned(img, colors) {
+  const key = colors.join();
+  const hit = recoloured.get(img);
+  if (hit?.key === key) return hit.canvas;
+  const [iw, ih] = naturalSize(img);
+  const k = Math.min(1, Math.sqrt(DUOTONE_PIXELS / (iw * ih)));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(iw * k));
+  canvas.height = Math.max(1, Math.round(ih * k));
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const data = g.getImageData(0, 0, canvas.width, canvas.height);
+  const d = data.data;
+  const [dark, light] = colors.map(rgbOf);
+  for (let i = 0; i < d.length; i += 4) {
+    const l = (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
+    for (let c = 0; c < 3; c++) d[i + c] = dark[c] + (light[c] - dark[c]) * l;
+  }
+  g.putImageData(data, 0, 0);
+  recoloured.set(img, { key, canvas });
+  return canvas;
+}
+
+/** Draws a picture fill over the box (x, y, w, h). The caller has set the clip. */
+function drawImageFill(ctx, fill, img, x, y, w, h) {
+  blit(ctx, fill.duotone ? duotoned(img, fill.duotone) : img, fill.crop, x, y, w, h);
+}
+
 // ─── Geometry ─────────────────────────────────────────────────────────────────
 
 function regularPolygon(ctx, sides, x, y, w, h, startAngle) {
@@ -970,7 +1008,7 @@ function drawShape(ctx, s, K) {
       if (img) {
         ctx.save();
         ctx.clip();
-        blit(ctx, img, s.fill.crop, -w / 2, -h / 2, w, h);
+        drawImageFill(ctx, s.fill, img, -w / 2, -h / 2, w, h);
         ctx.restore();
         buildPath(ctx, s.geometry, -w / 2, -h / 2, w, h, s.adj, s.custom);
       }
@@ -1267,7 +1305,7 @@ function drawSlideOffscreen(slide, scale, dpr, step, invert, images) {
       ctx.fillRect(0, 0, cssW, cssH);
     } else if (background?.type === 'image') {
       const img = loadedImage(background.loadBlob);
-      if (img) blit(ctx, img, background.crop, 0, 0, cssW, cssH);
+      if (img) drawImageFill(ctx, background, img, 0, 0, cssW, cssH);
     }
     for (const shape of shapes || []) drawShapeDispatch(ctx, shape, scale); // z-order = array order
     // The canvas was scaled by dpr: express the transforms in CSS pixels at this render scale.

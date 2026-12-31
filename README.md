@@ -379,7 +379,7 @@ Converts the XML of a slide, its layout and its master into a renderer-neutral m
 | Text style | master `txStyles` (title, body or other), master placeholder list style, layout list style, slide list style, paragraph properties, run properties |
 | Text box properties (insets, anchor, autofit) | master, layout, slide `bodyPr` |
 | Default fill, line and font colour | the shape's theme `style` references |
-| Background | slide, layout, master (solid, gradient, picture or theme reference) |
+| Background | slide, layout, master (solid, gradient, picture or theme reference; a theme picture is recoloured with the theme's duotone) |
 | Colours | theme scheme through the colour map, with layout and slide overrides |
 
 The slide model is `{ width, height, background, shapes[], animation, transition, notes }`. Shapes are one of: `shape` (any preset or freeform geometry, with optional text, fill, line, shadow), `image` (with crop), `table` (with table-style fills and borders), `chart`, `group` (children already mapped into slide coordinates) or `unsupported` (drawn as a badge). Master and layout graphics are prepended behind the slide's own shapes, honouring "hide background graphics".

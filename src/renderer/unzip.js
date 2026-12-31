@@ -198,6 +198,8 @@ async function orderedSlidePaths(zip, existingSlidePaths) {
  *   masterXmls: string[],
  *   themeXml: string|null,
  *   themeXmls: Map<string, string>,
+ *   themePath: string|null,
+ *   themePaths: Map<string, string>,
  *   media: Map<string, () => Promise<Blob>>,
  *   slideRels: Map<string, {layoutPath: string, masterPath: string}>,
  *   imageRels: Map<string, Map<string, string>>,
@@ -212,8 +214,9 @@ async function orderedSlidePaths(zip, existingSlidePaths) {
  *   masterPaths: string[]
  * }>}
  *   - themeXml: first theme (fallback); themeXmls: theme of each master, by master path
+ *   - themePath, themePaths: where those themes are, to look them up in imageRels
  *   - media: lazy loaders keyed by zip path; each reads and caches its Blob on first call
- *   - imageRels: rId → media path for every slide, layout and master
+ *   - imageRels: rId → media path for every slide, layout, master and theme
  *   - diagrams: per slide, the SmartArt data-model rId → the pre-drawn fallback
  *     drawing PowerPoint stores next to it (what we render instead of the badge):
  *     its XML, and its own image (rId → media path) and hyperlink relationships
@@ -265,9 +268,16 @@ export async function unzipPptx(arrayBuffer) {
   }
 
   const themeXmls = new Map();
+  const themePaths = new Map(); // master path → theme path
   for (const masterPath of masterPaths) {
     const themeTarget = firstTarget(masterPath, '/theme');
-    if (themeTarget && zip.file(themeTarget)) themeXmls.set(masterPath, await text(themeTarget));
+    if (!themeTarget || !zip.file(themeTarget)) continue;
+    themeXmls.set(masterPath, await text(themeTarget));
+    themePaths.set(masterPath, themeTarget);
+  }
+  // A theme's fill styles can be pictures, named by the theme's own relationships.
+  for (const part of new Set([themePath, ...themePaths.values()])) {
+    if (part) relsByPart.set(part, await readRels(zip, part));
   }
 
   const imageRels = new Map();
@@ -343,7 +353,7 @@ export async function unzipPptx(arrayBuffer) {
   }
 
   return {
-    slideXmls, layoutXmls, masterXmls, themeXml, themeXmls, media,
+    slideXmls, layoutXmls, masterXmls, themeXml, themeXmls, themePath, themePaths, media,
     slideRels, imageRels, diagrams, charts, links, notes, tableStylesXml, presentationXml, slidePaths, layoutPaths, masterPaths,
   };
 }

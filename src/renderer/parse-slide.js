@@ -16,7 +16,7 @@
 // hidden = true when the slide is hidden in PowerPoint (show="0" on <p:sld>)
 // Fill  = {type:'none'} | {type:'solid', color} |
 //         {type:'gradient', stops:[{pos,color}], angle, radial} |
-//         {type:'image', loadBlob, crop}
+//         {type:'image', loadBlob, crop, duotone?}
 // Line  = { color, width, dash, head, tail }
 // Shape = shape | image | table | group | unsupported  (see the parse* functions)
 
@@ -82,6 +82,17 @@ function parseSrcRect(el) {
   return crop.l || crop.t || crop.r || crop.b ? crop : null;
 }
 
+/** <a:duotone> → [dark, light] colours, or null. */
+function parseDuotone(el, pc, phClr) {
+  const colors = [...(el?.children || [])].map((c) => resolveColorEl(c, pc.theme, phClr));
+  return colors.length === 2 && colors.every(Boolean) ? colors : null;
+}
+
+/** A fill from the theme's style lists: its pictures are relationships of the theme part. */
+function parseThemeFill(fillEl, pc, phClr) {
+  return parseFillEl(fillEl, { ...pc, rels: pc.themeRels || new Map(), fromTheme: true }, phClr);
+}
+
 /** Parses one fill element. `phClr` is substituted for schemeClr "phClr". */
 function parseFillEl(fillEl, pc, phClr) {
   if (!fillEl) return NONE;
@@ -107,7 +118,12 @@ function parseFillEl(fillEl, pc, phClr) {
     }
     case 'blipFill': {
       const loadBlob = blipLoader(child(fillEl, 'blip'), pc);
-      return loadBlob ? { type: 'image', loadBlob, crop: parseSrcRect(fillEl) } : NONE;
+      if (!loadBlob) return NONE;
+      const fill = { type: 'image', loadBlob, crop: parseSrcRect(fillEl) };
+      // Themes recolour a grey texture with their own colours; without this it stays grey.
+      const duotone = pc.fromTheme && parseDuotone(child(child(fillEl, 'blip'), 'duotone'), pc, phClr);
+      if (duotone) fill.duotone = duotone;
+      return fill;
     }
     case 'pattFill': {
       // Patterns are approximated by their foreground colour.
@@ -174,7 +190,7 @@ function readStyle(spEl, pc) {
   const fillEl = fillRef.idx > 0 ? pc.theme.fmt.fills[fillRef.idx - 1] : null;
   const lnEl = lnRef.idx > 0 ? pc.theme.fmt.lines[lnRef.idx - 1] : null;
   return {
-    fill: fillEl ? parseFillEl(fillEl, pc, fillRef.color) : null,
+    fill: fillEl ? parseThemeFill(fillEl, pc, fillRef.color) : null,
     line: lnEl ? parseLn(lnEl, pc, lnRef.color) : null,
     fontColor: fontRef.color,
   };
@@ -920,7 +936,7 @@ function parseBackground(doc, pc) {
     const idx = intAttr(bgRef, 'idx', 0);
     const color = resolveColorEl(bgRef.firstElementChild, pc.theme);
     const styleEl = idx >= 1001 ? pc.theme.fmt.bgFills[idx - 1001] : pc.theme.fmt.fills[idx - 1];
-    return styleEl ? parseFillEl(styleEl, pc, color) : color ? { type: 'solid', color } : null;
+    return styleEl ? parseThemeFill(styleEl, pc, color) : color ? { type: 'solid', color } : null;
   }
   return null;
 }
@@ -1113,6 +1129,7 @@ export function parseSlideSize(presentationXml) {
  * @param {string|null} [inherit.masterXml]
  * @param {Map<string,string>} [inherit.layoutImageRels]
  * @param {Map<string,string>} [inherit.masterImageRels]
+ * @param {Map<string,string>} [inherit.themeImageRels]   theme rId → media path
  * @param {number} [inherit.slideNumber]    1-based, for slide-number fields
  * @param {Map<string,{xml:string, images:Map<string,string>, links:Map<string,string>}>} [inherit.diagrams]
  *        SmartArt data-model rId → fallback drawing (from unzip.js)
@@ -1143,10 +1160,12 @@ export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels 
   };
   const layoutPc = {
     theme: themeCtx, media, rels: inherit.layoutImageRels || new Map(), links: inherit.layoutLinks, slideNumber, placeholders: null, textDefaults,
+    themeRels: inherit.themeImageRels,
   };
   const masterPc = { ...layoutPc, rels: inherit.masterImageRels || new Map(), links: inherit.masterLinks };
   const slidePc = {
     theme: themeCtx, media, rels: slideImageRels, links: inherit.links, slideNumber, textDefaults,
+    themeRels: inherit.themeImageRels,
     diagrams: inherit.diagrams, charts: inherit.charts, tableStylesXml: inherit.tableStylesXml,
     placeholders: {
       layoutList: indexPlaceholders(layoutDoc),

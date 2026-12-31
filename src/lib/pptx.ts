@@ -64,7 +64,7 @@ export async function loadPptx(
   clearXmlCache()
   onProgress?.('Reading file…')
   const {
-    slideXmls, layoutXmls, masterXmls, themeXml, themeXmls, media,
+    slideXmls, layoutXmls, masterXmls, themeXml, themeXmls, themePath, themePaths, media,
     slideRels, imageRels, diagrams, charts, links, notes, tableStylesXml, presentationXml, slidePaths, layoutPaths, masterPaths,
   } = await unzipPptx(bytes)
 
@@ -93,6 +93,8 @@ export async function loadPptx(
         parseSlide(slideXmls[i], themeCtx, media, slideSize, imageRels.get(slidePaths[i]) || new Map(), {
           layoutXml,
           masterXml,
+          // The theme actually used above, so its picture fills resolve against its own relationships.
+          themeImageRels: imageRels.get((rels.masterPath && themePaths.get(rels.masterPath)) || themePath || ''),
           layoutImageRels: imageRels.get(layoutPaths[layoutIdx >= 0 ? layoutIdx : 0]) || new Map(),
           masterImageRels: imageRels.get(masterPaths[masterIdx >= 0 ? masterIdx : 0]) || new Map(),
           links: links.get(slidePaths[i]),
