@@ -8,8 +8,8 @@ Opendeck opens PowerPoint, PDF and Word files, and edits Word files, entirely on
 - **Recovery copies of unsaved Word changes stay on this device.** While a Word document has unsaved changes, a copy of it is kept in this browser's local database (`opendeck-recovery`), a few seconds after the last change. The copy is removed when you save, when you choose "Don't save", when you delete it from the recovery prompt, or the first time you open Opendeck after 30 days. If the browser or the tab is closed with unsaved changes, the copy is offered again on the next start. Copies are not kept for documents over 100 MB. A copy is never sent anywhere.
 - **Private windows are left alone.** The extension does not run in private (incognito) windows, so nothing you download or open there reaches it.
 - **Recent files stay in your browser.** The last files you opened in the viewer, presentations, PDFs and Word documents (up to 5, at most 60 MB each and 200 MB together) are stored in this browser's local database, with their names, sizes, when you opened them and the slide you last viewed, so you can reopen them. They stay until newer files take their place or you delete them, one at a time from the list or all with Settings → Clear recent files. Removing the extension deletes them too.
-- **Your choices** of light or dark theme are kept in this browser too.
-- **Nothing is sent unless you follow a link.** Links in a document, and More → Report a problem (which opens a GitHub form with the extension's version number filled in), open only when you click them.
+- **Your choices** of light or dark theme, and that you have closed the welcome card, are kept in this browser too.
+- **Nothing is sent unless you follow a link.** Links in a document, and the form opened from More → Report a problem, open only when you click them. Report a problem first shows you the text the GitHub form will be filled in with, which you can change: the Opendeck version, extension or web app, your browser's name and major version, the file's extension and, for a Word file, the kinds of content it holds that are not shown. It never includes a file's name, text, size or address, or your settings. The text goes to GitHub when you press "Open the form on GitHub", and nothing is posted until you submit the form.
 - **Temporary copies.** To hand a download or a right-clicked link to the viewer, the extension keeps a copy in the same local database. The viewer deletes it as soon as it reads it. A copy that was never read (for example because the tab was closed at once) is deleted the next time the extension runs after it is an hour old.
 
 ## Permissions and why
@@ -29,4 +29,4 @@ Opening local files by double-clicking needs Chrome's separate "Allow access to 
 
 Questions or concerns: open an issue at <https://github.com/go3-14/opendeck/issues>. If this policy changes, the change is recorded in this file's history on GitHub.
 
-Last updated: 2026-12-30
+Last updated: 2026-12-31

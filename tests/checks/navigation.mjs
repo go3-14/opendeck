@@ -196,14 +196,18 @@ async function reportProblem() {
     check('report: the More menu has "Report a problem"', (await item.count()) === 1)
     check('report: nothing is sent before it is clicked', github.length === 0, github.join(' '))
 
-    const [popup] = await Promise.all([page.waitForEvent('popup', { timeout: 5000 }), item.click()])
+    await item.click()
+    const open = page.getByRole('dialog').getByRole('button', { name: 'Open the form on GitHub' })
+    await open.waitFor({ timeout: 5000 })
+    check('report: nothing is sent while the dialog is open', github.length === 0, github.join(' '))
+    const details = await page.getByRole('textbox', { name: 'Details for the report' }).inputValue()
+    const [popup] = await Promise.all([page.waitForEvent('popup', { timeout: 5000 }), open.click()])
     await popup.waitForLoadState('domcontentloaded').catch(() => undefined)
     const url = new URL(popup.url())
-    const want = `https://github.com/go3-14/opendeck/issues/new?template=bug.yml&version=${version}`
-    check('report: opens the bug form with the version filled in', popup.url() === want, popup.url())
-    check('report: the URL holds only the template and version', [...url.searchParams.keys()].join(',') === 'template,version' && !url.hash && !/rich|pptx/i.test(url.href.replace('template=bug.yml', '')), url.href)
+    check('report: opens the bug form with the version filled in', `${url.origin}${url.pathname}` === 'https://github.com/go3-14/opendeck/issues/new' && url.searchParams.get('template') === 'bug.yml' && url.searchParams.get('version') === version, popup.url())
+    check('report: the URL holds only the template, version and the text shown', [...url.searchParams.keys()].join(',') === 'template,version,details' && !url.hash && url.searchParams.get('details') === details && !/rich/i.test(details), url.href)
     check('report: opens in a new tab, without access back to the viewer', await popup.evaluate(() => window.opener === null))
-    check('report: only the form is requested', github.length === 1 && github[0] === want, github.join(' '))
+    check('report: only the form is requested', github.length === 1 && github[0] === popup.url(), github.join(' '))
     await popup.close()
 
     check('report: no console errors', problems.length === 0, problems.slice(0, 3).join(' | '))
