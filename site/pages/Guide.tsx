@@ -44,7 +44,7 @@ const guides: Record<GuideId, GuideContent> = {
     limits: [
       { title: 'Only the Word formats', text: <>It opens <Code>.docx</Code>, <Code>.docm</Code>, <Code>.dotx</Code> and <Code>.dotm</Code>. Older <Code>.doc</Code> files, <Code>.odt</Code> and <Code>.rtf</Code> are not opened.</> },
       { title: 'Comments and tracked changes', text: 'They are kept in the file and named in a notice, but you cannot edit them, accept them or reject them here.' },
-      { title: 'No spelling check', text: 'There is no spelling check.' },
+      { title: 'No spelling check', text: 'Misspelled words are not marked, so read your text once more before you send it.' },
       { title: 'Some charts are not drawn', text: 'Column, bar, line, area, pie and doughnut charts are drawn. Other kinds show a box and are kept as they are.' },
       { title: 'Line breaks can differ', text: 'Text is laid out with the fonts packaged with Opendeck or installed on your computer, so a page can break differently from Word.' },
       { title: 'Protected forms', text: 'A document its author protected for filling in opens read-only.' },
@@ -101,7 +101,7 @@ const guides: Record<GuideId, GuideContent> = {
     limitsSub: 'These are the limits of the file routes, not of the viewer itself.',
     limits: [
       { title: '"Open with" needs the installed web app', text: 'Only the installed web app is offered under Open with, and this works in desktop Chromium browsers only. Whether your file manager lists it depends on your system.' },
-      { title: 'Chromebooks are not tested here', text: 'The project’s browser checks run on Ubuntu in CI. Nothing in the project tests a Chromebook, so check Open with on your own one.' },
+      { title: 'Not tried on a Chromebook yet', text: 'Opendeck is tested on Linux. It should work in Chrome on a Chromebook, but nobody has checked Open with there yet. Tell us how it goes.' },
       { title: 'The extension cannot take double-clicks', text: 'An extension cannot make itself the app for a file type. Use the web app for Open with.' },
       { title: 'Local file links need a switch', text: <>To catch a <Code>file://</Code> link, Chrome's <em>Allow access to file URLs</em> switch must be on for the extension. Opendeck never turns it on for you.</> },
       { title: 'Private windows', text: 'The extension does not run in private windows.' },
