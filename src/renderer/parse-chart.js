@@ -27,7 +27,7 @@ const KINDS = {
   barChart: 'bar', bar3DChart: 'bar',
   lineChart: 'line', line3DChart: 'line',
   areaChart: 'area', area3DChart: 'area',
-  pieChart: 'pie', pie3DChart: 'pie', ofPieChart: 'pie',
+  pieChart: 'pie', pie3DChart: 'pie',
   doughnutChart: 'doughnut',
 };
 
