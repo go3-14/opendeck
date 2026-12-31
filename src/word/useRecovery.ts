@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { dropCopy, holdCopy, keepCopy, MAX_COPY_BYTES } from '@/lib/recovery'
 import { useWordEditor } from '@/word/editor'
+import { withKeptLinks } from '@/word/links'
 import type { WordFile } from './useWordFile'
 
 interface RecoveryOptions {
   name: string
   /** The recovery copy this document was opened from, or null. */
   recoveryId: string | null
+  /** The bytes as opened. */
+  opened: ArrayBuffer
   file: WordFile
 }
 
@@ -20,7 +23,7 @@ const MAX_WAIT_MS = 30000
  * the document is saved, or when it is replaced after `discard` was called. If the screen goes
  * away for any other reason, such as an error, the copy stays and is offered on the next start.
  */
-export function useRecovery({ name, recoveryId, file }: RecoveryOptions) {
+export function useRecovery({ name, recoveryId, opened, file }: RecoveryOptions) {
   const editor = useWordEditor()
   // One ID per open document; a document opened from a copy keeps the copy's ID.
   const [id] = useState(() => recoveryId ?? crypto.randomUUID())
@@ -76,7 +79,7 @@ export function useRecovery({ name, recoveryId, file }: RecoveryOptions) {
     if (stopped.current || (state !== 'changed' && state !== 'saving') || revision === kept.current || !current) return
     let failed = false
     // The editor can refuse to save, for example while a form field holds an invalid value.
-    const bytes = await current.save().catch(() => null)
+    const bytes = await current.save().then((b) => b && withKeptLinks(opened, b)).catch(() => null)
     if (!bytes) {
       failed = true
     } else if (bytes.byteLength > MAX_COPY_BYTES) {

@@ -115,6 +115,50 @@ function useShiftEndInParagraph() {
 }
 
 /**
+ * Keeps the table buttons off the text around a table. The library shows a column's buttons
+ * just above it, on top of the line that stands there: a click meant for that line selected
+ * the column, and typing then removed it. So the buttons show only to a pointer that comes
+ * from inside the table.
+ */
+function useTableButtonsFromTable() {
+  const editor = useDocxEditor()
+  const editing = useWordEditing()
+  useEffect(() => {
+    const root = document.documentElement
+    if (!editor || !editing) return
+    const show = (on: boolean) => { root.dataset.wordTableButtons = on ? 'on' : 'off' }
+    show(false)
+    // The way from a cell to the buttons can cross the line above, so they go only after a moment there.
+    let leaving: ReturnType<typeof setTimeout> | undefined
+    const stay = () => { clearTimeout(leaving); leaving = undefined }
+    // There is a small gap between a table and its buttons.
+    const near = (el: Element, x: number, y: number) => {
+      const r = el.getBoundingClientRect()
+      return x > r.left - GAP && x < r.right + GAP && y > r.top - GAP && y < r.bottom + GAP
+    }
+    const onMove = (e: PointerEvent) => {
+      if (e.buttons) return // a drag of a column or row goes over other text
+      const under = document.elementsFromPoint(e.clientX, e.clientY)
+      if (under.some((el) => el.matches('.docx-table-cell'))) {
+        stay()
+        show(true)
+      } else if ([...document.querySelectorAll(TABLE_BUTTONS)].some((el) => near(el, e.clientX, e.clientY))) stay()
+      else if (root.dataset.wordTableButtons === 'on' && under.some((el) => el.matches('.opendeck-word-pages .docx-line'))) {
+        leaving ??= setTimeout(() => { stay(); show(false) }, 400)
+      }
+    }
+    document.addEventListener('pointermove', onMove, true)
+    return () => {
+      stay()
+      document.removeEventListener('pointermove', onMove, true)
+      delete root.dataset.wordTableButtons
+    }
+  }, [editor, editing])
+}
+const GAP = 10
+const TABLE_BUTTONS = '.docx-table-column-controls, .docx-table-row-controls'
+
+/**
  * F6 moves between the document and the other parts of the screen: the toolbar while editing,
  * otherwise the header. The library has no key that leaves the page, and Tab types a tab in
  * it, so without this a keyboard user could not get out.
@@ -151,6 +195,7 @@ export function WordPages() {
   useWordLinkJump()
   useShiftEndInParagraph()
   useRegionKey()
+  useTableButtonsFromTable()
   return (
     <DocxEditor.Viewport className="opendeck-word-pages" style={{ flex: 1, minHeight: 0 }}>
       <DocxEditor.Content />
@@ -195,6 +240,22 @@ export function useWordStatus() {
 /** Calls `onChange` for every edit, undo and redo, but not when a document is loaded. */
 export function useWordChange(onChange: () => void) {
   useEditorEvent('change', (change) => { if (!change.source) onChange() })
+}
+
+export type Refusal = 'broken-file' | 'fixed-part'
+
+/**
+ * Why the last thing typed, pasted or dragged in the pages was not done, or null. The library
+ * only reports it and shows nothing, so without this the keyboard would seem dead.
+ */
+export function useWordRefusal() {
+  const [refusal, setRefusal] = useState<Refusal | null>(null)
+  useEditorEvent('refusal', ({ reason, source }) => {
+    // 'package-invariant': the file itself is broken, and the library refuses every edit in it.
+    if (source === 'input') setRefusal(reason === 'package-invariant' ? 'broken-file' : 'fixed-part')
+  })
+  useEditorEvent('change', () => setRefusal(null))
+  return { refusal, clearRefusal: () => setRefusal(null) }
 }
 
 /** Whether the file asks not to be edited (Word's "Restrict Editing"). */

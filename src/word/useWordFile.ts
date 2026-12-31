@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { mimeFor, saveBlob } from '@/lib/download'
 import { useWordChange, useWordEditor } from '@/word/editor'
+import { withKeptLinks } from '@/word/links'
 import { SaveError, allowWrite, canPick, changedOnDisk, checkBytes, pickFile, writeFile, type SaveTarget } from '@/word/save'
 import { asDocument, savedName } from '@/word/template'
 
@@ -129,6 +130,7 @@ export function useWordFile(options: WordFileOptions): WordFile {
       throw new SaveError(UNKNOWN)
     }
     if (!bytes) throw new SaveError(UNKNOWN)
+    bytes = await withKeptLinks(base.current, bytes)
     const asDoc = await asDocument(bytes)
     await checkBytes(base.current, bytes)
     if (asDoc !== bytes) await checkBytes(base.current, asDoc)
