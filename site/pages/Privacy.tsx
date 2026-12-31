@@ -45,7 +45,7 @@ const questions: [string, ReactNode][] = [
   ],
   [
     'Can anything leave my computer?',
-    'Only if you click it: a link inside a document, or "Report a problem", which opens a GitHub form with the extension’s version number filled in.',
+    'Only if you click it: a link inside a document, or "Report a problem". That first shows you the text it fills in on GitHub (version, browser, file type and unsupported content, never the file name or text), and you can change it.',
   ],
 ]
 

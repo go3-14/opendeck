@@ -10,7 +10,7 @@ import icon from '../../public/icons/icon48.png'
 
 export const wrap = 'mx-auto max-w-6xl px-5'
 
-export type PageName = 'home' | 'how' | 'privacy'
+export type PageName = 'home' | 'how' | 'privacy' | 'guide'
 
 function ThemeButton() {
   const { theme } = useTheme()
@@ -108,7 +108,7 @@ function Footer({ page, root }: { page: PageName; root: string }) {
   const home = (id: string) => (page === 'home' ? `#${id}` : `${root}#${id}`)
   const columns: [string, [string, string][]][] = [
     ['Product', [['Features', home('features')], ['Live demo', home('demo')], ['Install', home('install')], ['Web app', `${root}app/`]]],
-    ['Learn', [['How it works', `${root}how-it-works/`], ['Privacy and permissions', `${root}privacy/`], ['Common questions', home('faq')]]],
+    ['Learn', [['How it works', `${root}how-it-works/`], ['Edit Word without Word', `${root}edit-word-without-word/`], ['Open PowerPoint without PowerPoint', `${root}open-powerpoint-without-powerpoint/`], ['Linux and Chromebook', `${root}open-files-on-linux-and-chromebook/`], ['Privacy and permissions', `${root}privacy/`], ['Common questions', home('faq')]]],
     ['Project', [['Source code', REPO], ['Report a problem', `${REPO}/issues/new?template=bug.yml`], ['Suggest a feature', `${REPO}/issues/new?template=feature.yml`], ['MIT licence', `${REPO}/blob/master/LICENSE`], ['Third-party licences', `${root}THIRD_PARTY_LICENSES.txt`]]],
   ]
   return (

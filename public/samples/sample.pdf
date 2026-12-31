@@ -1,0 +1,56 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R /Resources << /Font << /F1 7 0 R /F2 8 0 R >> >> >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 6 0 R /Resources << /Font << /F1 7 0 R /F2 8 0 R >> >> >>
+endobj
+5 0 obj
+<< /Length 482 >>
+stream
+0.15 0.39 0.92 rg 72 752 451 6 re f 0.07 0.09 0.15 rg
+BT /F2 30 Tf 72 700 Td (Library opening hours) Tj ET
+BT /F1 13 Tf 72 660 Td (A sample PDF. The library is made up.) Tj ET
+BT /F1 13 Tf 72 620 Td (Drag over these words to select them, then press Ctrl+C.) Tj ET
+BT /F1 13 Tf 72 596 Td (Press Ctrl+F to search both pages.) Tj ET
+BT /F1 13 Tf 72 550 Td (Monday to Friday: 9 to 18) Tj ET
+BT /F1 13 Tf 72 528 Td (Saturday: 10 to 14) Tj ET
+BT /F1 13 Tf 72 506 Td (Sunday: closed) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Length 201 >>
+stream
+BT /F2 24 Tf 72 720 Td (Borrowing) Tj ET
+BT /F1 13 Tf 72 680 Td (You can borrow ten books for three weeks.) Tj ET
+BT /F1 13 Tf 72 656 Td (Return them at the front desk or in the box by the door.) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+8 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000257 00000 n 
+0000000393 00000 n 
+0000000926 00000 n 
+0000001178 00000 n 
+0000001248 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+1323
+%%EOF
