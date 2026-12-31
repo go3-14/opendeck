@@ -189,7 +189,7 @@ async function passwordDialog() {
       await page.keyboard.press('Escape')
       await page.waitForSelector('[role=dialog]', { state: 'detached', timeout: 5000 }).catch(() => undefined)
       await page.waitForTimeout(300)
-      const start = await page.locator('h1', { hasText: 'Open a presentation' }).count()
+      const start = await page.locator('h1', { hasText: 'Open a file' }).count()
       check('protected PDF: cancel returns to the start screen without an error', start === 1 && (await page.locator('[role=alert]').count()) === 0)
 
       // A deck opened while a PDF asks for its password dismisses the dialog and opens.

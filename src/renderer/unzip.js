@@ -106,6 +106,26 @@ function readLimited(zip, entry, max) {
 const utf8 = new TextDecoder('utf-8');
 const readText = async (zip, entry) => utf8.decode(await readLimited(zip, entry, ZIP_LIMITS.xmlPart));
 
+/**
+ * Lists an archive's parts within the size limits, without unpacking any of them.
+ * Read parts with readZipText, which counts them against the same limits.
+ */
+export async function openZip(arrayBuffer) {
+  const declared = declaredEntries(arrayBuffer);
+  if (declared != null && declared > ZIP_LIMITS.entries) throw tooLarge(`it has ${declared} parts`);
+  const zip = await JSZip.loadAsync(arrayBuffer);
+  const count = Object.keys(zip.files).length;
+  if (count > ZIP_LIMITS.entries) throw tooLarge(`it has ${count} parts`);
+  budgets.set(zip, { used: 0 });
+  return zip;
+}
+
+/** The text of one part of an archive from openZip, or null if it has no such part. */
+export async function readZipText(zip, path) {
+  const entry = zip.file(path);
+  return entry ? readText(zip, entry) : null;
+}
+
 /** Resolves a relationship Target against the part that owns it. */
 function resolveTarget(partPath, target) {
   if (target.startsWith('/')) return target.slice(1);
@@ -204,12 +224,8 @@ async function orderedSlidePaths(zip, existingSlidePaths) {
  *   - tableStylesXml: ppt/tableStyles.xml, if present
  */
 export async function unzipPptx(arrayBuffer) {
-  const declared = declaredEntries(arrayBuffer);
-  if (declared != null && declared > ZIP_LIMITS.entries) throw tooLarge(`it has ${declared} parts`);
-  const zip = await JSZip.loadAsync(arrayBuffer);
+  const zip = await openZip(arrayBuffer);
   const allFiles = Object.keys(zip.files);
-  if (allFiles.length > ZIP_LIMITS.entries) throw tooLarge(`it has ${allFiles.length} parts`);
-  budgets.set(zip, { used: 0 });
   const select = (re) => sortByIndex(allFiles.filter((p) => re.test(p)));
 
   const fileSortedSlides = select(/^ppt\/slides\/slide\d+\.xml$/);

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { isPdfFile, isPresentationFile, isSlideshowFile } from '@/lib/files'
-import { PdfCancelled, loadPdf, looksLikePdf } from '@/lib/pdf'
+import { documentKind, type DocumentKind } from '@/lib/documentKind'
+import { isSlideshowFile, isSupportedFile } from '@/lib/files'
+import { PdfCancelled, loadPdf } from '@/lib/pdf'
 import { prefetchAround } from '@/lib/prefetch'
 import { loadPptx, type Slide } from '@/lib/pptx'
 import { addRecent, loadRecent, setRecentIndex, type RecentEntry } from '@/lib/recent'
 import { clearCaches } from '@/renderer/render-canvas.js'
+import type { SaveTarget } from '@/word/save'
 
 export type Status = 'empty' | 'loading' | 'ready'
 
@@ -15,6 +17,12 @@ export interface OpenOptions {
   remember?: boolean
   /** The slide to show first (0-based; default the first). */
   startIndex?: number
+  /** The recovery copy these bytes came from: the document has unsaved changes. */
+  recovery?: string | null
+  /** A new blank document: the Word screen opens it for editing at once. */
+  fresh?: boolean
+  /** The file the bytes were read from, when it was opened from disk: a Word document is saved back to it. */
+  handle?: SaveTarget | null
 }
 
 /** How long the slide must stay put before it is saved as the place to resume from. */
@@ -45,14 +53,19 @@ export function useDocument(refreshRecent: () => void) {
   const [status, setStatus] = useState<Status>('empty')
   const [message, setMessage] = useState('')
   const [error, setError] = useState<string | null>(null)
+  // What the open document is: slides (a presentation or a PDF's pages) or a Word document.
+  const [kind, setKind] = useState<DocumentKind>('slides')
   const [filename, setFilename] = useState('')
   const [slides, setSlides] = useState<Slide[]>([])
   const [index, setIndex] = useState(0)
   // The file exactly as it was opened, so it can be saved again ("Download original").
-  const [original, setOriginal] = useState<{ bytes: ArrayBuffer; name: string } | null>(null)
+  // `fresh` marks a new blank document, which the Word screen opens for editing.
+  const [original, setOriginal] = useState<{ bytes: ArrayBuffer; name: string; fresh: boolean; handle: SaveTarget | null } | null>(null)
   const [presenting, setPresenting] = useState(false)
   // Changes with every document shown; DocumentView is keyed by it, so per-document state starts fresh.
   const [docId, setDocId] = useState(0)
+  // The recovery copy the shown document came from (src/lib/recovery.ts), or null.
+  const [recoveryId, setRecoveryId] = useState<string | null>(null)
   // The Recents entry of the open file, where the slide being viewed is saved (null if not kept).
   const [recentId, setRecentId] = useState<string | null>(null)
   // Frees the shown document's resources (a PDF's pdf.js document and worker); null if it has none.
@@ -92,8 +105,14 @@ export function useDocument(refreshRecent: () => void) {
   }, [])
   const isCurrent = useCallback((ticket: number) => ticket === generation.current, [])
   // Read in callbacks that outlive a render (a load that is still running).
-  const slideCount = useRef(0)
-  slideCount.current = slides.length
+  const hasDocument = useRef(false)
+  hasDocument.current = original !== null
+
+  // Asks about unsaved changes before the open document is replaced; set by the Word screen.
+  // Resolves to false to stay with the open document.
+  const leaveCheck = useRef<(() => Promise<boolean>) | null>(null)
+  const setLeaveCheck = useCallback((check: (() => Promise<boolean>) | null) => { leaveCheck.current = check }, [])
+  const mayLeave = useCallback(async () => await leaveCheck.current?.() ?? true, [])
 
   /** Shows the loading screen with a message. */
   const startLoading = useCallback((text: string) => {
@@ -107,7 +126,7 @@ export function useDocument(refreshRecent: () => void) {
     setError(text)
   }, [])
 
-  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true, startIndex = 0 }: OpenOptions = {}) => {
+  const openBytes = useCallback(async (bytes: ArrayBuffer, name: string, { ticket = begin(), remember = true, startIndex = 0, recovery = null, fresh = false, handle = null }: OpenOptions = {}) => {
     if (!isCurrent(ticket)) return
     setError(null)
     setStatus('loading')
@@ -132,9 +151,11 @@ export function useDocument(refreshRecent: () => void) {
       setPasswordRequest(request)
     })
     try {
-      const { slides: loaded, dispose } = isPdfFile(name) || looksLikePdf(bytes)
+      const opened = await documentKind(bytes, name)
+      const { slides: loaded, dispose } = opened === 'pdf'
         ? await loadPdf(bytes, progress, askPassword).finally(() => dropPasswordRequest(asking))
-        : { slides: await loadPptx(bytes, progress), dispose: null }
+        // A Word document has no slides: the Word screen lays it out from the bytes.
+        : { slides: opened === 'word' ? [] : await loadPptx(bytes, progress), dispose: null }
       if (!isCurrent(ticket)) {
         dispose?.() // a newer open replaced this one before it was shown
         return
@@ -142,16 +163,18 @@ export function useDocument(refreshRecent: () => void) {
       // The new file replaces the old one: free the old one's decoded pictures and
       // finished slides now (only here, so a failed open keeps the shown file fast).
       clearCaches()
+      setKind(opened)
       setSlides(loaded)
       setRelease(dispose ? { dispose } : null)
-      setOriginal({ bytes, name })
+      setOriginal({ bytes, name, fresh, handle })
       setFilename(name)
       setIndex(Math.max(0, Math.min(loaded.length - 1, Math.floor(startIndex) || 0)))
       setRecentId(null)
+      setRecoveryId(recovery)
       setDocId((id) => id + 1)
       setStatus('ready')
       // PowerPoint Show files (.ppsx) are meant to open straight into the slideshow.
-      setPresenting(isSlideshowFile(name))
+      setPresenting(opened === 'slides' && isSlideshowFile(name))
       if (remember) {
         void addRecent(name, bytes)
           .then((id) => {
@@ -165,30 +188,34 @@ export function useDocument(refreshRecent: () => void) {
     } catch (err) {
       if (!isCurrent(ticket)) return
       if (err instanceof PdfCancelled) { // the password dialog was cancelled: not an error
-        setStatus(slideCount.current ? 'ready' : 'empty')
+        setStatus(hasDocument.current ? 'ready' : 'empty')
         return
       }
-      console.error('[Opendeck] Failed to open presentation:', err)
+      console.error('[Opendeck] Failed to open the file:', err)
       setError(`Could not open the file: ${err instanceof Error ? err.message : err}`)
-      setStatus(slideCount.current ? 'ready' : 'empty')
+      setStatus(hasDocument.current ? 'ready' : 'empty')
     }
   }, [begin, isCurrent, refreshRecent, dropPasswordRequest])
 
   const openFile = useCallback(
-    async (file: File | undefined) => {
+    async (file: File | undefined, handle?: FileSystemFileHandle) => {
       if (!file) return
-      if (!isPresentationFile(file.name)) {
-        setError('Please choose a PowerPoint file (.pptx, .ppsx, .potx, …) or a PDF.')
+      if (!isSupportedFile(file.name)) {
+        setError('Please choose a PowerPoint file (.pptx, .ppsx, .potx, …), a Word file (.docx, .dotx, …) or a PDF.')
         return
       }
+      if (!await mayLeave()) return
       const ticket = begin()
-      await openBytes(await file.arrayBuffer(), file.name, { ticket })
+      // The size and time are those of the file as read, so a change on disk after this is noticed.
+      const target = handle ? { handle, size: file.size, modified: file.lastModified } : null
+      await openBytes(await file.arrayBuffer(), file.name, { ticket, handle: target })
     },
-    [begin, openBytes],
+    [begin, openBytes, mayLeave],
   )
 
   const openRecent = useCallback(
     async (entry: RecentEntry) => {
+      if (!await mayLeave()) return
       const ticket = begin()
       const stored = await loadRecent(entry.id)
       if (!isCurrent(ticket)) return
@@ -199,7 +226,34 @@ export function useDocument(refreshRecent: () => void) {
       }
       await openBytes(stored.bytes, entry.name, { ticket, startIndex: stored.entry.lastIndex })
     },
-    [begin, isCurrent, openBytes, refreshRecent],
+    [begin, isCurrent, openBytes, refreshRecent, mayLeave],
+  )
+
+  /**
+   * A Word document was saved: Recents and a reload must show what was saved, not what was
+   * opened. `original` stays, because the editor was loaded from it.
+   */
+  const markSaved = useCallback((bytes: ArrayBuffer, name: string) => {
+    setFilename(name)
+    const ticket = generation.current
+    void addRecent(name, bytes)
+      .then((id) => {
+        refreshRecent()
+        if (!isCurrent(ticket)) return
+        setRecentId(id)
+        replaceUrl(id)
+      })
+      .catch(() => undefined)
+  }, [isCurrent, refreshRecent])
+
+  /** A new document in place of the open one, after the same question about unsaved changes. */
+  const openNew = useCallback(
+    async (bytes: ArrayBuffer, name: string) => {
+      if (!await mayLeave()) return
+      const ticket = begin()
+      await openBytes(bytes, name, { ticket, remember: false, fresh: true })
+    },
+    [begin, openBytes, mayLeave],
   )
 
   const go = useCallback(
@@ -221,9 +275,9 @@ export function useDocument(refreshRecent: () => void) {
   }, [status, slides, index])
 
   return {
-    status, message, error, setError, filename, slides, index, setIndex, go, original,
+    status, message, error, setError, kind, filename, slides, index, setIndex, go, original,
     presenting, setPresenting, docId, passwordRequest,
-    begin, isCurrent, startLoading, fail, openBytes, openFile, openRecent,
+    begin, isCurrent, startLoading, fail, openBytes, openFile, openRecent, openNew, recoveryId, setLeaveCheck, markSaved,
   }
 }
 

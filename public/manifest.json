@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Opendeck",
-  "version": "1.5.0",
-  "description": "Free, open-source viewer for PowerPoint and PDF files, with search and a full-screen slideshow. Files never leave your device.",
+  "version": "2.0.0",
+  "description": "View PowerPoint and PDF files, and edit Word documents. Free and open source, with a slideshow. Files never leave your device.",
   "homepage_url": "https://github.com/go3-14/opendeck",
   "minimum_chrome_version": "111",
   "icons": {
@@ -17,6 +17,9 @@
     "storage",
     "declarativeNetRequestWithHostAccess"
   ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
   "incognito": "not_allowed",
   "optional_host_permissions": [
     "<all_urls>"
@@ -25,7 +28,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Open a presentation or PDF",
+    "default_title": "Open a presentation, Word file or PDF",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

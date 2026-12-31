@@ -151,7 +151,7 @@ async function rendered(page) {
 await step('marketing site loads', async () => {
   const links = new Set()
   for (const [name, url, heading] of [
-    ['home', '/', /PowerPoint and PDF/],
+    ['home', '/', /PowerPoint, Word and PDF/],
     ['how it works', '/how-it-works/', /How Opendeck works/],
     ['privacy', '/privacy/', /Your files are yours/],
   ]) {
@@ -233,6 +233,7 @@ await step('web app: installable', async () => {
   const data = JSON.parse(manifest.data)
   const accepted = (data.file_handlers ?? []).flatMap((h) => Object.values(h.accept).flat())
   check('web app: manifest handles .pptx, .ppsx and .pdf', ['.pptx', '.ppsx', '.pdf'].every((e) => accepted.includes(e)), accepted.join(' '))
+  check('web app: manifest handles .docx, .docm, .dotx and .dotm', ['.docx', '.docm', '.dotx', '.dotm'].every((e) => accepted.includes(e)), accepted.join(' '))
   await cdp.detach()
 })
 
@@ -268,6 +269,131 @@ await step('web app: other addresses are not answered with the app', async () =>
   const response = await other.goto(`${appUrl}missing-page`)
   check('web app: an unknown address under /app/ is a 404, not the app', response?.status() === 404, String(response?.status()))
   await other.close()
+})
+
+// ─── Word: the editor is kept the first time a Word file is opened ─────────────
+
+const samples = path.join(work, 'word')
+execFileSync(process.execPath, [path.join(root, 'tests', 'word', 'make-samples.mjs'), samples], { stdio: 'pipe' })
+const markers = JSON.parse(fs.readFileSync(path.join(samples, 'markers.json'), 'utf8'))
+const styles = path.join(samples, '02-styles.docx')
+const plain = path.join(samples, '01-plain.docx')
+/** The Word files the service worker keeps on first use, by address and by path. */
+const wordUrls = JSON.parse(/const WORD_FILES = (\[.*\])/.exec(swSource())?.[1] ?? '[]').map(([url]) => new URL(url, appUrl).href)
+const wordPaths = wordUrls.map((u) => new URL(u).pathname)
+/** The requests for files, not the browser's check of the worker script, which runs whenever a page opens. */
+const fileRequests = () => served.filter((s) => s !== '/app/sw.js')
+const wordChunk = wordPaths.find((p) => /\/WordView-[^/]*\.js$/.test(p))
+/** Word's font and language notices are expected on the console (see tests/word/open.mjs). */
+const WORD_NOISE = /No font file for|automatic hyphenation/
+/** How many Word files are in the app's caches. */
+const keptWord = (p) => p.evaluate(async (urls) => {
+  let kept = 0
+  for (const u of urls) {
+    for (const key of await caches.keys()) {
+      if (await (await caches.open(key)).match(u)) { kept += 1; break }
+    }
+  }
+  return kept
+}, wordUrls)
+const keptInCaches = (p, url) => p.evaluate(async (u) => {
+  for (const key of await caches.keys()) {
+    if (await (await caches.open(key)).match(u)) return true
+  }
+  return false
+}, url)
+/** Waits for the Word screen to show a text, or for an error message. */
+const wordShows = (p, text, timeout = 90000) => p.waitForFunction((t) => document.querySelector('.opendeck-word-pages')?.textContent.includes(t)
+  || !!document.querySelector('[role=alert]'), text, { timeout })
+
+await step('web app: the first visit keeps no Word file', async () => {
+  check('web app: no Word file is requested on the first visit', !served.some((p) => wordPaths.includes(p)), served.filter((p) => wordPaths.includes(p)).join(' '))
+  check('web app: no Word file is kept after the first visit', (await keptWord(page)) === 0)
+})
+
+await step('web app: Word offline before its first use shows a message', async () => {
+  const p = await context.newPage()
+  await context.setOffline(true)
+  await p.goto(appUrl)
+  await p.waitForSelector('input[type=file]', { state: 'attached' })
+  await p.setInputFiles('input[type=file]', styles)
+  await p.waitForSelector('[role=alert]', { timeout: 30000 })
+  const text = await p.locator('[role=alert]').first().innerText()
+  check('web app: offline before its first use, a .docx says the Word editor could not load', text.includes('Opendeck could not load its Word editor. Check your connection and reload the page. If that does not help, close every Opendeck window and open it again.'), text)
+  check('web app: that message has a Reload button', await p.getByRole('button', { name: 'Reload' }).count() === 1)
+  check('web app: nothing of the Word editor is kept after that', (await keptWord(p)) === 0)
+  await context.setOffline(false)
+  await p.close()
+})
+
+await step('web app: a Word file that fails its check, or is missing, is not kept', async () => {
+  for (const [label, setup] of [
+    ['does not match its hash', () => { stale = new Map([[wordChunk, 'not the file the build made']]) }],
+    ['cannot be fetched', () => { missing = new Set([wordChunk]) }],
+  ]) {
+    setup()
+    const p = await context.newPage()
+    await p.goto(appUrl)
+    await p.waitForSelector('input[type=file]', { state: 'attached' })
+    await p.setInputFiles('input[type=file]', styles)
+    await p.waitForSelector('[role=alert]', { timeout: 60000 })
+    const text = await p.locator('[role=alert]').first().innerText()
+    check(`web app: a Word file that ${label} gives the message`, text.includes('could not load its Word editor'), text)
+    check(`web app: a Word file that ${label} is not kept`, !(await keptInCaches(p, new URL(wordChunk, appUrl).href)))
+    stale = new Map()
+    missing = new Set()
+    await p.close()
+  }
+})
+
+await step('web app: a .docx opens online, and every Word file is kept', async () => {
+  const p = await context.newPage()
+  const noise = watch(p)
+  served = []
+  await p.goto(appUrl)
+  await p.waitForSelector('input[type=file]', { state: 'attached' })
+  await p.setInputFiles('input[type=file]', styles)
+  await wordShows(p, markers['02-styles.docx'][0])
+  check('web app: a .docx opens online', (await p.locator('.opendeck-word-pages').innerText()).includes(markers['02-styles.docx'][0]))
+  for (let i = 0; i < 120 && (await keptWord(p)) < wordUrls.length; i++) await p.waitForTimeout(500)
+  check('web app: after its first use every Word file is kept', (await keptWord(p)) === wordUrls.length, `${await keptWord(p)} of ${wordUrls.length}`)
+  check('web app: the Word files are fetched on first use', wordPaths.some((x) => served.includes(x)))
+  const twice = wordPaths.filter((x) => served.filter((s) => s === x).length > 1)
+  check('web app: each Word file is fetched once', twice.length === 0, twice.join(' '))
+  const unexpected = noise.filter((m) => !WORD_NOISE.test(m))
+  check('web app: no console errors in the Word screen', unexpected.length === 0, unexpected.slice(0, 3).join(' | '))
+  await p.close()
+})
+
+await step('web app: offline, a .docx opens, is drawn with its fonts, and can be edited and printed', async () => {
+  const p = await context.newPage()
+  const noise = watch(p)
+  await p.goto(appUrl)
+  await p.waitForSelector('input[type=file]', { state: 'attached' })
+  await p.evaluate(() => { window.print = () => { window.__printed = (window.__printed ?? 0) + 1 } })
+  await context.setOffline(true)
+  served = []
+  await p.setInputFiles('input[type=file]', plain)
+  await wordShows(p, markers['01-plain.docx'][0], 60000)
+  check('web app: offline, another .docx opens', (await p.locator('.opendeck-word-pages').innerText()).includes(markers['01-plain.docx'][0]))
+  check('web app: opening it made no network request', fileRequests().length === 0, fileRequests().join(' '))
+  const fonts = await p.evaluate(() => [...document.fonts].filter((f) => f.status === 'loaded').length)
+  check('web app: its fonts are drawn from the offline copy', fonts > 0, `${fonts} loaded`)
+  await p.getByRole('button', { name: 'Edit', exact: true }).click()
+  await p.locator('.opendeck-word-pages .docx-line', { hasText: markers['01-plain.docx'][0] }).first().click()
+  await p.keyboard.press('End')
+  await p.keyboard.type(' OFFLINEEDIT')
+  await p.waitForFunction(() => document.querySelector('.opendeck-word-pages').textContent.includes('OFFLINEEDIT'), null, { timeout: 10000 })
+  check('web app: offline, the .docx can be edited', true)
+  await p.getByRole('button', { name: 'More actions' }).click()
+  await p.getByRole('menuitem', { name: 'Print…' }).click()
+  await p.waitForFunction(() => window.__printed === 1, null, { timeout: 60000 }).catch(() => {})
+  check('web app: offline, the .docx can be printed', (await p.evaluate(() => window.__printed)) === 1)
+  check('web app: editing and printing made no network request', fileRequests().length === 0, fileRequests().join(' '))
+  const unexpected = noise.filter((m) => !WORD_NOISE.test(m))
+  check('web app: no console errors while editing and printing offline', unexpected.length === 0, unexpected.slice(0, 3).join(' | '))
+  await context.setOffline(false)
+  await p.close()
 })
 
 await step('licence notices are published', async () => {
@@ -341,7 +467,7 @@ await step('web app: an update waits for the old windows to close', async () => 
   }, null, { timeout: 15000 })
   check('web app: after the old windows close, the new version takes over and the old copy is removed', true)
   await next.close()
-  swRewrite = null
+  // Still served as 'next', so that no update starts while the installed app is checked.
 })
 
 // ─── Installed app: a file from the file manager opens ────────────────────────
@@ -363,6 +489,7 @@ await step('installed app: opens a .pptx', async () => {
   const { fileHandlers } = await browserCdp.send('PWA.getOsAppState', { manifestId: appId })
   const accepted = (fileHandlers ?? []).flatMap((h) => h.accepts.flatMap((a) => a.fileExtensions))
   check('installed app: registered for .pptx, .ppsx and .pdf', ['.pptx', '.ppsx', '.pdf'].every((e) => accepted.includes(e)), accepted.join(' '))
+  check('installed app: registered for .docx, .docm, .dotx and .dotm', ['.docx', '.docm', '.dotx', '.dotm'].every((e) => accepted.includes(e)), accepted.join(' '))
 
   served = []
   await context.setOffline(true)
@@ -374,10 +501,111 @@ await step('installed app: opens a .pptx', async () => {
   await rendered(app)
   await app.waitForSelector('[aria-label="Slide 8"]')
   check('installed app: a .pptx handed to the app renders (offline)', true)
-  check('installed app: opening the file made no network request', served.length === 0 && appForeign.length === 0, [...served, ...appForeign].join(' '))
+  // The browser itself looks for a new worker script whenever the app opens.
+  const asked = [...served.filter((p) => p !== '/app/sw.js'), ...appForeign]
+  check('installed app: opening the file made no network request', asked.length === 0, asked.join(' '))
   check('installed app: no console errors', appProblems.length === 0, appProblems.join(' | '))
+  // A Word file handed over the same way opens in the app, from the offline copy.
+  const openedWord = context.waitForEvent('page', { timeout: 30000 })
+  await browserCdp.send('PWA.launchFilesInApp', { manifestId: appId, files: [styles] })
+  const word = await openedWord
+  const wordProblems = watch(word)
+  await wordShows(word, markers['02-styles.docx'][0])
+  check('installed app: a .docx handed to the app opens (offline)', (await word.locator('.opendeck-word-pages').innerText()).includes(markers['02-styles.docx'][0]))
+  const unexpected = wordProblems.filter((m) => !WORD_NOISE.test(m))
+  check('installed app: no console errors in the Word screen', unexpected.length === 0, unexpected.slice(0, 3).join(' | '))
   await context.setOffline(false)
   await browserCdp.detach()
+})
+
+// ─── Updates after Word was used, and an update without it ────────────────────
+
+/** A swRewrite that gives the worker script the version name, so checks control when an update starts. */
+const versionOf = (name) => (sw) => sw.replace(/const VERSION = "[^"]+"/, `const VERSION = "${name}"`)
+
+await step('web app: after an update, Word still works offline', async () => {
+  // The worker script keeps the active version until the update is asked for, so no other update starts.
+  swRewrite = versionOf('next')
+  const p = await context.newPage()
+  await p.goto(appUrl)
+  await p.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 30000 })
+  swRewrite = versionOf('wordupdate')
+  const state = await p.evaluate(async () => {
+    const reg = await navigator.serviceWorker.getRegistration()
+    await reg.update()
+    const worker = reg.installing
+    if (worker) await new Promise((resolve) => worker.addEventListener('statechange', () => worker.state === 'installed' && resolve()))
+    return { waiting: !!reg.waiting, caches: await caches.keys() }
+  })
+  check('web app: the update with Word used before is installed', state.waiting, state.caches.join())
+  const copy = 'opendeck-app-wordupdate'
+  const kept = await p.evaluate(async ({ name, urls }) => {
+    const c = await caches.open(name)
+    let n = 0
+    for (const u of urls) if (await c.match(u)) n++
+    return n
+  }, { name: copy, urls: wordUrls })
+  check('web app: the new copy holds every Word file', state.caches.includes(copy) && kept === wordUrls.length, `${kept} of ${wordUrls.length}`)
+
+  for (const other of context.pages()) if (other !== p) await other.close().catch(() => {})
+  await p.close()
+  const next = await context.newPage()
+  await next.goto(appUrl)
+  await next.waitForFunction(async () => (await caches.keys()).join() === 'opendeck-app-wordupdate', null, { timeout: 15000 })
+  check('web app: the update takes over, and the old copy is removed', true)
+  await context.setOffline(true)
+  served = []
+  await next.setInputFiles('input[type=file]', plain)
+  await wordShows(next, markers['01-plain.docx'][0], 60000)
+  check('web app: after the update, a .docx opens offline', (await next.locator('.opendeck-word-pages').innerText()).includes(markers['01-plain.docx'][0]), await next.locator('[role=alert]').count() ? 'an error is shown' : '')
+  check('web app: after the update, opening a .docx requests no file', fileRequests().length === 0, fileRequests().join(' '))
+  await context.setOffline(false)
+  await next.close()
+})
+
+await step('web app: an update without Word used before downloads no Word file', async () => {
+  // A page outside the app's folder: it controls nothing, so it starts no update of its own.
+  const outside = await context.newPage()
+  await outside.goto(`${origin}/privacy/`)
+  // As if Word had never been opened: no copy keeps a Word file.
+  await outside.evaluate(async (urls) => {
+    for (const key of await caches.keys()) {
+      const c = await caches.open(key)
+      for (const u of urls) await c.delete(u)
+    }
+  }, [...wordUrls, new URL('word-files-kept', appUrl).href])
+  served = []
+  swRewrite = versionOf('nowordupdate')
+  const state = await outside.evaluate(async ({ scope, urls, files }) => {
+    const reg = await navigator.serviceWorker.getRegistration(scope)
+    // An update check already under way answers with the script from before: ask again then.
+    let name
+    for (let i = 0; i < 20 && !name; i++) {
+      await reg.update()
+      const worker = reg.installing
+      if (worker) {
+        await new Promise((resolve) => {
+          const done = () => { if (worker.state !== 'installing') resolve() }
+          worker.addEventListener('statechange', done)
+          done()
+        })
+      }
+      name = (await caches.keys()).find((k) => k.endsWith('nowordupdate'))
+      if (!name) await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+    const c = name ? await caches.open(name) : null
+    let kept = 0
+    for (const u of urls) if (c && await c.match(u)) kept++
+    let inFiles = 0
+    for (const u of files) if (c && await c.match(u)) inFiles++
+    return { installed: !!name, kept, files: inFiles }
+  }, { scope: appUrl, urls: wordUrls, files: appFiles.map(([u]) => new URL(u, appUrl).href) })
+  // Nothing controls the old copy any more, so the new one takes over at once.
+  check('web app: the update without Word used before is installed', state.installed && state.files === appFiles.length, JSON.stringify(state))
+  check('web app: it keeps no Word file', state.kept === 0, `${state.kept} kept`)
+  check('web app: it requests no Word file', !served.some((s) => wordPaths.includes(s)), served.filter((s) => wordPaths.includes(s)).join(' '))
+  swRewrite = null
+  await outside.close()
 })
 
 await context.close()
