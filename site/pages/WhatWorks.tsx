@@ -33,7 +33,7 @@ const areas: Area[] = [
   {
     eyebrow: 'PowerPoint',
     title: 'PowerPoint files',
-    note: 'Text metrics depend on the fonts on your computer, so line breaks can differ slightly from PowerPoint.',
+    note: 'Line breaks depend on the fonts on your computer, so they can differ slightly from PowerPoint.',
     cards: [
       {
         title: 'What is shown',
