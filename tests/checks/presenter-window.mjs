@@ -239,7 +239,8 @@ async function sync(file) {
     await page.keyboard.press('ArrowLeft')
     await settle(again, CURRENT)
     check('presenter window: the reopened window follows the slideshow', (await speakerAt(again)).startsWith('2:'))
-    await again.keyboard.press('Escape')
+    // The window can be gone before the key is released, which the press reports as an error.
+    await again.keyboard.press('Escape').catch((err) => { if (!/has been closed/.test(String(err))) throw err })
     check('presenter window: Esc in the speaker window ends the show and closes the window', await closes(again))
     await page.waitForSelector(SHOW, { state: 'detached', timeout: 3000 })
       .then(() => check('presenter window: … and the slideshow window leaves the show', true))

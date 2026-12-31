@@ -7,7 +7,7 @@
 import JSZip from 'jszip';
 import { parseXml } from './xml.js';
 
-// Only raster/SVG images the browser can decode. PPTX files commonly contain
+// Only pictures the renderer can decode. PPTX files commonly contain
 // large video/audio parts under ppt/media that must never be read.
 const MIME_BY_EXT = {
   png: 'image/png',
@@ -17,6 +17,7 @@ const MIME_BY_EXT = {
   bmp: 'image/bmp',
   webp: 'image/webp',
   svg: 'image/svg+xml',
+  tif: 'image/tiff', tiff: 'image/tiff', // decoded by tiff.js
 };
 
 /** [x, y] dots per inch of a PNG or JPEG, as its header states them; 96 when it does not. */
