@@ -16,7 +16,7 @@
 // hidden = true when the slide is hidden in PowerPoint (show="0" on <p:sld>)
 // Fill  = {type:'none'} | {type:'solid', color} |
 //         {type:'gradient', stops:[{pos,color}], angle, radial} |
-//         {type:'image', loadBlob, crop}
+//         {type:'image', loadBlob, crop, duotone?, tile?, alpha?}
 // Line  = { color, width, dash, head, tail }
 // Shape = shape | image | table | group | unsupported  (see the parse* functions)
 
@@ -82,6 +82,35 @@ function parseSrcRect(el) {
   return crop.l || crop.t || crop.r || crop.b ? crop : null;
 }
 
+// Where the first tile sits in the box, as fractions of the space left over.
+const TILE_ALIGN = {
+  tl: [0, 0], t: [0.5, 0], tr: [1, 0], l: [0, 0.5], ctr: [0.5, 0.5], r: [1, 0.5], bl: [0, 1], b: [0.5, 1], br: [1, 1],
+};
+
+/** <a:tile> → { tx, ty (points), sx, sy (fractions of the picture's size), flipX, flipY, ax, ay }, or null. */
+function parseTile(el) {
+  if (!el) return null;
+  const scale = (name) => Math.abs(intAttr(el, name, 100000)) / 100000 || 1;
+  const flip = el.getAttribute('flip') || '';
+  const align = el.getAttribute('algn');
+  const [ax, ay] = Object.hasOwn(TILE_ALIGN, align) ? TILE_ALIGN[align] : TILE_ALIGN.tl;
+  return {
+    tx: emu(el.getAttribute('tx')), ty: emu(el.getAttribute('ty')), sx: scale('sx'), sy: scale('sy'),
+    flipX: flip.includes('x'), flipY: flip.includes('y'), ax, ay,
+  };
+}
+
+/** <a:duotone> → [dark, light] colours, or null. */
+function parseDuotone(el, pc, phClr) {
+  const colors = [...(el?.children || [])].map((c) => resolveColorEl(c, pc.theme, phClr));
+  return colors.length === 2 && colors.every(Boolean) ? colors : null;
+}
+
+/** A fill from the theme's style lists: its pictures are relationships of the theme part. */
+function parseThemeFill(fillEl, pc, phClr) {
+  return parseFillEl(fillEl, { ...pc, rels: pc.themeRels || new Map(), fromTheme: true }, phClr);
+}
+
 /** Parses one fill element. `phClr` is substituted for schemeClr "phClr". */
 function parseFillEl(fillEl, pc, phClr) {
   if (!fillEl) return NONE;
@@ -107,7 +136,18 @@ function parseFillEl(fillEl, pc, phClr) {
     }
     case 'blipFill': {
       const loadBlob = blipLoader(child(fillEl, 'blip'), pc);
-      return loadBlob ? { type: 'image', loadBlob, crop: parseSrcRect(fillEl) } : NONE;
+      if (!loadBlob) return NONE;
+      const fill = { type: 'image', loadBlob, crop: parseSrcRect(fillEl) };
+      // Themes recolour a grey texture with their own colours; without this it stays grey.
+      const duotone = pc.fromTheme && parseDuotone(child(child(fillEl, 'blip'), 'duotone'), pc, phClr);
+      if (duotone) fill.duotone = duotone;
+      const tile = parseTile(child(fillEl, 'tile'));
+      if (tile) {
+        fill.tile = tile;
+        const amt = child(child(fillEl, 'blip'), 'alphaModFix')?.getAttribute('amt');
+        if (amt) fill.alpha = Math.max(0, Math.min(1, (parseInt(amt, 10) || 0) / 100000));
+      }
+      return fill;
     }
     case 'pattFill': {
       // Patterns are approximated by their foreground colour.
@@ -174,7 +214,7 @@ function readStyle(spEl, pc) {
   const fillEl = fillRef.idx > 0 ? pc.theme.fmt.fills[fillRef.idx - 1] : null;
   const lnEl = lnRef.idx > 0 ? pc.theme.fmt.lines[lnRef.idx - 1] : null;
   return {
-    fill: fillEl ? parseFillEl(fillEl, pc, fillRef.color) : null,
+    fill: fillEl ? parseThemeFill(fillEl, pc, fillRef.color) : null,
     line: lnEl ? parseLn(lnEl, pc, lnRef.color) : null,
     fontColor: fontRef.color,
   };
@@ -407,8 +447,8 @@ function readBodyPr(elements, defaults) {
  * Builds { bodyPr, paragraphs } from a <p:txBody>/<a:txBody>.
  *
  * @param bodyPrEls  <a:bodyPr> elements, low → high priority
- * @param defaultEls the deck's default text styles (presentation defaultTextStyle, master
- *                   otherStyle), low → high; below lstEls, and their colour yields to defaultColor
+ * @param defaultEls the deck's default text styles (presentation defaultTextStyle), below
+ *                   lstEls; their colour yields to defaultColor
  * @param lstEls     list-style sources (txStyles entry, <a:lstStyle>s), low → high
  * @param defaultColor  text colour used when nothing in the chain sets one
  */
@@ -592,12 +632,12 @@ function parseSp(el, pc) {
   const txBody = child(el, 'txBody');
   if (txBody) {
     const kindEl = ph ? child(pc.placeholders.txStyles, txStyleKind(ph)) : null;
-    // Placeholders take their master text style (kindEl); other shapes and text boxes
-    // take the master's otherStyle. Both sit on the presentation's defaultTextStyle.
-    const defaults = pc.textDefaults || {};
+    // Placeholders take their master text style (kindEl), on top of the presentation's
+    // defaultTextStyle. Other shapes and text boxes take only the latter: PowerPoint does
+    // not use the master's otherStyle for them, whatever its name suggests.
     text = buildText(txBody, pc, {
       bodyPrEls: chain.map((e) => path(e, 'txBody', 'bodyPr')).filter(Boolean),
-      defaultEls: [defaults.presentation, ph ? null : defaults.other].filter(Boolean),
+      defaultEls: [pc.textDefaults?.presentation].filter(Boolean),
       lstEls: [kindEl, ...chain.map((e) => path(e, 'txBody', 'lstStyle'))].filter(Boolean),
       defaultColor: style?.fontColor,
     });
@@ -644,7 +684,28 @@ function parsePic(el, pc) {
   };
 }
 
-/** <p:graphicFrame>: tables are parsed; charts, SmartArt and OLE become badges. */
+/**
+ * The stored preview of an embedded object, as an image shape, or null. The preview is a
+ * <p:pic> inside <p:oleObj>; older files keep it in the part's VML drawing instead.
+ */
+function parseOlePreview(graphicData, pc, box) {
+  const oleObjs = [...graphicData.getElementsByTagName('*')].filter((e) => e.localName === 'oleObj');
+  const image = (loadBlob, crop) => ({ type: 'image', ...box, flipH: false, flipV: false, loadBlob, crop, geometry: 'rect', line: null, shadow: null });
+  for (const ole of oleObjs) {
+    const blipFill = child(child(ole, 'pic'), 'blipFill');
+    const loadBlob = blipLoader(child(blipFill, 'blip'), pc);
+    if (loadBlob) return image(loadBlob, parseSrcRect(blipFill));
+  }
+  for (const ole of oleObjs) {
+    const mediaPath = pc.vmlImages?.get(ole.getAttribute('spid'));
+    // A preview in a format the browser cannot draw (WMF, EMF) has no loader.
+    const loadBlob = mediaPath && pc.media.get(mediaPath);
+    if (loadBlob) return image(loadBlob, null);
+  }
+  return null;
+}
+
+/** <p:graphicFrame>: tables, charts, SmartArt and embedded objects' previews; else a badge. */
 function parseGraphicFrame(el, pc) {
   const ph = pc.placeholders ? getPh(el) : null;
   const chain = [...placeholderParents(ph, pc), el];
@@ -665,6 +726,11 @@ function parseGraphicFrame(el, pc) {
     const dataModelId = findFirst(graphicData, 'relIds')?.getAttribute('r:dm');
     const drawing = dataModelId ? pc.diagrams?.get(dataModelId) : null;
     if (drawing) return parseDiagramDrawing(drawing, pc, box);
+  }
+
+  if (uri.endsWith('/ole')) {
+    const preview = parseOlePreview(graphicData, pc, box);
+    if (preview) return preview;
   }
 
   const label = uri.includes('chart') ? 'Chart' : uri.includes('diagram') ? 'SmartArt' : 'Embedded object';
@@ -920,7 +986,7 @@ function parseBackground(doc, pc) {
     const idx = intAttr(bgRef, 'idx', 0);
     const color = resolveColorEl(bgRef.firstElementChild, pc.theme);
     const styleEl = idx >= 1001 ? pc.theme.fmt.bgFills[idx - 1001] : pc.theme.fmt.fills[idx - 1];
-    return styleEl ? parseFillEl(styleEl, pc, color) : color ? { type: 'solid', color } : null;
+    return styleEl ? parseThemeFill(styleEl, pc, color) : color ? { type: 'solid', color } : null;
   }
   return null;
 }
@@ -1113,6 +1179,10 @@ export function parseSlideSize(presentationXml) {
  * @param {string|null} [inherit.masterXml]
  * @param {Map<string,string>} [inherit.layoutImageRels]
  * @param {Map<string,string>} [inherit.masterImageRels]
+ * @param {Map<string,string>} [inherit.themeImageRels]   theme rId → media path
+ * @param {Map<string,string>} [inherit.vmlImages]        slide VML shape id → media path
+ * @param {Map<string,string>} [inherit.layoutVmlImages]
+ * @param {Map<string,string>} [inherit.masterVmlImages]
  * @param {number} [inherit.slideNumber]    1-based, for slide-number fields
  * @param {Map<string,{xml:string, images:Map<string,string>, links:Map<string,string>}>} [inherit.diagrams]
  *        SmartArt data-model rId → fallback drawing (from unzip.js)
@@ -1139,14 +1209,15 @@ export function parseSlide(slideXml, themeCtx, media, slideSize, slideImageRels 
   const slideNumber = inherit.slideNumber ?? 1;
   const textDefaults = {
     presentation: findFirst(parseXml(inherit.presentationXml), 'defaultTextStyle'),
-    other: child(findFirst(masterDoc, 'txStyles'), 'otherStyle'),
   };
   const layoutPc = {
     theme: themeCtx, media, rels: inherit.layoutImageRels || new Map(), links: inherit.layoutLinks, slideNumber, placeholders: null, textDefaults,
+    themeRels: inherit.themeImageRels, vmlImages: inherit.layoutVmlImages,
   };
-  const masterPc = { ...layoutPc, rels: inherit.masterImageRels || new Map(), links: inherit.masterLinks };
+  const masterPc = { ...layoutPc, rels: inherit.masterImageRels || new Map(), links: inherit.masterLinks, vmlImages: inherit.masterVmlImages };
   const slidePc = {
     theme: themeCtx, media, rels: slideImageRels, links: inherit.links, slideNumber, textDefaults,
+    themeRels: inherit.themeImageRels, vmlImages: inherit.vmlImages,
     diagrams: inherit.diagrams, charts: inherit.charts, tableStylesXml: inherit.tableStylesXml,
     placeholders: {
       layoutList: indexPlaceholders(layoutDoc),
