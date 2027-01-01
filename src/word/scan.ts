@@ -27,7 +27,7 @@ const CHARTEX = /^word\/charts\/chartEx[^/]*\.xml$/i
 /** Chart kinds the chart renderer draws (see src/renderer/parse-chart.js). */
 const SUPPORTED_CHARTS = new Set([
   'barChart', 'bar3DChart', 'lineChart', 'line3DChart', 'areaChart', 'area3DChart',
-  'pieChart', 'pie3DChart', 'ofPieChart', 'doughnutChart',
+  'pieChart', 'pie3DChart', 'doughnutChart',
 ])
 const MEDIA = /^word\/media\/.*\.(?:mp4|m4v|mov|avi|wmv|mpe?g|webm|mkv|mp3|m4a|wav|wma|aac|ogg|oga|flac|midi?)$/i
 /** Properties that describe a change rather than the text shown, and paragraph marks. */
