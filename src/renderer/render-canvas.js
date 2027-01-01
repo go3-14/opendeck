@@ -130,12 +130,20 @@ function reducedSize(w, h) {
   return [Math.max(1, Math.floor(w * k)), Math.max(1, Math.floor(h * k))];
 }
 
+/** Browsers cannot decode TIFF: tiff.js does, and is loaded only when one is met. */
+async function decodeTiffBlob(blob) {
+  const { decodeTiff } = await import('./tiff.js');
+  const { width, height, data } = await decodeTiff(new Uint8Array(await blob.arrayBuffer()), limits.imagePixels);
+  return createImageBitmap(new ImageData(data, width, height));
+}
+
 /**
  * Decodes a Blob, preferring createImageBitmap (off the main thread). A picture larger
  * than `limits.imagePixels` (size read from its header) is decoded straight to a reduced
  * size with the same aspect ratio; crops are fractions, so they still draw correctly.
  */
 async function decodeBlob(blob) {
+  if (blob.type === 'image/tiff') return decodeTiffBlob(blob);
   const size = await imageDimensions(blob).catch(() => null);
   const reduced = size && reducedSize(size[0], size[1]);
   if (typeof createImageBitmap === 'function' && blob.type !== 'image/svg+xml') {

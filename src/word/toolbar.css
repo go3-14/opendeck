@@ -22,3 +22,9 @@
     transition-duration: 1ms !important;
   }
 }
+
+/* See useTableButtonsFromTable in editor.tsx. */
+[data-word-table-buttons='off'] :is(.docx-table-column-controls, .docx-table-row-controls) {
+  visibility: hidden;
+  pointer-events: none;
+}

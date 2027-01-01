@@ -37,6 +37,7 @@ export default defineConfig({
         main: path.resolve(import.meta.dirname, 'site/index.html'),
         how: path.resolve(import.meta.dirname, 'site/how-it-works/index.html'),
         privacy: path.resolve(import.meta.dirname, 'site/privacy/index.html'),
+        'what-works': path.resolve(import.meta.dirname, 'site/what-works/index.html'),
         'edit-word-without-word': path.resolve(import.meta.dirname, 'site/edit-word-without-word/index.html'),
         'open-powerpoint-without-powerpoint': path.resolve(import.meta.dirname, 'site/open-powerpoint-without-powerpoint/index.html'),
         'open-files-on-linux-and-chromebook': path.resolve(import.meta.dirname, 'site/open-files-on-linux-and-chromebook/index.html'),
