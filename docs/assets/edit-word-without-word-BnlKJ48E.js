@@ -1,0 +1,1 @@
+import{G as e,K as t}from"./Layout-BQBRPRb7.js";import{t as n}from"./Guide-Dz4fi2qH.js";var r=t();e((0,r.jsx)(n,{id:`edit-word-without-word`}));

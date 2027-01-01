@@ -80,6 +80,14 @@ export default async function run() {
   check('charts: an unsupported kind draws no canvas', radarCanvases === 0, `${radarCanvases} canvases`)
   check('charts: an unsupported kind keeps the editor box', /Chart not shown/i.test(radarText), radarText.slice(0, 120))
 
+  // "Pie of pie" is not drawn either, and the notice above the page says so.
+  const split = path.join(work, 'split-pie.docx')
+  fs.writeFileSync(split, zipSync({ ...parts, 'word/charts/chart1.xml': strToU8(xml.replace(/<(\/?)c:barChart>/g, '<$1c:ofPieChart>')) }))
+  await openWord(page, split)
+  const named = await page.locator('[role=status]', { hasText: 'some charts' }).waitFor({ timeout: 8000 }).then(() => true, () => false)
+  check('charts: a pie of pie is named in the notice', named)
+  check('charts: a pie of pie draws no canvas', (await page.locator(CANVASES).count()) === 0)
+
   // A broken chart: the document still opens with its text, and the chart keeps its box.
   // (Chart XML that is not well formed makes the editor reject the whole file as damaged,
   // so that case is not tested here.)
