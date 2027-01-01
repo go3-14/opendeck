@@ -14,6 +14,7 @@ This version fixes problems found by opening 100 public Word and PowerPoint file
 - TIFF pictures are shown (the common kinds), and embedded objects show their preview picture.
 - Chart categories that are dates are shown as dates.
 - Text boxes use the presentation's own default size and alignment.
+- "Pie of pie" charts show the "not supported" box instead of a misleading ordinary pie. Contributed by GudavalliAchyuth.
 
 ## New
 
