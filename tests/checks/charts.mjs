@@ -25,11 +25,11 @@ const ser = ({ name, spPr, values, code = 'General', extra = '' }, i) =>
 
 /** A chart part with one plot of `kind` (lineChart, areaChart, barChart, pieChart). */
 function chartXml(kind, grouping, series, { valAxFmt = '', groupExtra = '' } = {}) {
-  const pie = kind === 'pieChart'
+  const pie = kind === 'pieChart' || kind === 'ofPieChart'
   const axes = pie ? '' :
     '<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx>' +
     `<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/>${valAxFmt}<c:crossAx val="1"/></c:valAx>`
-  const head = kind === 'barChart' ? '<c:barDir val="col"/>' : ''
+  const head = kind === 'ofPieChart' ? '<c:ofPieType val="pie"/>' : kind === 'barChart' ? '<c:barDir val="col"/>' : ''
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<c:chartSpace xmlns:c="${C_NS}" xmlns:a="${A_NS}"><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:layout/>` +
     `<c:${kind}>${head}${grouping ? `<c:grouping val="${grouping}"/>` : ''}<c:varyColors val="${pie ? 1 : 0}"/>` +
@@ -101,6 +101,9 @@ export default async function charts() {
       labelFormat: chartXml('barChart', 'clustered', [
         { name: 'A', spPr: fill('FF0000'), values: [0.25, 0.75], extra: showVal('<c:numFmt formatCode="0.0%" sourceLinked="0"/>') },
       ]),
+      pieOfPie: chartXml('ofPieChart', null, [
+        { name: 'Split', spPr: fill('FF0000'), values: [60, 25, 10, 5] },
+      ]),
       pieLabels: chartXml('pieChart', null, [
         { name: 'A', spPr: fill('FF0000'), values: [0.25, 0.75], code: '0%' },
       ], { groupExtra: showVal() }),
@@ -129,6 +132,8 @@ export default async function charts() {
     const started = Date.now()
     const drawn = Object.fromEntries((await page.evaluate(drawAll, Object.values(xml))).map((r, i) => [names[i], r]))
     const ms = Date.now() - started
+
+    check('charts: pie-of-pie falls back without drawing a plain pie', drawn.pieOfPie === null)
 
     // Stacked line: B (1, 1, 1) sits on A (1, 2, 3), so B's first two points are
     // level with A's second and third (both 2 and 3), and the axis reaches 4.
