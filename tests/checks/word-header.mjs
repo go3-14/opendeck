@@ -160,13 +160,18 @@ export default async function run() {
   check('keys: Escape closes search', (await pressed('Search')) === 'false')
   // A click in the page must not turn the shortcuts off.
   await page.locator('.opendeck-word-pages .docx-page').first().click()
+  const withOutline = await pct()
   await page.keyboard.press('t')
   check('keys: T works after a click in the page', (await pressed('Outline')) === 'false', await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200)))
   await page.keyboard.press('t')
   check('keys: Ctrl+G is taken from the browser', await keyCancelled({ key: 'g', ctrlKey: true }) === true)
   check('keys: Ctrl+G opens the page field', await fieldOpen())
+  // With Fit width on, closing and opening the outline zooms in and back, a moment later.
+  for (let i = 0; i < 40 && (await pct()) !== withOutline; i++) await page.waitForTimeout(50)
+  await page.waitForTimeout(200)
   const zoomInField = await pct()
   await page.keyboard.press('+')
+  await page.waitForTimeout(200)
   check('keys: + typed in the page field does not zoom', (await pct()) === zoomInField && await fieldOpen())
   await page.keyboard.press('Escape')
 
