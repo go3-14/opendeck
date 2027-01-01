@@ -477,7 +477,14 @@ await step('installed app: opens a .pptx', async () => {
   // Chrome's DevTools protocol can install a web app and hand it files, as the file
   // manager does after the user picks "Open with Opendeck".
   const tab = await context.newPage()
-  await tab.goto(appUrl)
+  // Right after an update, Google Chrome sometimes never finishes the next load (in about 1 of
+  // 200 updates; never in 36,000 loads without one). The page then loads at the second try.
+  // Changing when the worker takes over and tidies up made no difference.
+  await tab.goto(appUrl, { timeout: 10000 }).catch(async (err) => {
+    if (!/Timeout/.test(String(err))) throw err
+    console.log('NOTE  installed app: the first load after the update hung; trying once more')
+    await tab.goto(appUrl)
+  })
   await tab.evaluate(() => navigator.serviceWorker.ready)
   const tabCdp = await context.newCDPSession(tab)
   const { appId } = await tabCdp.send('Page.getAppId')
